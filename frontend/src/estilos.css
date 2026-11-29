@@ -56,3 +56,23 @@ fieldset { margin: 0; }
 .numero { background: var(--fundo); border-radius: 8px; padding: .6rem; text-align: center; }
 .numero strong { display: block; font-size: 1.6rem; }
 details summary { cursor: pointer; color: var(--cor); }
+.abas { display: flex; gap: .25rem; margin: .5rem 0 1rem; border-bottom: 2px solid var(--borda); overflow-x: auto; }
+.aba { background: transparent; color: var(--texto); border-radius: 8px 8px 0 0; border-bottom: 3px solid transparent; }
+.aba:hover { background: #fff; }
+.aba.ativa { color: var(--cor-escura); border-bottom-color: var(--ouro); font-weight: 700; }
+.linha-produto { width: 100%; display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; background: transparent; color: var(--texto); text-align: left; padding: 0; min-height: 36px; }
+.linha-produto:hover { background: transparent; }
+.lotes { width: 100%; border-collapse: collapse; margin-top: .75rem; font-size: .95rem; }
+.lotes th, .lotes td { text-align: left; padding: .4rem .3rem; border-top: 1px solid var(--borda); }
+.lotes tr.vencido { background: #fee2e2; }
+.lotes tr.alerta { background: #fef3c7; }
+.validade.alerta, .validade.vencido { font-weight: 700; }
+.etiqueta.vermelho { background: #fee2e2; color: #991b1b; }
+.etiqueta.verde { background: #dcfce7; color: #166534; }
+.borda-vencido { border-left: 5px solid #dc2626; }
+.borda-alerta { border-left: 5px solid var(--ouro); }
+button.pequeno { min-height: 32px; padding: .2rem .6rem; font-size: .85rem; }
+button.link { background: none; color: var(--cor); padding: 0; min-height: auto; text-decoration: underline; font-size: inherit; }
+.escolha { width: 100%; background: #fff; color: var(--texto); text-align: left; }
+.escolha:hover { background: #fffbeb; }
+.filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .5rem; align-items: end; margin-bottom: .75rem; }

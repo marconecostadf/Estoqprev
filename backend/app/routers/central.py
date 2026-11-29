@@ -1,0 +1,228 @@
+"""Etapa 1.3 — Estoque central: lotes, entradas manuais, ajustes, saldo e histórico.
+
+Regras combinadas com o Marcone (29/11/2026):
+- custo de compra é obrigatório na entrada (o app sugere: custo do cadastro ou percentual sobre a venda);
+- ajuste manual pode aumentar ou diminuir um lote, nunca deixando o lote negativo;
+- entrada do mesmo produto com a mesma validade soma no lote existente (custo médio ponderado);
+- validade é opcional (há produtos sem validade); quantidades em unidades inteiras.
+"""
+import re
+import uuid
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from ..auditoria import registrar
+from ..calculos import custo_de_compra, custo_medio, valor
+from ..config import settings
+from ..db import get_db, marca_teste
+from ..security import exige
+from ..util import saida
+from .parametros import ler_parametros
+
+router = APIRouter(prefix="/central", tags=["estoque central"])
+pode = exige("estoque_central")
+
+LOCAL = "Estoque central"
+TIPOS = {
+    "entrada_manual": "Entrada manual",
+    "ajuste_entrada": "Ajuste para mais",
+    "ajuste_saida": "Ajuste para menos",
+}
+
+
+def hoje() -> date:
+    return datetime.now(ZoneInfo(settings.fuso)).date()
+
+
+def situacao_validade(validade: str | None, prazo_dias: int, referencia: date | None = None) -> tuple[str, int | None]:
+    """'sem_validade', 'vencido', 'alerta' (dentro do prazo parametrizado) ou 'ok', e os dias que faltam."""
+    if not validade:
+        return "sem_validade", None
+    dias = (date.fromisoformat(validade) - (referencia or hoje())).days
+    if dias < 0:
+        return "vencido", dias
+    if dias <= prazo_dias:
+        return "alerta", dias
+    return "ok", dias
+
+
+class Entrada(BaseModel):
+    produto_codigo: str
+    quantidade: int = Field(gt=0)
+    validade: date | None = None
+    custo_unitario: float = Field(gt=0)
+    motivo: str
+
+
+class Ajuste(BaseModel):
+    lote_id: str
+    quantidade: int  # positivo aumenta, negativo diminui
+    motivo: str
+
+
+def _motivo(m: str) -> str:
+    m = (m or "").strip()
+    if not m:
+        raise HTTPException(422, "O motivo é obrigatório.")
+    return m
+
+
+async def _produto(codigo: str) -> dict:
+    p = await get_db().produtos.find_one({"codigo": codigo})
+    if not p:
+        raise HTTPException(422, "Produto não encontrado no cadastro geral.")
+    return p
+
+
+async def _lote_para_somar(produto_codigo: str, validade: str | None) -> dict | None:
+    """Regra de junção de lotes: mesmo produto e mesma validade (ou ambos sem validade)."""
+    return await get_db().lotes_central.find_one(
+        {"produto_codigo": produto_codigo, "validade": validade, "quantidade": {"$gt": 0}})
+
+
+async def _movimentar(usuario: dict, tipo: str, produto: dict, lote: dict, quantidade: int, custo: float,
+                      motivo: str, origem: str, destino: str) -> dict:
+    doc = marca_teste({
+        "_id": str(uuid.uuid4()), "tipo": tipo, "produto_codigo": produto["codigo"], "produto_nome": produto["nome"],
+        "lote_id": lote["_id"], "validade": lote.get("validade"), "quantidade": quantidade,
+        "custo_unitario": round(custo, 4), "valor_total": valor(quantidade, custo),
+        "origem": origem, "destino": destino, "motivo": motivo,
+        "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "data": datetime.now(timezone.utc),
+    })
+    await get_db().movimentacoes_central.insert_one(doc)
+    return doc
+
+
+@router.get("/produtos")
+async def buscar_produtos(busca: str = Query(min_length=1), _: dict = Depends(pode)):
+    """Busca no cadastro geral por código, código de barras ou nome, com o custo sugerido."""
+    termo = re.escape(busca.strip())
+    filtro = {"$or": [{"codigo": busca.strip()}, {"codigo_barras": busca.strip()},
+                      {"nome": {"$regex": termo, "$options": "i"}}]}
+    pct = (await ler_parametros())["percentual_custo"]
+    itens = []
+    async for p in get_db().produtos.find(filtro).sort("nome", 1).limit(20):
+        custo, origem = custo_de_compra(p.get("preco_compra"), p.get("preco_venda"), pct)
+        itens.append({"codigo": p["codigo"], "nome": p["nome"], "codigo_barras": p.get("codigo_barras"),
+                      "preco_venda": p.get("preco_venda"), "custo_sugerido": custo, "origem_custo": origem})
+    return itens
+
+
+@router.post("/entradas", status_code=201)
+async def entrada_manual(dados: Entrada, usuario: dict = Depends(pode)):
+    motivo = _motivo(dados.motivo)
+    produto = await _produto(dados.produto_codigo)
+    db = get_db()
+    validade = dados.validade.isoformat() if dados.validade else None
+    agora = datetime.now(timezone.utc)
+    lote = await _lote_para_somar(produto["codigo"], validade)
+    if lote:
+        novo_custo = custo_medio(lote["quantidade"], lote["custo_unitario"], dados.quantidade, dados.custo_unitario)
+        await db.lotes_central.update_one({"_id": lote["_id"]}, {
+            "$inc": {"quantidade": dados.quantidade}, "$set": {"custo_unitario": novo_custo, "atualizado_em": agora}})
+        somou = True
+    else:
+        lote = marca_teste({
+            "_id": str(uuid.uuid4()), "produto_codigo": produto["codigo"], "produto_nome": produto["nome"],
+            "validade": validade, "quantidade": dados.quantidade, "custo_unitario": round(dados.custo_unitario, 4),
+            "criado_em": agora, "atualizado_em": agora,
+        })
+        await db.lotes_central.insert_one(lote)
+        somou = False
+    mov = await _movimentar(usuario, "entrada_manual", produto, lote, dados.quantidade, dados.custo_unitario,
+                            motivo, "Lançamento manual", LOCAL)
+    await registrar("central_entrada", usuario, "lote_central", lote["_id"],
+                    {"produto": produto["codigo"], "quantidade": dados.quantidade, "validade": validade,
+                     "custo_unitario": dados.custo_unitario, "somou_em_lote_existente": somou, "motivo": motivo})
+    return {"lote": saida(await db.lotes_central.find_one({"_id": lote["_id"]})), "movimentacao": saida(mov),
+            "somou_em_lote_existente": somou}
+
+
+@router.post("/ajustes", status_code=201)
+async def ajuste(dados: Ajuste, usuario: dict = Depends(pode)):
+    motivo = _motivo(dados.motivo)
+    if dados.quantidade == 0:
+        raise HTTPException(422, "Informe uma quantidade diferente de zero.")
+    db = get_db()
+    lote = await db.lotes_central.find_one({"_id": dados.lote_id})
+    if not lote:
+        raise HTTPException(404, "Lote não encontrado.")
+    if lote["quantidade"] + dados.quantidade < 0:
+        raise HTTPException(422, f"O lote tem só {lote['quantidade']} unidades; o ajuste deixaria o saldo negativo.")
+    # o filtro garante que dois ajustes ao mesmo tempo não deixem o lote negativo
+    r = await db.lotes_central.update_one(
+        {"_id": lote["_id"], "quantidade": {"$gte": -dados.quantidade}},
+        {"$inc": {"quantidade": dados.quantidade}, "$set": {"atualizado_em": datetime.now(timezone.utc)}})
+    if r.modified_count == 0:
+        raise HTTPException(409, "O saldo do lote mudou. Atualize a tela e tente de novo.")
+    produto = await db.produtos.find_one({"codigo": lote["produto_codigo"]}) or \
+        {"codigo": lote["produto_codigo"], "nome": lote.get("produto_nome")}
+    if dados.quantidade > 0:
+        tipo, origem, destino = "ajuste_entrada", "Ajuste manual", LOCAL
+    else:
+        tipo, origem, destino = "ajuste_saida", LOCAL, "Ajuste manual"
+    mov = await _movimentar(usuario, tipo, produto, lote, abs(dados.quantidade), lote["custo_unitario"],
+                            motivo, origem, destino)
+    await registrar("central_ajuste", usuario, "lote_central", lote["_id"],
+                    {"produto": lote["produto_codigo"], "quantidade": dados.quantidade, "motivo": motivo})
+    return {"lote": saida(await db.lotes_central.find_one({"_id": lote["_id"]})), "movimentacao": saida(mov)}
+
+
+@router.get("/saldo")
+async def saldo(busca: str | None = None, so_alerta: bool = False, _: dict = Depends(pode)):
+    """Saldo por produto e por lote, com a situação de validade de cada lote."""
+    prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
+    filtro: dict = {"quantidade": {"$gt": 0}}
+    if busca:
+        termo = re.escape(busca.strip())
+        filtro["$or"] = [{"produto_codigo": busca.strip()}, {"produto_nome": {"$regex": termo, "$options": "i"}}]
+    produtos: dict[str, dict] = {}
+    ordem = {"vencido": 0, "alerta": 1, "ok": 2, "sem_validade": 3}
+    async for l in get_db().lotes_central.find(filtro).sort([("validade", 1)]):
+        sit, dias = situacao_validade(l.get("validade"), prazo)
+        p = produtos.setdefault(l["produto_codigo"], {
+            "produto_codigo": l["produto_codigo"], "produto_nome": l.get("produto_nome"),
+            "quantidade": 0, "valor_total": 0.0, "situacao": "sem_validade", "lotes": []})
+        p["quantidade"] += l["quantidade"]
+        p["valor_total"] = round(p["valor_total"] + valor(l["quantidade"], l["custo_unitario"]), 2)
+        p["lotes"].append({"id": l["_id"], "validade": l.get("validade"), "quantidade": l["quantidade"],
+                           "custo_unitario": round(l["custo_unitario"], 2), "situacao": sit, "dias_para_vencer": dias,
+                           "valor_total": valor(l["quantidade"], l["custo_unitario"])})
+        if ordem[sit] < ordem[p["situacao"]]:
+            p["situacao"] = sit
+    lista = sorted(produtos.values(), key=lambda p: (ordem[p["situacao"]], p["produto_nome"] or ""))
+    for p in lista:  # lotes: vencem primeiro no topo, sem validade por último
+        p["lotes"].sort(key=lambda l: (l["validade"] is None, l["validade"] or ""))
+    if so_alerta:
+        lista = [p for p in lista if p["situacao"] in ("vencido", "alerta")]
+    return {"prazo_alerta_dias": prazo, "produtos": lista,
+            "total_unidades": sum(p["quantidade"] for p in lista),
+            "valor_total": round(sum(p["valor_total"] for p in lista), 2)}
+
+
+@router.get("/historico")
+async def historico(produto_codigo: str | None = None, tipo: str | None = None, funcionario_id: str | None = None,
+                    de: date | None = None, ate: date | None = None,
+                    pagina: int = Query(1, ge=1), por_pagina: int = Query(50, ge=1, le=200),
+                    _: dict = Depends(pode)):
+    filtro: dict = {}
+    if produto_codigo:
+        filtro["produto_codigo"] = produto_codigo
+    if tipo:
+        filtro["tipo"] = tipo
+    if funcionario_id:
+        filtro["funcionario_id"] = funcionario_id
+    fuso = ZoneInfo(settings.fuso)
+    if de or ate:
+        filtro["data"] = {}
+        if de:
+            filtro["data"]["$gte"] = datetime.combine(de, datetime.min.time(), fuso)
+        if ate:
+            filtro["data"]["$lte"] = datetime.combine(ate, datetime.max.time(), fuso)
+    db = get_db()
+    total = await db.movimentacoes_central.count_documents(filtro)
+    cur = db.movimentacoes_central.find(filtro).sort("data", -1).skip((pagina - 1) * por_pagina).limit(por_pagina)
+    return {"total": total, "tipos": TIPOS, "itens": [saida(m) async for m in cur]}

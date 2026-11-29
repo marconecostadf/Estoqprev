@@ -1,0 +1,276 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import Aviso from '../componentes/Aviso'
+import { dataBR, dataHora, numeroBR, real } from '../formatos'
+
+const SITUACAO = {
+  vencido: { rotulo: 'Vencido', classe: 'vermelho' },
+  alerta: { rotulo: 'Vence em breve', classe: 'destaque' },
+  ok: { rotulo: 'No prazo', classe: 'verde' },
+  sem_validade: { rotulo: 'Sem validade', classe: 'cinza' },
+}
+
+function Validade({ lote }) {
+  const s = SITUACAO[lote.situacao]
+  const dias = lote.dias_para_vencer
+  const extra = dias == null ? '' : dias < 0 ? ` (venceu há ${-dias} dia${dias === -1 ? '' : 's'})` : ` (${dias} dia${dias === 1 ? '' : 's'})`
+  return (
+    <span className={`validade ${lote.situacao}`}>
+      {lote.validade ? dataBR(lote.validade) : 'Sem validade'}{extra}{' '}
+      <span className={`etiqueta ${s.classe}`}>{s.rotulo}</span>
+    </span>
+  )
+}
+
+function Saldo({ aviso }) {
+  const [dados, setDados] = useState(null)
+  const [busca, setBusca] = useState('')
+  const [soAlerta, setSoAlerta] = useState(false)
+  const [aberto, setAberto] = useState({})
+  const [ajuste, setAjuste] = useState(null) // { lote, quantidade, motivo, sentido }
+  const [erro, setErro] = useState('')
+
+  async function carregar() {
+    const q = new URLSearchParams()
+    if (busca.trim()) q.set('busca', busca.trim())
+    if (soAlerta) q.set('so_alerta', 'true')
+    try { setDados(await api(`/central/saldo?${q}`)) } catch (e) { setErro(e.message) }
+  }
+  useEffect(() => { carregar() }, [soAlerta]) // eslint-disable-line
+
+  async function salvarAjuste(e) {
+    e.preventDefault()
+    setErro('')
+    const n = parseInt(ajuste.quantidade, 10)
+    if (!n || n <= 0) { setErro('Informe uma quantidade inteira maior que zero.'); return }
+    try {
+      await api('/central/ajustes', { metodo: 'POST', corpo: { lote_id: ajuste.lote.id, quantidade: ajuste.sentido === 'menos' ? -n : n, motivo: ajuste.motivo } })
+      aviso(`Ajuste registrado: ${ajuste.sentido === 'menos' ? '-' : '+'}${n} unidade(s).`)
+      setAjuste(null)
+      carregar()
+    } catch (e) { setErro(e.message) }
+  }
+
+  return (
+    <div>
+      <form className="acoes" onSubmit={(e) => { e.preventDefault(); carregar() }}>
+        <input aria-label="Buscar produto" placeholder="Código ou nome" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ maxWidth: 280 }} />
+        <button type="submit" className="secundario">Buscar</button>
+        <label className="linha"><input type="checkbox" checked={soAlerta} onChange={(e) => setSoAlerta(e.target.checked)} /> Só vencidos e vencendo</label>
+      </form>
+      <Aviso erro={erro} />
+      {dados && (
+        <p className="sutil">
+          {dados.produtos.length} produto(s), {dados.total_unidades} unidade(s), {real(dados.valor_total)} pelo custo de compra.
+          Alerta de validade: {dados.prazo_alerta_dias} dias.
+        </p>
+      )}
+      {dados?.produtos.length === 0 && <p className="cartao">Nenhum produto com saldo no estoque central.</p>}
+      <ul className="lista">
+        {dados?.produtos.map((p) => (
+          <li key={p.produto_codigo} className={`cartao borda-${p.situacao}`}>
+            <button className="linha-produto" aria-expanded={!!aberto[p.produto_codigo]}
+              onClick={() => setAberto({ ...aberto, [p.produto_codigo]: !aberto[p.produto_codigo] })}>
+              <span><strong>{p.produto_nome}</strong><span className="sutil"> · {p.produto_codigo}</span></span>
+              <span><strong>{p.quantidade}</strong> un · {real(p.valor_total)}
+                {p.situacao !== 'ok' && p.situacao !== 'sem_validade' && <> <span className={`etiqueta ${SITUACAO[p.situacao].classe}`}>{SITUACAO[p.situacao].rotulo}</span></>}
+              </span>
+            </button>
+            {aberto[p.produto_codigo] && (
+              <table className="lotes">
+                <thead><tr><th>Validade</th><th>Qtd.</th><th>Custo un.</th><th></th></tr></thead>
+                <tbody>
+                  {p.lotes.map((l) => (
+                    <tr key={l.id} className={l.situacao}>
+                      <td><Validade lote={l} /></td>
+                      <td>{l.quantidade}</td>
+                      <td>{real(l.custo_unitario)}</td>
+                      <td><button className="secundario pequeno" onClick={() => setAjuste({ lote: l, produto: p, quantidade: '', motivo: '', sentido: 'menos' })}>Ajustar</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </li>
+        ))}
+      </ul>
+      {ajuste && (
+        <form className="cartao formulario" onSubmit={salvarAjuste} aria-label="Ajuste de lote">
+          <h3>Ajustar lote</h3>
+          <p>{ajuste.produto.produto_nome} · validade {dataBR(ajuste.lote.validade)} · saldo {ajuste.lote.quantidade}</p>
+          <div className="acoes">
+            <label className="linha"><input type="radio" name="sentido" checked={ajuste.sentido === 'menos'} onChange={() => setAjuste({ ...ajuste, sentido: 'menos' })} /> Diminuir</label>
+            <label className="linha"><input type="radio" name="sentido" checked={ajuste.sentido === 'mais'} onChange={() => setAjuste({ ...ajuste, sentido: 'mais' })} /> Aumentar</label>
+          </div>
+          <label>Quantidade<input inputMode="numeric" value={ajuste.quantidade} onChange={(e) => setAjuste({ ...ajuste, quantidade: e.target.value.replace(/\D/g, '') })} required /></label>
+          <label>Motivo<input value={ajuste.motivo} onChange={(e) => setAjuste({ ...ajuste, motivo: e.target.value })} required /></label>
+          <div className="acoes">
+            <button type="submit">Salvar ajuste</button>
+            <button type="button" className="secundario" onClick={() => setAjuste(null)}>Cancelar</button>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}
+
+function NovaEntrada({ aviso }) {
+  const [busca, setBusca] = useState('')
+  const [achados, setAchados] = useState([])
+  const [produto, setProduto] = useState(null)
+  const [f, setF] = useState({ quantidade: '', validade: '', semValidade: false, custo: '', motivo: '' })
+  const [erro, setErro] = useState('')
+
+  async function procurar(e) {
+    e.preventDefault()
+    setErro('')
+    if (!busca.trim()) return
+    try {
+      const r = await api(`/central/produtos?busca=${encodeURIComponent(busca.trim())}`)
+      setAchados(r)
+      if (r.length === 0) setErro('Nenhum produto encontrado no cadastro geral.')
+    } catch (e) { setErro(e.message) }
+  }
+
+  function escolher(p) {
+    setProduto(p)
+    setAchados([])
+    setF({ ...f, custo: p.custo_sugerido != null ? String(p.custo_sugerido).replace('.', ',') : '' })
+  }
+
+  async function salvar(e) {
+    e.preventDefault()
+    setErro('')
+    const qtd = parseInt(f.quantidade, 10)
+    const custo = numeroBR(f.custo)
+    if (!qtd || qtd <= 0) { setErro('Informe uma quantidade inteira maior que zero.'); return }
+    if (!(custo > 0)) { setErro('O custo de compra é obrigatório.'); return }
+    if (!f.semValidade && !f.validade) { setErro('Informe a validade ou marque "Produto sem validade".'); return }
+    try {
+      const r = await api('/central/entradas', {
+        metodo: 'POST',
+        corpo: { produto_codigo: produto.codigo, quantidade: qtd, custo_unitario: custo, motivo: f.motivo, validade: f.semValidade ? null : f.validade },
+      })
+      aviso(r.somou_em_lote_existente
+        ? `Entrada registrada: ${qtd} un somadas ao lote de mesma validade (agora ${r.lote.quantidade} un).`
+        : `Entrada registrada: novo lote com ${qtd} un.`)
+      setProduto(null); setBusca('')
+      setF({ quantidade: '', validade: '', semValidade: false, custo: '', motivo: '' })
+    } catch (e) { setErro(e.message) }
+  }
+
+  const campo = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
+
+  return (
+    <div>
+      <Aviso erro={erro} />
+      {!produto && (
+        <>
+          <form className="acoes" onSubmit={procurar}>
+            <input aria-label="Produto" placeholder="Código, código de barras ou nome" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ maxWidth: 340 }} />
+            <button type="submit">Procurar</button>
+          </form>
+          <ul className="lista">
+            {achados.map((p) => (
+              <li key={p.codigo}>
+                <button className="cartao item escolha" onClick={() => escolher(p)}>
+                  <span><strong>{p.nome}</strong><span className="sutil"> · {p.codigo}{p.codigo_barras ? ` · ${p.codigo_barras}` : ''}</span></span>
+                  <span className="sutil">venda {real(p.preco_venda)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {produto && (
+        <form className="cartao formulario" onSubmit={salvar} aria-label="Nova entrada">
+          <h3>{produto.nome}</h3>
+          <p className="sutil">{produto.codigo}{produto.codigo_barras ? ` · ${produto.codigo_barras}` : ''} · <button type="button" className="link" onClick={() => setProduto(null)}>trocar produto</button></p>
+          <label>Quantidade (unidades)<input inputMode="numeric" value={f.quantidade} onChange={(e) => setF({ ...f, quantidade: e.target.value.replace(/\D/g, '') })} required /></label>
+          <label>Validade<input type="date" value={f.validade} onChange={campo('validade')} disabled={f.semValidade} /></label>
+          <label className="linha"><input type="checkbox" checked={f.semValidade} onChange={campo('semValidade')} /> Produto sem validade</label>
+          <label>Custo de compra por unidade (R$)<input inputMode="decimal" value={f.custo} onChange={campo('custo')} required /></label>
+          {produto.origem_custo === 'percentual' && <p className="sutil">Sugestão pelo percentual dos parâmetros sobre o preço de venda ({real(produto.preco_venda)}). Troque pelo custo real se souber.</p>}
+          {produto.origem_custo === 'registrado' && <p className="sutil">Sugestão: custo do cadastro geral.</p>}
+          <label>Motivo<input value={f.motivo} onChange={campo('motivo')} placeholder="Ex.: saldo inicial" required /></label>
+          <button type="submit">Registrar entrada</button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+function Historico() {
+  const [dados, setDados] = useState({ total: 0, itens: [], tipos: {} })
+  const [filtro, setFiltro] = useState({ tipo: '', produto_codigo: '', de: '', ate: '' })
+  const [pagina, setPagina] = useState(1)
+  const [erro, setErro] = useState('')
+  const POR = 50
+
+  async function carregar(p = pagina) {
+    const q = new URLSearchParams({ pagina: p, por_pagina: POR })
+    Object.entries(filtro).forEach(([k, v]) => { if (v) q.set(k, v) })
+    try { setDados(await api(`/central/historico?${q}`)) } catch (e) { setErro(e.message) }
+  }
+  useEffect(() => { carregar() }, [pagina]) // eslint-disable-line
+
+  const paginas = Math.max(1, Math.ceil(dados.total / POR))
+  const sinal = (m) => (m.tipo === 'ajuste_saida' ? '-' : '+')
+  return (
+    <div>
+      <form className="filtros" onSubmit={(e) => { e.preventDefault(); setPagina(1); carregar(1) }}>
+        <label>Tipo
+          <select value={filtro.tipo} onChange={(e) => setFiltro({ ...filtro, tipo: e.target.value })}>
+            <option value="">Todos</option>
+            {Object.entries(dados.tipos).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </label>
+        <label>Código do produto<input value={filtro.produto_codigo} onChange={(e) => setFiltro({ ...filtro, produto_codigo: e.target.value })} /></label>
+        <label>De<input type="date" value={filtro.de} onChange={(e) => setFiltro({ ...filtro, de: e.target.value })} /></label>
+        <label>Até<input type="date" value={filtro.ate} onChange={(e) => setFiltro({ ...filtro, ate: e.target.value })} /></label>
+        <button type="submit" className="secundario">Filtrar</button>
+      </form>
+      <Aviso erro={erro} />
+      {dados.itens.length === 0 && <p className="sutil">Nenhuma movimentação.</p>}
+      <ul className="lista">
+        {dados.itens.map((m) => (
+          <li key={m.id} className="cartao" data-testid="movimentacao">
+            <div className="item">
+              <strong>{dados.tipos[m.tipo] || m.tipo}</strong>
+              <strong>{sinal(m)}{m.quantidade} un · {real(m.valor_total)}</strong>
+            </div>
+            <div>{m.produto_nome} <span className="sutil">· {m.produto_codigo} · validade {dataBR(m.validade)} · custo {real(m.custo_unitario)}</span></div>
+            <div className="sutil">{m.origem} → {m.destino} · {m.motivo}</div>
+            <div className="sutil">{dataHora(m.data)} · {m.funcionario_nome}</div>
+          </li>
+        ))}
+      </ul>
+      <div className="acoes">
+        <button className="secundario" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)}>Anterior</button>
+        <span>Página {pagina} de {paginas}</span>
+        <button className="secundario" disabled={pagina >= paginas} onClick={() => setPagina(pagina + 1)}>Próxima</button>
+      </div>
+    </div>
+  )
+}
+
+const ABAS = [['saldo', 'Saldo'], ['entrada', 'Nova entrada'], ['historico', 'Histórico']]
+
+export default function EstoqueCentral() {
+  const [aba, setAba] = useState('saldo')
+  const [ok, setOk] = useState('')
+  return (
+    <section>
+      <h2>Estoque central</h2>
+      <div className="abas" role="tablist">
+        {ABAS.map(([k, n]) => (
+          <button key={k} role="tab" aria-selected={aba === k} className={aba === k ? 'aba ativa' : 'aba'} onClick={() => { setAba(k); setOk('') }}>{n}</button>
+        ))}
+      </div>
+      <Aviso ok={ok} />
+      {aba === 'saldo' && <Saldo aviso={setOk} />}
+      {aba === 'entrada' && <NovaEntrada aviso={setOk} />}
+      {aba === 'historico' && <Historico />}
+    </section>
+  )
+}
