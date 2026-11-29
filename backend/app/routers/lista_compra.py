@@ -1,0 +1,198 @@
+"""Etapa 2.1 — Rotina de geração da lista de compra.
+
+Regras (especificação + respostas do Marcone, 29/11/2026, "pode seguir" nas recomendações):
+- necessidade = estoque mínimo − estoque local − enviado ao mercadinho depois do último Excel
+  − separações ainda não enviadas para ele (para não reservar em dobro); arredondada para cima, só > 0;
+- disponível no central = saldo do lote do produto − reservas ativas; lote vencido não é enviado;
+- o central atende primeiro o prioritário, depois os demais pela maior necessidade;
+- o que o central atende vira separação reservada (validade em destaque); o resto vai para a compra;
+- gerar de novo substitui a lista anterior e cancela as separações ainda só reservadas;
+- lista de compra: um item por produto com a divisão por mercadinho; preço de compra = o do Excel
+  do mercadinho ou, na falta, o percentual sobre o preço de venda dele; juntando vários, o maior.
+"""
+import math
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from ..auditoria import registrar
+from ..calculos import custo_de_compra
+from ..db import get_db, marca_teste
+from ..security import exige
+from ..util import saida
+from .central import situacao_validade
+from .parametros import ler_parametros
+
+router = APIRouter(prefix="/lista-compra", tags=["lista de compra"])
+pode = exige("lista_compra")
+
+# Situações de separação que ainda seguram o saldo no central (2.3 acrescenta "separada").
+RESERVA_ATIVA = ("reservada", "separada")
+# Situações que já saíram do central rumo ao mercadinho (usadas a partir da 2.3).
+JA_ENVIADA = ("enviada", "recebida")
+
+
+async def enviado_apos_excel(mercadinho_id: str, produto_codigo: str, desde: datetime | None) -> int:
+    """Quantidade enviada ao mercadinho (pelo central ou por transferência) depois da data do último Excel."""
+    db = get_db()
+    filtro_data = {"$gt": desde} if desde else {"$exists": True}
+    total = 0
+    async for s in db.separacoes.find({"mercadinho_id": mercadinho_id, "produto_codigo": produto_codigo,
+                                       "situacao": {"$in": list(JA_ENVIADA)}, "enviado_em": filtro_data}):
+        total += s["quantidade"]
+    async for t in db.transferencias.find({"destino_mercadinho_id": mercadinho_id, "produto_codigo": produto_codigo,
+                                           "data": filtro_data}):
+        total += t["quantidade"]
+    return total
+
+
+async def _lock(db, dono: str) -> None:
+    agora = datetime.now(timezone.utc)
+    await db.travas.delete_one({"_id": "gerar_lista", "desde": {"$lt": agora - timedelta(minutes=2)}})  # trava esquecida
+    try:
+        await db.travas.insert_one({"_id": "gerar_lista", "dono": dono, "desde": agora})
+    except Exception:
+        raise HTTPException(409, "Já tem uma lista sendo gerada agora. Aguarde alguns segundos e tente de novo.")
+
+
+@router.post("/gerar", status_code=201)
+async def gerar(usuario: dict = Depends(pode)):
+    db = get_db()
+    geracao_id = str(uuid.uuid4())
+    await _lock(db, geracao_id)
+    try:
+        return await _gerar(db, geracao_id, usuario)
+    finally:
+        await db.travas.delete_one({"_id": "gerar_lista", "dono": geracao_id})
+
+
+async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
+    agora = datetime.now(timezone.utc)
+    params = await ler_parametros()
+
+    # 1. Substitui a lista anterior: cancela separações só reservadas e marca a geração antiga.
+    canceladas = await db.separacoes.update_many(
+        {"situacao": "reservada"}, {"$set": {"situacao": "cancelada", "cancelada_em": agora,
+                                             "cancelada_por_geracao": geracao_id}})
+    await db.geracoes_lista.update_many({"ativa": True}, {"$set": {"ativa": False, "substituida_em": agora}})
+    await db.itens_compra.update_many({"ativa": True, "situacao": "a_comprar"}, {"$set": {"ativa": False}})
+
+    # 2. Necessidades por mercadinho e produto ativo.
+    mercadinhos = {m["_id"]: m async for m in db.mercadinhos.find({"ativo": True})}
+    necessidades: dict[str, list[dict]] = {}
+    pendentes: dict[tuple, int] = {}
+    async for s in db.separacoes.find({"situacao": {"$in": list(RESERVA_ATIVA)}}):
+        k = (s["mercadinho_id"], s["produto_codigo"])
+        pendentes[k] = pendentes.get(k, 0) + s["quantidade"]
+    async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}}):
+        m = mercadinhos[e["mercadinho_id"]]
+        minimo, local = e.get("estoque_minimo") or 0, max(0, e.get("estoque_local") or 0)
+        enviado = await enviado_apos_excel(m["_id"], e["produto_codigo"], m.get("ultima_importacao_em"))
+        pend = pendentes.get((m["_id"], e["produto_codigo"]), 0)
+        nec = math.ceil(minimo - local - enviado - pend - 1e-9)
+        if nec <= 0:
+            continue
+        preco_compra, _ = custo_de_compra(e.get("preco_compra"), e.get("preco_venda"), params["percentual_custo"])
+        necessidades.setdefault(e["produto_codigo"], []).append({
+            "mercadinho": m, "necessidade": nec, "estoque": e, "preco_compra": preco_compra,
+            "enviado_apos_excel": enviado, "pendente": pend,
+        })
+
+    # 3. Disponível no central (um lote por produto), descontando reservas ativas; vencido não sai.
+    reservado: dict[str, int] = {}
+    async for s in db.separacoes.find({"situacao": {"$in": list(RESERVA_ATIVA)}}):
+        reservado[s["lote_id"]] = reservado.get(s["lote_id"], 0) + s["quantidade"]
+    lotes = {l["produto_codigo"]: l async for l in db.lotes_central.find(
+        {"produto_codigo": {"$in": list(necessidades)}, "quantidade": {"$gt": 0}})}
+
+    separacoes, itens, vencidos_retidos = [], [], []
+    for codigo, lista in necessidades.items():
+        # prioritário primeiro; depois maior necessidade; empate pelo nome
+        lista.sort(key=lambda n: (not n["mercadinho"].get("prioritario"), -n["necessidade"], n["mercadinho"]["nome"]))
+        lote = lotes.get(codigo)
+        disponivel, sit, dias = 0, None, None
+        if lote:
+            sit, dias = situacao_validade(lote.get("validade"), params["prazo_alerta_validade_dias"])
+            if sit == "vencido":
+                vencidos_retidos.append({"produto_codigo": codigo, "validade": lote.get("validade"),
+                                         "quantidade": lote["quantidade"]})
+            else:
+                disponivel = max(0, lote["quantidade"] - reservado.get(lote["_id"], 0))
+        destinos_compra = []
+        for n in lista:
+            atende = min(n["necessidade"], disponivel)
+            disponivel -= atende
+            e, m = n["estoque"], n["mercadinho"]
+            if atende > 0:
+                separacoes.append(marca_teste({
+                    "_id": str(uuid.uuid4()), "geracao_id": geracao_id, "situacao": "reservada",
+                    "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "prioritario": bool(m.get("prioritario")),
+                    "produto_codigo": codigo, "produto_nome": e.get("nome"), "codigo_barras": e.get("codigo_barras"),
+                    "lote_id": lote["_id"], "validade": lote.get("validade"), "situacao_validade": sit,
+                    "dias_para_vencer": dias, "quantidade": atende, "custo_unitario": lote["custo_unitario"],
+                    "criado_em": agora, "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"],
+                }))
+            falta = n["necessidade"] - atende
+            if falta > 0:
+                destinos_compra.append({"mercadinho_id": m["_id"], "mercadinho_nome": m["nome"],
+                                        "prioritario": bool(m.get("prioritario")), "quantidade": falta,
+                                        "preco_compra": n["preco_compra"], "preco_venda": e.get("preco_venda")})
+        if destinos_compra:
+            ref = lista[0]["estoque"]
+            precos_c = [d["preco_compra"] for d in destinos_compra if d["preco_compra"] is not None]
+            precos_v = [d["preco_venda"] for d in destinos_compra if d["preco_venda"] is not None]
+            itens.append(marca_teste({
+                "_id": str(uuid.uuid4()), "geracao_id": geracao_id, "ativa": True, "situacao": "a_comprar",
+                "produto_codigo": codigo, "produto_nome": ref.get("nome"), "codigo_barras": ref.get("codigo_barras"),
+                "preco_compra": max(precos_c) if precos_c else None, "preco_venda": max(precos_v) if precos_v else None,
+                "quantidade": sum(d["quantidade"] for d in destinos_compra), "destinos": destinos_compra,
+                "criado_em": agora,
+            }))
+
+    if separacoes:
+        await db.separacoes.insert_many(separacoes)
+    if itens:
+        await db.itens_compra.insert_many(itens)
+    resumo = {
+        "produtos_com_necessidade": len(necessidades),
+        "itens_para_comprar": len(itens), "unidades_para_comprar": sum(i["quantidade"] for i in itens),
+        "separacoes": len(separacoes), "unidades_do_central": sum(s["quantidade"] for s in separacoes),
+        "separacoes_anteriores_canceladas": canceladas.modified_count, "vencidos_retidos": len(vencidos_retidos),
+    }
+    geracao = marca_teste({
+        "_id": geracao_id, "ativa": True, "data": agora, "funcionario_id": usuario["_id"],
+        "funcionario_nome": usuario["nome"], "resumo": resumo, "vencidos_retidos": vencidos_retidos,
+        "prazo_alerta_dias": params["prazo_alerta_validade_dias"],
+    })
+    await db.geracoes_lista.insert_one(geracao)
+    await registrar("lista_compra_gerada", usuario, "geracao_lista", geracao_id, resumo)
+    return await _montar(db, geracao)
+
+
+async def _montar(db, geracao: dict) -> dict:
+    gid = geracao["_id"]
+    itens = [saida(i) async for i in db.itens_compra.find({"geracao_id": gid}).sort("produto_nome", 1)]
+    seps = [saida(s) async for s in db.separacoes.find({"geracao_id": gid, "situacao": {"$ne": "cancelada"}})
+            .sort([("prioritario", -1), ("mercadinho_nome", 1), ("produto_nome", 1)])]
+    por_merc: dict[str, dict] = {}
+    for s in seps:
+        g = por_merc.setdefault(s["mercadinho_id"], {"mercadinho_id": s["mercadinho_id"], "mercadinho_nome": s["mercadinho_nome"],
+                                                    "prioritario": s["prioritario"], "itens": []})
+        g["itens"].append(s)
+    return {"geracao": saida(dict(geracao)), "itens_compra": itens, "separacoes": list(por_merc.values())}
+
+
+@router.get("/atual")
+async def atual(_: dict = Depends(pode)):
+    db = get_db()
+    g = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
+    if not g:
+        return {"geracao": None, "itens_compra": [], "separacoes": []}
+    return await _montar(db, g)
+
+
+@router.get("/geracoes")
+async def geracoes(_: dict = Depends(pode)):
+    cur = get_db().geracoes_lista.find({}, {"vencidos_retidos": 0}).sort("data", -1).limit(30)
+    return [saida(g) async for g in cur]

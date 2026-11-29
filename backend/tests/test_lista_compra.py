@@ -1,0 +1,216 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.routers.central import hoje
+
+AGORA = datetime.now(timezone.utc)
+
+
+def dia(n):
+    return (hoje() + timedelta(days=n)).isoformat()
+
+
+@pytest.fixture
+async def cenario(db):
+    """Mercadinhos P (prioritário), A e B, todos com Excel importado há 1 dia."""
+    excel = AGORA - timedelta(days=1)
+    await db.mercadinhos.insert_many([
+        {"_id": "P", "nome": "Mercadinho P", "prioritario": True, "ativo": True, "ultima_importacao_em": excel, "is_test": True},
+        {"_id": "A", "nome": "Mercadinho A", "prioritario": False, "ativo": True, "ultima_importacao_em": excel, "is_test": True},
+        {"_id": "B", "nome": "Mercadinho B", "prioritario": False, "ativo": True, "ultima_importacao_em": excel, "is_test": True},
+    ])
+    await db.produtos.insert_one({"_id": "p1", "codigo": "1001", "nome": "TESTE Coca", "preco_venda": 15.99, "is_test": True})
+
+    async def estoque(merc, minimo, local, codigo="1001", ativo=True, preco_compra=9.0, preco_venda=15.99):
+        await db.estoque_mercadinho.insert_one({
+            "_id": f"{merc}-{codigo}", "mercadinho_id": merc, "produto_codigo": codigo, "nome": "TESTE Coca",
+            "codigo_barras": "789001", "preco_compra": preco_compra, "preco_venda": preco_venda,
+            "estoque_local": local, "estoque_minimo": minimo, "ativo": ativo, "is_test": True})
+
+    async def central(qtd, validade=None, codigo="1001", custo=8.0):
+        await db.lotes_central.insert_one({"_id": f"lote-{codigo}", "produto_codigo": codigo, "produto_nome": "TESTE Coca",
+                                           "validade": validade or dia(90), "quantidade": qtd, "custo_unitario": custo,
+                                           "is_test": True})
+    return estoque, central
+
+
+async def gerar(client, h):
+    r = await client.post("/api/lista-compra/gerar", headers=h)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def sep_de(res, merc):
+    for g in res["separacoes"]:
+        if g["mercadinho_id"] == merc:
+            return sum(i["quantidade"] for i in g["itens"])
+    return 0
+
+
+def compra_de(res, merc, codigo="1001"):
+    for i in res["itens_compra"]:
+        if i["produto_codigo"] == codigo:
+            return sum(d["quantidade"] for d in i["destinos"] if d["mercadinho_id"] == merc)
+    return 0
+
+
+async def test_exemplo_da_especificacao_10_8_6(client, admin, cenario):
+    estoque, central = cenario
+    await central(10)
+    await estoque("P", minimo=10, local=2)   # necessidade 8
+    await estoque("A", minimo=6, local=0)    # necessidade 6
+    res = await gerar(client, admin)
+    assert sep_de(res, "P") == 8 and sep_de(res, "A") == 2
+    assert compra_de(res, "P") == 0 and compra_de(res, "A") == 4
+    item = res["itens_compra"][0]
+    assert item["quantidade"] == 4 and item["codigo_barras"] == "789001" and item["produto_nome"] == "TESTE Coca"
+    assert item["preco_compra"] == 9.0 and item["preco_venda"] == 15.99
+    assert res["geracao"]["funcionario_nome"] == "Admin Teste" and res["geracao"]["data"]
+
+
+async def test_central_sem_saldo_tudo_vai_para_compra(client, admin, cenario):
+    estoque, _ = cenario
+    await estoque("P", minimo=10, local=2)
+    await estoque("A", minimo=6, local=0)
+    res = await gerar(client, admin)
+    assert res["separacoes"] == []
+    assert compra_de(res, "P") == 8 and compra_de(res, "A") == 6
+    assert res["itens_compra"][0]["quantidade"] == 14
+
+
+async def test_central_com_saldo_suficiente_nada_vai_para_compra(client, admin, cenario, db):
+    estoque, central = cenario
+    await central(50)
+    await estoque("P", minimo=10, local=2)
+    await estoque("A", minimo=6, local=0)
+    res = await gerar(client, admin)
+    assert sep_de(res, "P") == 8 and sep_de(res, "A") == 6
+    assert res["itens_compra"] == []
+    s = await db.separacoes.find_one({"mercadinho_id": "A"})
+    assert s["situacao"] == "reservada" and s["validade"] == dia(90) and s["is_test"] is True
+
+
+async def test_reserva_impede_dupla_alocacao(client, admin, cenario, db):
+    estoque, central = cenario
+    await central(10)
+    # 6 unidades já separadas (fisicamente) para outro mercadinho, ainda no central
+    await db.separacoes.insert_one({"_id": "s0", "situacao": "separada", "mercadinho_id": "B", "produto_codigo": "1001",
+                                    "lote_id": "lote-1001", "quantidade": 6, "is_test": True})
+    await estoque("P", minimo=10, local=2)  # 8
+    res = await gerar(client, admin)
+    assert sep_de(res, "P") == 4 and compra_de(res, "P") == 4
+    # gerar de novo não aloca as mesmas unidades duas vezes
+    res2 = await gerar(client, admin)
+    assert sep_de(res2, "P") == 4 and compra_de(res2, "P") == 4
+    ativas = [s async for s in db.separacoes.find({"situacao": {"$in": ["reservada", "separada"]}})]
+    assert sum(s["quantidade"] for s in ativas) == 10, "nunca reservar mais do que o saldo do central"
+
+
+async def test_gerar_de_novo_substitui_a_lista_e_cancela_reservas(client, admin, cenario, db):
+    estoque, central = cenario
+    await central(10)
+    await estoque("P", minimo=10, local=2)
+    r1 = await gerar(client, admin)
+    r2 = await gerar(client, admin)
+    assert r2["geracao"]["resumo"]["separacoes_anteriores_canceladas"] == 1
+    assert await db.separacoes.count_documents({"situacao": "reservada"}) == 1
+    assert (await db.geracoes_lista.find_one({"_id": r1["geracao"]["id"]}))["ativa"] is False
+    atual = (await client.get("/api/lista-compra/atual", headers=admin)).json()
+    assert atual["geracao"]["id"] == r2["geracao"]["id"]
+
+
+async def test_envio_posterior_ao_excel_desconta_a_necessidade(client, admin, cenario, db):
+    estoque, _ = cenario
+    await estoque("P", minimo=10, local=2)  # 8
+    # 3 enviadas pelo central depois do Excel e 2 por transferência; 5 enviadas ANTES do Excel não contam
+    await db.separacoes.insert_many([
+        {"_id": "e1", "situacao": "enviada", "mercadinho_id": "P", "produto_codigo": "1001", "lote_id": "x",
+         "quantidade": 3, "enviado_em": AGORA - timedelta(hours=2), "is_test": True},
+        {"_id": "e2", "situacao": "recebida", "mercadinho_id": "P", "produto_codigo": "1001", "lote_id": "x",
+         "quantidade": 5, "enviado_em": AGORA - timedelta(days=3), "is_test": True},
+    ])
+    await db.transferencias.insert_one({"_id": "t1", "destino_mercadinho_id": "P", "produto_codigo": "1001",
+                                        "quantidade": 2, "data": AGORA - timedelta(hours=1), "is_test": True})
+    res = await gerar(client, admin)
+    assert compra_de(res, "P") == 3
+
+
+async def test_prioridade_e_depois_maior_necessidade(client, admin, cenario):
+    estoque, central = cenario
+    await central(12)
+    await estoque("P", minimo=5, local=0)   # 5
+    await estoque("A", minimo=4, local=0)   # 4
+    await estoque("B", minimo=9, local=0)   # 9 -> maior necessidade entre os não prioritários
+    res = await gerar(client, admin)
+    assert sep_de(res, "P") == 5 and sep_de(res, "B") == 7 and sep_de(res, "A") == 0
+    assert compra_de(res, "B") == 2 and compra_de(res, "A") == 4
+
+
+async def test_lote_vencendo_e_enviado_com_validade_em_destaque(client, admin, cenario):
+    estoque, central = cenario
+    await central(5, validade=dia(5))
+    await estoque("P", minimo=5, local=0)
+    res = await gerar(client, admin)
+    item = res["separacoes"][0]["itens"][0]
+    assert item["quantidade"] == 5 and item["situacao_validade"] == "alerta" and item["dias_para_vencer"] == 5
+
+
+async def test_lote_vencido_nao_e_enviado(client, admin, cenario):
+    estoque, central = cenario
+    await central(5, validade=dia(-1))
+    await estoque("P", minimo=5, local=0)
+    res = await gerar(client, admin)
+    assert res["separacoes"] == [] and compra_de(res, "P") == 5
+    assert res["geracao"]["resumo"]["vencidos_retidos"] == 1
+
+
+async def test_ignora_inativos_e_quem_esta_acima_do_minimo(client, admin, cenario, db):
+    estoque, central = cenario
+    await estoque("P", minimo=5, local=8)             # acima do mínimo
+    await estoque("A", minimo=5, local=0, ativo=False)  # inativo no mercadinho
+    await estoque("B", minimo=5, local=-3)            # negativo conta como zero -> 5
+    await db.mercadinhos.insert_one({"_id": "X", "nome": "Fechado", "ativo": False, "is_test": True})
+    await db.estoque_mercadinho.insert_one({"_id": "X-1001", "mercadinho_id": "X", "produto_codigo": "1001",
+                                            "estoque_minimo": 9, "estoque_local": 0, "ativo": True, "is_test": True})
+    res = await gerar(client, admin)
+    assert compra_de(res, "P") == 0 and compra_de(res, "A") == 0 and compra_de(res, "B") == 5 and compra_de(res, "X") == 0
+
+
+async def test_preco_de_compra_pelo_percentual_e_o_maior(client, admin, cenario):
+    estoque, _ = cenario
+    await estoque("P", minimo=2, local=0, preco_compra=None, preco_venda=15.99)  # 60% -> 9,59
+    await estoque("A", minimo=2, local=0, preco_compra=9.2, preco_venda=14.99)
+    res = await gerar(client, admin)
+    item = res["itens_compra"][0]
+    assert item["preco_compra"] == 9.59 and item["preco_venda"] == 15.99
+    assert {d["mercadinho_nome"]: d["preco_compra"] for d in item["destinos"]} == {"Mercadinho P": 9.59, "Mercadinho A": 9.2}
+
+
+async def test_necessidade_fracionada_arredonda_para_cima(client, admin, cenario):
+    estoque, _ = cenario
+    await estoque("P", minimo=5, local=2.5)
+    res = await gerar(client, admin)
+    assert compra_de(res, "P") == 3
+
+
+async def test_registra_quem_gerou_e_permissao(client, admin, cenario, criar_funcionario, db):
+    estoque, _ = cenario
+    await estoque("P", minimo=5, local=0)
+    _, token = await criar_funcionario("comprador")
+    assert (await client.post("/api/lista-compra/gerar", headers=token)).status_code == 403
+    await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["lista_compra"]})
+    res = await gerar(client, token)
+    assert res["geracao"]["funcionario_nome"] == "Teste comprador"
+    assert await db.auditoria.find_one({"acao": "lista_compra_gerada"})
+    h = (await client.get("/api/lista-compra/geracoes", headers=admin)).json()
+    assert len(h) == 1
+
+
+async def test_duas_geracoes_ao_mesmo_tempo(client, admin, cenario, db):
+    await db.travas.insert_one({"_id": "gerar_lista", "dono": "outro", "desde": datetime.now(timezone.utc)})
+    r = await client.post("/api/lista-compra/gerar", headers=admin)
+    assert r.status_code == 409
+    # trava esquecida (mais de 2 minutos) não bloqueia para sempre
+    await db.travas.update_one({"_id": "gerar_lista"}, {"$set": {"desde": datetime.now(timezone.utc) - timedelta(minutes=5)}})
+    assert (await client.post("/api/lista-compra/gerar", headers=admin)).status_code == 201
