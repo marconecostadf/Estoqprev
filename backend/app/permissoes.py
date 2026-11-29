@@ -13,6 +13,9 @@ PERMISSOES: dict[str, str] = {
     "importacao": "Importação de planilhas",
     "estoque_central": "Estoque central",
     "lista_compra": "Lista de compra (gerar e consultar)",
+    "compras": "Comprar no mercado (lista compartilhada)",
+    "separacao": "Separação e envio do estoque central",
+    "recebimento": "Recebimento no mercadinho",
 }
 
 PERFIL_ADMIN = "administrador"

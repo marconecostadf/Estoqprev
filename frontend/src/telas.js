@@ -1,6 +1,7 @@
 // Cada tela do menu e a permissão que ela exige (mesmas chaves do backend).
 export const TELAS = [
   { caminho: '/lista-compra', nome: 'Lista de compra', permissao: 'lista_compra' },
+  { caminho: '/compras', nome: 'Comprar no mercado', permissao: 'compras' },
   { caminho: '/estoque-central', nome: 'Estoque central', permissao: 'estoque_central' },
   { caminho: '/importacao', nome: 'Importar planilha', permissao: 'importacao' },
   { caminho: '/funcionarios', nome: 'Funcionários', permissao: 'funcionarios' },

@@ -13,6 +13,7 @@ import MinhaSenha from './paginas/MinhaSenha'
 import Importacao from './paginas/Importacao'
 import EstoqueCentral from './paginas/EstoqueCentral'
 import ListaCompra from './paginas/ListaCompra'
+import Compras from './paginas/Compras'
 
 export default function App() {
   const { usuario, carregando } = useAuth()
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="/parametros" element={<Protegida permissao="parametros"><Parametros /></Protegida>} />
         <Route path="/auditoria" element={<Protegida permissao="auditoria"><Auditoria /></Protegida>} />
         <Route path="/lista-compra" element={<Protegida permissao="lista_compra"><ListaCompra /></Protegida>} />
+        <Route path="/compras" element={<Protegida permissao="compras"><Compras /></Protegida>} />
         <Route path="/estoque-central" element={<Protegida permissao="estoque_central"><EstoqueCentral /></Protegida>} />
         <Route path="/importacao" element={<Protegida permissao="importacao"><Importacao /></Protegida>} />
         <Route path="/minha-senha" element={<MinhaSenha />} />

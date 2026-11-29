@@ -1,0 +1,230 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, token } from '../api'
+import Aviso from '../componentes/Aviso'
+import { dataHora, real } from '../formatos'
+
+const ESTADOS = {
+  a_comprar: ['A comprar', 'cinza'],
+  indo_buscar: ['Indo buscar', 'destaque'],
+  comprado: ['Comprado', 'verde'],
+}
+const ORDEM = { a_comprar: 0, indo_buscar: 1, comprado: 2 }
+
+function endereçoTempoReal() {
+  const base = import.meta.env.VITE_API_URL || window.location.origin
+  return `${base.replace(/^http/, 'ws')}/api/ws/compras?token=${encodeURIComponent(token.ler() || '')}`
+}
+
+function ordenar(itens) {
+  return [...itens].sort((a, b) => (ORDEM[a.situacao] - ORDEM[b.situacao]) || (a.produto_nome || '').localeCompare(b.produto_nome || ''))
+}
+
+function paraMercadinhos(i) {
+  return i.destino === 'central' ? 0 : (i.destinos || []).reduce((n, d) => n + d.quantidade, 0)
+}
+
+// Conexão ao vivo: quem estiver com a lista aberta vê na hora o que os outros marcaram.
+function useTempoReal(aoReceber) {
+  const [conectado, setConectado] = useState(false)
+  const ref = useRef(aoReceber)
+  ref.current = aoReceber
+  useEffect(() => {
+    if (typeof WebSocket === 'undefined') return undefined
+    let ws, tentativa, fechado = false
+    const abrir = () => {
+      ws = new WebSocket(endereçoTempoReal())
+      ws.onopen = () => setConectado(true)
+      ws.onmessage = (ev) => { try { ref.current(JSON.parse(ev.data)) } catch { /* ignora */ } }
+      ws.onclose = () => { setConectado(false); if (!fechado) tentativa = setTimeout(abrir, 3000) }
+    }
+    abrir()
+    return () => { fechado = true; clearTimeout(tentativa); ws && ws.close() }
+  }, [])
+  return conectado
+}
+
+function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
+  const [qtd, setQtd] = useState(String(item.quantidade))
+  const [valor, setValor] = useState('')
+  const [validade, setValidade] = useState('')
+  const [semValidade, setSemValidade] = useState(false)
+  const excedente = Math.max(0, (parseInt(qtd, 10) || 0) - paraMercadinhos(item))
+  const id = item.id
+  function enviar(e) {
+    e.preventDefault()
+    aoConfirmar({
+      quantidade_comprada: parseInt(qtd, 10) || undefined,
+      valor_real_unitario: valor ? parseFloat(valor.replace(',', '.')) : undefined,
+      validade: excedente > 0 && !semValidade && validade ? validade : undefined,
+      sem_validade: excedente > 0 && semValidade,
+    })
+  }
+  return (
+    <form className="form-comprado" onSubmit={enviar}>
+      <div className="linha-campos">
+        <label htmlFor={`qtd-${id}`}>Quantidade comprada</label>
+        <input id={`qtd-${id}`} type="number" min="1" inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+        <label htmlFor={`valor-${id}`}>Valor pago por unidade (R$)</label>
+        <input id={`valor-${id}`} inputMode="decimal" placeholder={item.preco_compra ? `previsto ${real(item.preco_compra)}` : 'obrigatório'}
+          value={valor} onChange={(e) => setValor(e.target.value)} />
+      </div>
+      {excedente > 0 && (
+        <div className="excedente" data-testid="excedente">
+          <p><strong>{excedente} un vão para o estoque central.</strong> Informe a validade:</p>
+          <label htmlFor={`val-${id}`}>Validade</label>
+          <input id={`val-${id}`} type="date" value={validade} disabled={semValidade} onChange={(e) => setValidade(e.target.value)} />
+          <label className="caixa"><input type="checkbox" checked={semValidade} onChange={(e) => setSemValidade(e.target.checked)} /> Produto sem validade</label>
+        </div>
+      )}
+      <div className="acoes">
+        <button type="submit" disabled={ocupado}>Confirmar comprado</button>
+        <button type="button" className="secundario" onClick={aoCancelar}>Cancelar</button>
+      </div>
+    </form>
+  )
+}
+
+function Item({ item, executar, ocupado }) {
+  const [comprando, setComprando] = useState(false)
+  const [ajustando, setAjustando] = useState(false)
+  const [novaQtd, setNovaQtd] = useState(String(item.quantidade))
+  const [rotulo, classe] = ESTADOS[item.situacao] || ['', 'cinza']
+  const avancar = (corpo = {}) => executar(`/compras/itens/${item.id}/avancar`, { ...corpo, de: item.situacao })
+  return (
+    <li className={`cartao item-compra estado-${item.situacao}`} data-testid="item-compra">
+      <div className="item">
+        <strong>{item.produto_nome}</strong>
+        <strong className="qtd">{item.quantidade} un</strong>
+      </div>
+      <div className="sutil">Cód. {item.produto_codigo}{item.codigo_barras ? ` · Barras ${item.codigo_barras}` : ''}</div>
+      <div>Compra prevista {real(item.preco_compra)}{item.preco_venda ? ` · Venda ${real(item.preco_venda)}` : ''}</div>
+      <div className="destinos">
+        {item.destino === 'central'
+          ? <span className="etiqueta destaque">Direto para o estoque central</span>
+          : (item.destinos || []).map((d) => (
+            <span key={d.mercadinho_id} className="etiqueta cinza">{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}</span>
+          ))}
+      </div>
+      <div className="estado">
+        <span className={`etiqueta ${classe}`}>{rotulo}</span>
+        {item.situacao === 'indo_buscar' && <span> por <strong>{item.indo_buscar_por_nome}</strong></span>}
+        {item.situacao === 'comprado' && (
+          <span> por <strong>{item.comprado_por_nome}</strong> · {item.quantidade_comprada} un a {real(item.custo_real_unitario)}
+            {item.excedente_central > 0 ? ` · ${item.excedente_central} un para o central` : ''}</span>
+        )}
+      </div>
+
+      {comprando && item.situacao === 'indo_buscar' ? (
+        <FormComprado item={item} ocupado={ocupado} aoCancelar={() => setComprando(false)}
+          aoConfirmar={async (corpo) => { if (await avancar(corpo)) setComprando(false) }} />
+      ) : ajustando ? (
+        <form className="acoes nao-imprimir" onSubmit={async (e) => {
+          e.preventDefault()
+          if (await executar(`/compras/itens/${item.id}/quantidade`, { quantidade: parseInt(novaQtd, 10) }, 'PUT')) setAjustando(false)
+        }}>
+          <label htmlFor={`ajuste-${item.id}`}>Nova quantidade</label>
+          <input id={`ajuste-${item.id}`} type="number" min="1" value={novaQtd} onChange={(e) => setNovaQtd(e.target.value)} />
+          <button type="submit" disabled={ocupado}>Salvar</button>
+          <button type="button" className="secundario" onClick={() => setAjustando(false)}>Cancelar</button>
+        </form>
+      ) : (
+        <div className="acoes nao-imprimir">
+          {item.situacao === 'a_comprar' && <button disabled={ocupado} onClick={() => avancar()}>Vou buscar</button>}
+          {item.situacao === 'indo_buscar' && <button disabled={ocupado} onClick={() => setComprando(true)}>Comprado</button>}
+          {item.situacao !== 'a_comprar' && (
+            <button className="secundario" disabled={ocupado} onClick={() => executar(`/compras/itens/${item.id}/voltar`)}>Voltar</button>
+          )}
+          {item.situacao !== 'comprado' && (
+            <button className="secundario" onClick={() => { setNovaQtd(String(item.quantidade)); setAjustando(true) }}>Ajustar quantidade</button>
+          )}
+        </div>
+      )}
+    </li>
+  )
+}
+
+export default function Compras() {
+  const [geracao, setGeracao] = useState(null)
+  const [itens, setItens] = useState(null)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [filtro, setFiltro] = useState('todos')
+  const [novo, setNovo] = useState({ produto_codigo: '', quantidade: '' })
+
+  const carregar = useCallback(() => api('/compras/lista').then((r) => { setGeracao(r.geracao); setItens(ordenar(r.itens)) })
+    .catch((e) => setErro(e.message)), [])
+  useEffect(() => { carregar() }, [carregar])
+
+  const atualizarItem = useCallback((item) => setItens((lista) => {
+    if (!lista) return lista
+    const outros = lista.filter((i) => i.id !== item.id)
+    return ordenar(item.ativa === false ? outros : [...outros, item])
+  }), [])
+  const aoVivo = useTempoReal((msg) => { if (msg.tipo === 'item') atualizarItem(msg.item) })
+
+  async function executar(caminho, corpo, metodo = 'POST') {
+    setErro(''); setOk(''); setOcupado(true)
+    try {
+      const item = await api(caminho, { metodo, corpo })
+      atualizarItem(item)
+      return true
+    } catch (e) {
+      setErro(e.message)
+      if (e.status === 409 || e.status === 404) carregar()
+      return false
+    } finally { setOcupado(false) }
+  }
+
+  async function incluirCentral(e) {
+    e.preventDefault()
+    setErro(''); setOk('')
+    try {
+      const item = await api('/compras/itens-central', { metodo: 'POST',
+        corpo: { produto_codigo: novo.produto_codigo.trim(), quantidade: parseInt(novo.quantidade, 10) } })
+      atualizarItem(item)
+      setNovo({ produto_codigo: '', quantidade: '' })
+      setOk(`${item.produto_nome} incluído na lista, direto para o estoque central.`)
+    } catch (err) { setErro(err.message) }
+  }
+
+  const visiveis = (itens || []).filter((i) => filtro === 'todos' || i.situacao === filtro)
+  const contagem = (s) => (itens || []).filter((i) => i.situacao === s).length
+  return (
+    <section className="tela-compras">
+      <div className="cabecalho">
+        <h2>Comprar no mercado</h2>
+        <div className="acoes nao-imprimir">
+          <span className={`etiqueta ${aoVivo ? 'verde' : 'cinza'}`} data-testid="ao-vivo">{aoVivo ? 'Ao vivo' : 'Sem atualização ao vivo'}</span>
+          <button className="secundario" onClick={() => window.print()}>Imprimir</button>
+        </div>
+      </div>
+      <Aviso erro={erro} ok={ok} />
+      {geracao && <p className="sutil">Lista gerada em {dataHora(geracao.data)} por {geracao.funcionario_nome}.</p>}
+      {itens && itens.length === 0 && <p className="cartao">Nenhum item para comprar. Gere a lista na tela "Lista de compra".</p>}
+      {itens && itens.length > 0 && (
+        <div className="abas nao-imprimir" role="tablist">
+          {[['todos', `Todos (${itens.length})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],
+            ['indo_buscar', `Indo buscar (${contagem('indo_buscar')})`], ['comprado', `Comprados (${contagem('comprado')})`]].map(([k, t]) => (
+            <button key={k} role="tab" aria-selected={filtro === k} className={filtro === k ? 'aba ativa' : 'aba'} onClick={() => setFiltro(k)}>{t}</button>
+          ))}
+        </div>
+      )}
+      <ul className="lista">
+        {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} />)}
+      </ul>
+
+      <form className="cartao nao-imprimir" onSubmit={incluirCentral} aria-label="Comprar para o estoque central">
+        <h3>Comprar para o estoque central</h3>
+        <p className="sutil">Inclui na lista um produto que não foi pedido pelos mercadinhos. Tudo o que for comprado entra no estoque central.</p>
+        <div className="linha-campos">
+          <label htmlFor="central-codigo">Código do produto</label>
+          <input id="central-codigo" value={novo.produto_codigo} onChange={(e) => setNovo({ ...novo, produto_codigo: e.target.value })} required />
+          <label htmlFor="central-qtd">Quantidade</label>
+          <input id="central-qtd" type="number" min="1" value={novo.quantidade} onChange={(e) => setNovo({ ...novo, quantidade: e.target.value })} required />
+          <button type="submit">Incluir na lista</button>
+        </div>
+      </form>
+    </section>
+  )
+}

@@ -42,6 +42,19 @@ async def permissoes_do_perfil(perfil_id: str) -> list[str]:
     return list(perfil.get("permissoes", [])) if perfil else []
 
 
+async def usuario_do_token(token: str) -> dict | None:
+    """Usado pelo WebSocket, que recebe o token pela URL."""
+    try:
+        payload = jwt.decode(token, _secret(), algorithms=["HS256"])
+    except jwt.PyJWTError:
+        return None
+    func = await get_db().funcionarios.find_one({"_id": payload.get("sub")})
+    if not func or not func.get("ativo", True):
+        return None
+    func["permissoes"] = await permissoes_do_perfil(func["perfil_id"])
+    return func
+
+
 async def usuario_atual(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
     erro = HTTPException(status.HTTP_401_UNAUTHORIZED, "Sessão expirada ou inválida. Entre novamente.")
     if cred is None:
