@@ -7,6 +7,7 @@ export default function Perfis() {
   const [catalogo, setCatalogo] = useState([])
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
+  const [novoNome, setNovoNome] = useState('')
 
   async function carregar() {
     try {
@@ -31,9 +32,25 @@ export default function Perfis() {
     } catch (e) { setErro(e.message) }
   }
 
+  async function criar(e) {
+    e.preventDefault()
+    setErro(''); setOk('')
+    try {
+      await api('/perfis', { metodo: 'POST', corpo: { nome: novoNome, permissoes: [] } })
+      setOk(`Perfil "${novoNome.trim()}" criado. Marque as telas e salve.`)
+      setNovoNome('')
+      carregar()
+    } catch (e) { setErro(e.message) }
+  }
+
   return (
     <section>
       <h2>Perfis e permissões</h2>
+      <form className="acoes" onSubmit={criar} aria-label="Novo perfil">
+        <input placeholder="Nome do novo perfil" aria-label="Nome do novo perfil" value={novoNome}
+          onChange={(e) => setNovoNome(e.target.value)} required style={{ maxWidth: 320 }} />
+        <button type="submit">Criar perfil</button>
+      </form>
       <p className="sutil">Marque as telas que cada perfil pode acessar. O Administrador tem sempre acesso a tudo.</p>
       <Aviso erro={erro} ok={ok} />
       <div className="grade">

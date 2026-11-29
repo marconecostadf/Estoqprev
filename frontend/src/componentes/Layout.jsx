@@ -17,6 +17,7 @@ export default function Layout({ children }) {
           {telas.map((t) => (
             <NavLink key={t.caminho} to={t.caminho} onClick={() => setAberto(false)}>{t.nome}</NavLink>
           ))}
+          <NavLink to="/minha-senha" onClick={() => setAberto(false)}>Minha senha</NavLink>
           <span className="quem">{usuario.nome} · {usuario.perfil_nome}</span>
           <button className="secundario" onClick={sair}>Sair</button>
         </nav>

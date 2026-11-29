@@ -63,7 +63,8 @@ async def test_cadastro_de_mercadinhos_com_prioritario(client, admin, db):
     assert r.json()["prioritario"] is True
     assert await db.mercadinhos.count_documents({"is_test": True}) == 4
     a = await db.auditoria.find_one({"acao": "mercadinho_alterado"})
-    assert a["detalhes"] == {"antes": {"prioritario": False}, "depois": {"prioritario": True}}
+    assert a["detalhes"] == {"antes": {"prioritario": False}, "depois": {"prioritario": True},
+                             "prioritario_desmarcado_em": ["Condomínio A"]}
 
 
 async def test_mercadinho_nome_obrigatorio_e_unico(client, admin):
@@ -85,3 +86,42 @@ async def test_todo_registro_de_teste_tem_is_test(client, admin, criar_funcionar
     await client.post("/api/mercadinhos", headers=admin, json={"nome": "Gama"})
     for col in ("funcionarios", "mercadinhos", "auditoria"):
         assert await db[col].count_documents({"is_test": {"$ne": True}}) == 0, col
+
+
+async def test_so_um_mercadinho_prioritario(client, admin, db):
+    a = (await client.post("/api/mercadinhos", headers=admin, json={"nome": "A", "prioritario": True})).json()
+    b = (await client.post("/api/mercadinhos", headers=admin, json={"nome": "B"})).json()
+    c = (await client.post("/api/mercadinhos", headers=admin, json={"nome": "C", "prioritario": True})).json()
+    lista = (await client.get("/api/mercadinhos", headers=admin)).json()
+    assert [m["nome"] for m in lista if m["prioritario"]] == ["C"]
+    await client.put(f"/api/mercadinhos/{b['id']}", headers=admin, json={"prioritario": True})
+    lista = (await client.get("/api/mercadinhos", headers=admin)).json()
+    assert [m["nome"] for m in lista if m["prioritario"]] == ["B"]
+    aud = await db.auditoria.find_one({"acao": "mercadinho_alterado", "entidade_id": b["id"]})
+    assert aud["detalhes"]["prioritario_desmarcado_em"] == ["C"]
+    assert a["id"]
+
+
+async def test_desmarcar_prioritario_deixa_nenhum(client, admin):
+    a = (await client.post("/api/mercadinhos", headers=admin, json={"nome": "A", "prioritario": True})).json()
+    await client.put(f"/api/mercadinhos/{a['id']}", headers=admin, json={"prioritario": False})
+    lista = (await client.get("/api/mercadinhos", headers=admin)).json()
+    assert not any(m["prioritario"] for m in lista)
+
+
+async def test_funcionario_troca_a_propria_senha(client, criar_funcionario, db):
+    _, token = await criar_funcionario("operador_mercadinho", login="op1")
+    r = await client.post("/api/auth/trocar-senha", headers=token, json={"senha_atual": "errada", "nova_senha": "nova123"})
+    assert r.status_code == 422 and "atual" in r.json()["detail"]
+    r = await client.post("/api/auth/trocar-senha", headers=token, json={"senha_atual": "senha123", "nova_senha": "12"})
+    assert r.status_code == 422
+    r = await client.post("/api/auth/trocar-senha", headers=token, json={"senha_atual": "senha123", "nova_senha": "nova123"})
+    assert r.status_code == 200
+    assert (await client.post("/api/auth/login", json={"login": "op1", "senha": "senha123"})).status_code == 401
+    assert (await client.post("/api/auth/login", json={"login": "op1", "senha": "nova123"})).status_code == 200
+    assert await db.auditoria.find_one({"acao": "senha_trocada"})
+
+
+async def test_trocar_senha_exige_login(client):
+    r = await client.post("/api/auth/trocar-senha", json={"senha_atual": "a", "nova_senha": "bbbbbb"})
+    assert r.status_code == 401

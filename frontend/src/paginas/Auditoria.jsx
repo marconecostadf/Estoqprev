@@ -7,6 +7,8 @@ export const ACOES = {
   login_falhou: 'Tentativa de login falhou',
   funcionario_criado: 'Funcionário cadastrado',
   funcionario_alterado: 'Funcionário alterado',
+  perfil_criado: 'Perfil criado',
+  senha_trocada: 'Funcionário trocou a própria senha',
   perfil_alterado: 'Permissões de perfil alteradas',
   mercadinho_criado: 'Mercadinho cadastrado',
   mercadinho_alterado: 'Mercadinho alterado',

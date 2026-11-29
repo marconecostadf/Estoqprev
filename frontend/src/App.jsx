@@ -9,6 +9,7 @@ import Perfis from './paginas/Perfis'
 import Mercadinhos from './paginas/Mercadinhos'
 import Parametros from './paginas/Parametros'
 import Auditoria from './paginas/Auditoria'
+import MinhaSenha from './paginas/MinhaSenha'
 
 export default function App() {
   const { usuario, carregando } = useAuth()
@@ -23,6 +24,7 @@ export default function App() {
         <Route path="/mercadinhos" element={<Protegida permissao="mercadinhos"><Mercadinhos /></Protegida>} />
         <Route path="/parametros" element={<Protegida permissao="parametros"><Parametros /></Protegida>} />
         <Route path="/auditoria" element={<Protegida permissao="auditoria"><Auditoria /></Protegida>} />
+        <Route path="/minha-senha" element={<MinhaSenha />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>

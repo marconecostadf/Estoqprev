@@ -66,5 +66,36 @@ async def test_alteracao_de_perfil_grava_auditoria(client, admin, db):
     await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["auditoria"]})
     a = await db.auditoria.find_one({"acao": "perfil_alterado"})
     assert a["entidade_id"] == "comprador"
-    assert a["detalhes"] == {"antes": [], "depois": ["auditoria"]}
+    assert a["detalhes"] == {"antes": {"permissoes": []}, "depois": {"permissoes": ["auditoria"]}}
     assert a["funcionario_nome"] == "Admin Teste"
+
+
+async def test_admin_cria_perfil_novo_e_funcionario_usa(client, admin, criar_funcionario, db):
+    r = await client.post("/api/perfis", headers=admin, json={"nome": "Conferente", "permissoes": ["mercadinhos"]})
+    assert r.status_code == 201
+    perfil = r.json()
+    assert perfil["fixo"] is False
+    assert (await db.perfis.find_one({"_id": perfil["id"]}))["is_test"] is True
+    _, token = await criar_funcionario(perfil["id"], login="conf1")
+    assert (await client.get("/api/mercadinhos", headers=token)).status_code == 200
+    assert (await client.get("/api/parametros", headers=token)).status_code == 403
+    nomes = [p["nome"] for p in (await client.get("/api/perfis", headers=admin)).json()["perfis"]]
+    assert "Conferente" in nomes
+    assert await db.auditoria.find_one({"acao": "perfil_criado"})
+
+
+async def test_perfil_novo_nome_obrigatorio_e_unico(client, admin):
+    assert (await client.post("/api/perfis", headers=admin, json={"nome": " "})).status_code == 422
+    assert (await client.post("/api/perfis", headers=admin, json={"nome": "comprador"})).status_code == 409
+    assert (await client.post("/api/perfis", headers=admin, json={"nome": "X", "permissoes": ["nada"]})).status_code == 422
+
+
+async def test_renomear_perfil(client, admin):
+    p = (await client.post("/api/perfis", headers=admin, json={"nome": "Temp"})).json()
+    r = await client.put(f"/api/perfis/{p['id']}", headers=admin, json={"nome": "Temporário"})
+    assert r.status_code == 200 and r.json()["nome"] == "Temporário"
+
+
+async def test_sem_permissao_nao_cria_perfil(client, criar_funcionario):
+    _, token = await criar_funcionario("comprador")
+    assert (await client.post("/api/perfis", headers=token, json={"nome": "Hack"})).status_code == 403

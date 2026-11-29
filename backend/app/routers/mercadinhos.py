@@ -27,6 +27,15 @@ class MercadinhoEdicao(BaseModel):
     ativo: bool | None = None
 
 
+async def _desmarca_outros_prioritarios(merc_id: str) -> list[str]:
+    """Só um mercadinho pode ser prioritário: desmarca os demais e devolve os nomes."""
+    db = get_db()
+    outros = [m["nome"] async for m in db.mercadinhos.find({"prioritario": True, "_id": {"$ne": merc_id}})]
+    if outros:
+        await db.mercadinhos.update_many({"prioritario": True, "_id": {"$ne": merc_id}}, {"$set": {"prioritario": False}})
+    return outros
+
+
 @router.get("")
 async def listar(_: dict = Depends(pode)):
     return [saida(m) async for m in get_db().mercadinhos.find({}).sort("nome", 1)]
@@ -45,7 +54,10 @@ async def criar(dados: MercadinhoNovo, usuario: dict = Depends(pode)):
         "prioritario": dados.prioritario, "ativo": dados.ativo, "criado_em": datetime.now(timezone.utc),
     })
     await db.mercadinhos.insert_one(doc)
-    await registrar("mercadinho_criado", usuario, "mercadinho", doc["_id"], {"nome": nome, "prioritario": dados.prioritario})
+    detalhes = {"nome": nome, "prioritario": dados.prioritario}
+    if dados.prioritario:
+        detalhes["prioritario_desmarcado_em"] = await _desmarca_outros_prioritarios(doc["_id"])
+    await registrar("mercadinho_criado", usuario, "mercadinho", doc["_id"], detalhes)
     return saida(doc)
 
 
@@ -64,5 +76,10 @@ async def editar(merc_id: str, dados: MercadinhoEdicao, usuario: dict = Depends(
     if mud:
         await db.mercadinhos.update_one({"_id": merc_id}, {"$set": mud})
         antes = {k: atual.get(k) for k in mud}
-        await registrar("mercadinho_alterado", usuario, "mercadinho", merc_id, {"antes": antes, "depois": mud})
+        detalhes = {"antes": antes, "depois": mud}
+        if mud.get("prioritario") is True:
+            desmarcados = await _desmarca_outros_prioritarios(merc_id)
+            if desmarcados:
+                detalhes["prioritario_desmarcado_em"] = desmarcados
+        await registrar("mercadinho_alterado", usuario, "mercadinho", merc_id, detalhes)
     return saida(await db.mercadinhos.find_one({"_id": merc_id}))

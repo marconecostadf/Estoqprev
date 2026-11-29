@@ -3,7 +3,8 @@ from pydantic import BaseModel
 
 from ..auditoria import registrar
 from ..db import get_db
-from ..security import confere_senha, cria_token, permissoes_do_perfil, usuario_atual
+from .funcionarios import SENHA_MIN
+from ..security import confere_senha, cria_token, hash_senha, permissoes_do_perfil, usuario_atual
 
 router = APIRouter(prefix="/auth", tags=["autenticação"])
 
@@ -42,3 +43,20 @@ async def login(dados: LoginEntrada):
 @router.get("/eu")
 async def eu(usuario: dict = Depends(usuario_atual)):
     return await _dados_usuario(usuario)
+
+
+class TrocaSenha(BaseModel):
+    senha_atual: str
+    nova_senha: str
+
+
+@router.post("/trocar-senha")
+async def trocar_senha(dados: TrocaSenha, usuario: dict = Depends(usuario_atual)):
+    """Qualquer funcionário logado pode trocar a própria senha, informando a atual."""
+    if not confere_senha(dados.senha_atual, usuario.get("senha_hash", "")):
+        raise HTTPException(422, "A senha atual está incorreta.")
+    if len(dados.nova_senha) < SENHA_MIN:
+        raise HTTPException(422, f"A senha precisa ter pelo menos {SENHA_MIN} caracteres.")
+    await get_db().funcionarios.update_one({"_id": usuario["_id"]}, {"$set": {"senha_hash": hash_senha(dados.nova_senha)}})
+    await registrar("senha_trocada", usuario, "funcionario", usuario["_id"])
+    return {"ok": True}

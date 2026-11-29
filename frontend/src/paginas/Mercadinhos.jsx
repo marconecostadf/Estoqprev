@@ -43,6 +43,7 @@ export default function Mercadinhos() {
           <label>Nome<input value={form.nome} onChange={campo('nome')} required /></label>
           <label>Endereço / condomínio<input value={form.endereco} onChange={campo('endereco')} /></label>
           <label className="linha"><input type="checkbox" checked={form.prioritario} onChange={campo('prioritario')} /> Prioritário</label>
+          <p className="sutil">Só um mercadinho pode ser prioritário. Ao marcar este, o anterior é desmarcado.</p>
           <label className="linha"><input type="checkbox" checked={form.ativo} onChange={campo('ativo')} /> Ativo</label>
           <div className="acoes">
             <button type="submit">Salvar</button>
