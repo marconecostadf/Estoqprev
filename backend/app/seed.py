@@ -14,6 +14,7 @@ PARAMETROS_PADRAO = {
     "_id": "geral",
     "percentual_custo": 60.0,
     "prazo_alerta_validade_dias": 30,
+    "dias_alerta_importacao": 2,
 }
 
 

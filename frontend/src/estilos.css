@@ -101,3 +101,18 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .sep.alerta { background: #fef3c7; padding: .5rem; border-radius: 6px; }
 .validade-sep { display: block; font-size: .95rem; }
 .validade-sep.alerta strong { color: #92400e; font-size: 1.05rem; }
+/* Dashboard */
+.dashboard { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.painel { border-top: 4px solid var(--ouro); }
+.painel.alerta-grave { border-top-color: #dc2626; background: #fff7f7; }
+.painel.alerta-leve { border-top-color: #f59e0b; }
+.painel-topo { display: flex; justify-content: space-between; align-items: baseline; }
+.painel-topo a { color: var(--cor); font-weight: 600; }
+.painel h3 { font-size: 1rem; }
+.nums { display: flex; gap: 1rem; flex-wrap: wrap; margin: .3rem 0; }
+.num { display: grid; }
+.num strong { font-size: 1.6rem; line-height: 1.1; }
+.num span { font-size: .8rem; color: var(--sutil); }
+.mini { list-style: none; padding: 0; margin: .3rem 0; display: grid; gap: .35rem; font-size: .95rem; }
+.mini li.atrasado { color: #92400e; }
+.secao { margin-top: 1.5rem; }

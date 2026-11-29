@@ -26,7 +26,7 @@ export default function Parametros() {
     try {
       const salvo = await api('/parametros', {
         metodo: 'PUT',
-        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias) },
+        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao) },
       })
       setForm(salvo)
       setOk('Parâmetros salvos.')
@@ -48,6 +48,9 @@ export default function Parametros() {
             <option value={30}>30 dias</option>
             <option value={40}>40 dias</option>
           </select>
+        </label>
+        <label>Avisar quando um mercadinho ficar sem importar planilha por mais de (dias)
+          <input type="number" min={1} max={60} value={form.dias_alerta_importacao ?? 2} onChange={(e) => setForm({ ...form, dias_alerta_importacao: e.target.value })} />
         </label>
         <p className="sutil">O mercadinho prioritário é marcado no cadastro de cada mercadinho, na tela Mercadinhos.</p>
         <button type="submit">Salvar parâmetros</button>

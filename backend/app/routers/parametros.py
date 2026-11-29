@@ -16,11 +16,13 @@ PRAZOS_VALIDOS = (30, 40)
 class ParametrosEdicao(BaseModel):
     percentual_custo: float | None = None
     prazo_alerta_validade_dias: int | None = None
+    dias_alerta_importacao: int | None = None
 
 
 async def ler_parametros() -> dict:
     doc = await get_db().parametros.find_one({"_id": "geral"}) or dict(PARAMETROS_PADRAO)
-    return {"percentual_custo": doc["percentual_custo"], "prazo_alerta_validade_dias": doc["prazo_alerta_validade_dias"]}
+    return {"percentual_custo": doc["percentual_custo"], "prazo_alerta_validade_dias": doc["prazo_alerta_validade_dias"],
+            "dias_alerta_importacao": doc.get("dias_alerta_importacao", PARAMETROS_PADRAO["dias_alerta_importacao"])}
 
 
 @router.get("")
@@ -35,6 +37,8 @@ async def alterar(dados: ParametrosEdicao, usuario: dict = Depends(pode)):
         raise HTTPException(422, "O percentual de custo deve ser maior que 0 e no máximo 100.")
     if "prazo_alerta_validade_dias" in mud and mud["prazo_alerta_validade_dias"] not in PRAZOS_VALIDOS:
         raise HTTPException(422, "O prazo de alerta de validade deve ser 30 ou 40 dias.")
+    if "dias_alerta_importacao" in mud and not (1 <= mud["dias_alerta_importacao"] <= 60):
+        raise HTTPException(422, "Os dias sem importar planilha devem ficar entre 1 e 60.")
     antes = await ler_parametros()
     if mud:
         await get_db().parametros.update_one({"_id": "geral"}, {"$set": mud}, upsert=True)
