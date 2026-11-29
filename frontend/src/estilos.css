@@ -1,0 +1,58 @@
+:root {
+  --cor: #a87810; --cor-escura: #8a6208; --ouro: #e0a91f; --preto: #0a0a0a; --fundo: #f4f6f8; --texto: #1f2937; --sutil: #6b7280;
+  --borda: #e5e7eb; --erro: #b91c1c; --ok: #166534;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--texto);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); }
+h1, h2, h3 { margin: 0 0 .5rem; }
+.centro { text-align: center; margin-top: 3rem; }
+.sutil { color: var(--sutil); font-size: .9rem; }
+button { background: var(--cor); color: #fff; border: 0; border-radius: 8px; padding: .65rem 1rem; font-size: 1rem; cursor: pointer; min-height: 44px; }
+button:hover { background: var(--cor-escura); }
+button:disabled { opacity: .5; cursor: default; }
+button.secundario { background: #fff; color: var(--cor); border: 1px solid var(--cor); }
+input, select { width: 100%; padding: .6rem; font-size: 1rem; border: 1px solid var(--borda); border-radius: 8px; margin-top: .25rem; min-height: 44px; background: #fff; }
+input[type=checkbox] { width: 1.2rem; min-height: auto; margin: 0; }
+label { display: block; font-weight: 500; }
+label.linha { display: flex; gap: .5rem; align-items: center; font-weight: 400; padding: .3rem 0; }
+.cartao { background: #fff; border: 1px solid var(--borda); border-radius: 12px; padding: 1rem; }
+.tela-login { min-height: 100vh; display: grid; place-items: center; padding: 1rem; background: var(--preto); }
+.banner { width: 100%; height: auto; border-radius: 8px; display: block; }
+.tela-login form { width: 100%; max-width: 420px; display: grid; gap: .9rem; }
+.topo { background: var(--preto); border-bottom: 2px solid var(--ouro); color: #fff; display: flex; flex-wrap: wrap; align-items: center; padding: .5rem 1rem; gap: .5rem; position: sticky; top: 0; z-index: 10; }
+.marca { color: #fff; font-weight: 800; font-size: 1.25rem; text-decoration: none; margin-right: auto; display: flex; align-items: center; gap: .5rem; font-style: italic; }
+.ouro { color: var(--ouro); }
+.botao-menu { display: none; background: transparent; font-size: 1.4rem; }
+.menu { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+.menu a { color: #fff; text-decoration: none; padding: .5rem .7rem; border-radius: 6px; }
+.menu a.active { background: rgba(224,169,31,.25); color: var(--ouro); }
+.menu .quem { font-size: .85rem; opacity: .9; padding: 0 .5rem; }
+.menu button.secundario { background: transparent; color: #fff; border-color: #fff; min-height: 36px; padding: .3rem .8rem; }
+.conteudo { max-width: 960px; margin: 0 auto; padding: 1rem; }
+.cabecalho { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.atalho { text-decoration: none; color: var(--cor); font-weight: 600; font-size: 1.1rem; }
+.lista { list-style: none; padding: 0; display: grid; gap: .5rem; }
+.item { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.formulario { display: grid; gap: .8rem; margin-bottom: 1rem; max-width: 520px; }
+.acoes { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.aviso { padding: .6rem .8rem; border-radius: 8px; }
+.aviso.erro { background: #fee2e2; color: var(--erro); }
+.aviso.ok { background: #dcfce7; color: var(--ok); }
+.etiqueta { font-size: .75rem; padding: .1rem .5rem; border-radius: 999px; }
+.etiqueta.destaque { background: #fef3c7; color: #92400e; }
+.etiqueta.cinza { background: #e5e7eb; color: #374151; }
+.filtro { max-width: 320px; }
+.detalhes { display: block; font-size: .8rem; color: var(--sutil); word-break: break-all; margin-top: .3rem; }
+fieldset { margin: 0; }
+@media (max-width: 720px) {
+  .botao-menu { display: block; }
+  .menu { display: none; width: 100%; flex-direction: column; align-items: stretch; }
+  .menu.aberto { display: flex; }
+  .menu .quem { padding: .5rem .7rem; }
+}
+.resumo { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.numero { background: var(--fundo); border-radius: 8px; padding: .6rem; text-align: center; }
+.numero strong { display: block; font-size: 1.6rem; }
+details summary { cursor: pointer; color: var(--cor); }

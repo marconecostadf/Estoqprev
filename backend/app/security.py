@@ -1,0 +1,66 @@
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+import jwt
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from .config import settings
+from .db import get_db
+from .permissoes import PERFIL_ADMIN, PERMISSOES
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def hash_senha(senha: str) -> str:
+    return bcrypt.hashpw(senha.encode(), bcrypt.gensalt()).decode()
+
+
+def confere_senha(senha: str, hash_: str) -> bool:
+    try:
+        return bcrypt.checkpw(senha.encode(), hash_.encode())
+    except ValueError:
+        return False
+
+
+def _secret() -> str:
+    if not settings.jwt_secret:
+        raise RuntimeError("JWT_SECRET não configurado no .env")
+    return settings.jwt_secret
+
+
+def cria_token(funcionario_id: str) -> str:
+    agora = datetime.now(timezone.utc)
+    payload = {"sub": funcionario_id, "iat": agora, "exp": agora + timedelta(hours=settings.jwt_expira_horas)}
+    return jwt.encode(payload, _secret(), algorithm="HS256")
+
+
+async def permissoes_do_perfil(perfil_id: str) -> list[str]:
+    if perfil_id == PERFIL_ADMIN:
+        return list(PERMISSOES)
+    perfil = await get_db().perfis.find_one({"_id": perfil_id})
+    return list(perfil.get("permissoes", [])) if perfil else []
+
+
+async def usuario_atual(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
+    erro = HTTPException(status.HTTP_401_UNAUTHORIZED, "Sessão expirada ou inválida. Entre novamente.")
+    if cred is None:
+        raise erro
+    try:
+        payload = jwt.decode(cred.credentials, _secret(), algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise erro
+    func = await get_db().funcionarios.find_one({"_id": payload.get("sub")})
+    if not func or not func.get("ativo", True):
+        raise erro
+    func["permissoes"] = await permissoes_do_perfil(func["perfil_id"])
+    return func
+
+
+def exige(permissao: str):
+    """Dependência: bloqueia (403) quem não tem a permissão no perfil."""
+    async def _dep(usuario: dict = Depends(usuario_atual)) -> dict:
+        if permissao not in usuario["permissoes"]:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Seu perfil não tem acesso a esta tela.")
+        return usuario
+    return _dep

@@ -1,0 +1,65 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import Aviso from '../componentes/Aviso'
+
+const real = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
+export default function Parametros() {
+  const [form, setForm] = useState(null)
+  const [venda, setVenda] = useState('15,99')
+  const [exemplo, setExemplo] = useState(null)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+
+  useEffect(() => { api('/parametros').then(setForm).catch((e) => setErro(e.message)) }, [])
+
+  async function calcularExemplo(v = venda) {
+    const n = Number(String(v).replace(/\./g, '').replace(',', '.'))
+    if (!Number.isFinite(n) || n <= 0) { setExemplo(null); return }
+    try { setExemplo(await api(`/parametros/custo-exemplo?valor_venda=${n}`)) } catch { setExemplo(null) }
+  }
+  useEffect(() => { if (form) calcularExemplo() }, [form?.percentual_custo]) // eslint-disable-line
+
+  async function salvar(e) {
+    e.preventDefault()
+    setErro(''); setOk('')
+    try {
+      const salvo = await api('/parametros', {
+        metodo: 'PUT',
+        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias) },
+      })
+      setForm(salvo)
+      setOk('Parâmetros salvos.')
+    } catch (e) { setErro(e.message) }
+  }
+
+  if (!form) return <section><h2>Parâmetros</h2><Aviso erro={erro} /></section>
+
+  return (
+    <section>
+      <h2>Parâmetros</h2>
+      <Aviso erro={erro} ok={ok} />
+      <form className="cartao formulario" onSubmit={salvar} aria-label="Parâmetros">
+        <label>Percentual do custo de compra sobre o valor de venda (%)
+          <input inputMode="decimal" value={form.percentual_custo} onChange={(e) => setForm({ ...form, percentual_custo: e.target.value })} required />
+        </label>
+        <label>Prazo de alerta de validade
+          <select value={form.prazo_alerta_validade_dias} onChange={(e) => setForm({ ...form, prazo_alerta_validade_dias: Number(e.target.value) })}>
+            <option value={30}>30 dias</option>
+            <option value={40}>40 dias</option>
+          </select>
+        </label>
+        <p className="sutil">O mercadinho prioritário é marcado no cadastro de cada mercadinho, na tela Mercadinhos.</p>
+        <button type="submit">Salvar parâmetros</button>
+      </form>
+      <div className="cartao formulario">
+        <h3>Simular custo</h3>
+        <label>Valor de venda (R$)
+          <input inputMode="decimal" value={venda} onChange={(e) => { setVenda(e.target.value); calcularExemplo(e.target.value) }} />
+        </label>
+        {exemplo && <p data-testid="custo-exemplo">Custo estimado ({exemplo.percentual_custo}%): <strong>{real(exemplo.custo)}</strong></p>}
+        <p className="sutil">O cálculo usa o percentual salvo.</p>
+      </div>
+    </section>
+  )
+}

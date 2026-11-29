@@ -15,10 +15,11 @@ Sistema de estoque (nome do repositório: `estoqprev`). Desenvolvimento com Clau
 - Quando o usuário escrever "implementado", o prompt anterior já foi aplicado. Tudo o que vier depois vai num prompt novo, sem repetir o que já foi implementado.
 
 ## Stack (preencher)
-- Front-end: _a definir_
-- Back-end: _a definir_
-- Banco de dados: _a definir_
-- Comandos de build/teste: _a definir_
+- Front-end: React + Vite, PWA (`frontend/`)
+- Back-end: FastAPI, Python 3.11+ (`backend/`)
+- Banco de dados: MongoDB
+- Testes: `cd backend && python -m pytest` e `cd frontend && npm test`
+- Build: `cd frontend && npm run build`
 
 ## Convenções
 - Não commitar segredos (`.env`, chaves, tokens).

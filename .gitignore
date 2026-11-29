@@ -1,14 +1,17 @@
 # Segredos
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 
 # Dependências e builds
 node_modules/
 dist/
+dev-dist/
 build/
 __pycache__/
+.pytest_cache/
 *.pyc
 .venv/
 

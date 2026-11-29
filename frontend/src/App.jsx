@@ -1,0 +1,34 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { useAuth } from './auth'
+import Layout from './componentes/Layout'
+import Protegida from './componentes/Protegida'
+import Login from './paginas/Login'
+import Inicio from './paginas/Inicio'
+import Funcionarios from './paginas/Funcionarios'
+import Perfis from './paginas/Perfis'
+import Mercadinhos from './paginas/Mercadinhos'
+import Parametros from './paginas/Parametros'
+import Auditoria from './paginas/Auditoria'
+import MinhaSenha from './paginas/MinhaSenha'
+import Importacao from './paginas/Importacao'
+
+export default function App() {
+  const { usuario, carregando } = useAuth()
+  if (carregando) return <p className="centro">Carregando…</p>
+  if (!usuario) return <Login />
+  return (
+    <Layout>
+      <Routes>
+        <Route path="/" element={<Inicio />} />
+        <Route path="/funcionarios" element={<Protegida permissao="funcionarios"><Funcionarios /></Protegida>} />
+        <Route path="/perfis" element={<Protegida permissao="perfis"><Perfis /></Protegida>} />
+        <Route path="/mercadinhos" element={<Protegida permissao="mercadinhos"><Mercadinhos /></Protegida>} />
+        <Route path="/parametros" element={<Protegida permissao="parametros"><Parametros /></Protegida>} />
+        <Route path="/auditoria" element={<Protegida permissao="auditoria"><Auditoria /></Protegida>} />
+        <Route path="/importacao" element={<Protegida permissao="importacao"><Importacao /></Protegida>} />
+        <Route path="/minha-senha" element={<MinhaSenha />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  )
+}

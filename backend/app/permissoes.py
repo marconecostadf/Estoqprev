@@ -1,0 +1,23 @@
+"""Catálogo de permissões e perfis padrão.
+
+Cada tela/rotina do app tem uma chave de permissão. Novas etapas acrescentam
+chaves aqui. O perfil Administrador sempre tem todas as permissões.
+"""
+
+PERMISSOES: dict[str, str] = {
+    "funcionarios": "Cadastro de funcionários",
+    "perfis": "Perfis e permissões",
+    "mercadinhos": "Cadastro de mercadinhos",
+    "parametros": "Parâmetros",
+    "auditoria": "Registro de auditoria",
+    "importacao": "Importação de planilhas",
+}
+
+PERFIL_ADMIN = "administrador"
+
+PERFIS_PADRAO = [
+    {"_id": PERFIL_ADMIN, "nome": "Administrador", "permissoes": list(PERMISSOES), "fixo": True},
+    {"_id": "operador_mercadinho", "nome": "Operador de mercadinho", "permissoes": [], "fixo": False},
+    {"_id": "comprador", "nome": "Comprador", "permissoes": [], "fixo": False},
+    {"_id": "operador_central", "nome": "Operador do estoque central", "permissoes": [], "fixo": False},
+]

@@ -1,0 +1,63 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import Aviso from '../componentes/Aviso'
+
+export const ACOES = {
+  login: 'Entrou no sistema',
+  login_falhou: 'Tentativa de login falhou',
+  funcionario_criado: 'Funcionário cadastrado',
+  funcionario_alterado: 'Funcionário alterado',
+  importacao_confirmada: 'Planilha importada',
+  perfil_criado: 'Perfil criado',
+  senha_trocada: 'Funcionário trocou a própria senha',
+  perfil_alterado: 'Permissões de perfil alteradas',
+  mercadinho_criado: 'Mercadinho cadastrado',
+  mercadinho_alterado: 'Mercadinho alterado',
+  parametros_alterados: 'Parâmetros alterados',
+}
+const POR_PAGINA = 50
+
+export default function Auditoria() {
+  const [acao, setAcao] = useState('')
+  const [pagina, setPagina] = useState(1)
+  const [dados, setDados] = useState({ total: 0, itens: [] })
+  const [erro, setErro] = useState('')
+
+  useEffect(() => {
+    const q = new URLSearchParams({ pagina, por_pagina: POR_PAGINA })
+    if (acao) q.set('acao', acao)
+    api(`/auditoria?${q}`).then(setDados).catch((e) => setErro(e.message))
+  }, [acao, pagina])
+
+  const paginas = Math.max(1, Math.ceil(dados.total / POR_PAGINA))
+
+  return (
+    <section>
+      <h2>Registro de auditoria</h2>
+      <Aviso erro={erro} />
+      <label className="filtro">Ação
+        <select value={acao} onChange={(e) => { setAcao(e.target.value); setPagina(1) }}>
+          <option value="">Todas</option>
+          {Object.entries(ACOES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+      </label>
+      <ul className="lista">
+        {dados.itens.map((a) => (
+          <li key={a.id} className="cartao">
+            <div><strong>{ACOES[a.acao] || a.acao}</strong></div>
+            <div className="sutil">
+              {new Date(a.data).toLocaleString('pt-BR')} · {a.funcionario_nome || (a.detalhes?.login ? `login "${a.detalhes.login}"` : '—')}
+            </div>
+            {a.detalhes && Object.keys(a.detalhes).length > 0 && <code className="detalhes">{JSON.stringify(a.detalhes)}</code>}
+          </li>
+        ))}
+      </ul>
+      {dados.itens.length === 0 && <p className="sutil">Nenhum registro.</p>}
+      <div className="acoes">
+        <button className="secundario" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)}>Anterior</button>
+        <span>Página {pagina} de {paginas}</span>
+        <button className="secundario" disabled={pagina >= paginas} onClick={() => setPagina(pagina + 1)}>Próxima</button>
+      </div>
+    </section>
+  )
+}
