@@ -19,19 +19,23 @@ function Linha({ s, aoReceber }) {
       <div className="sutil">
         {s.origem === 'compra' ? 'Compra no mercado' : 'Estoque central'} · enviado por {s.enviado_por_nome} em {dataHora(s.enviado_em)}
       </div>
-      <form className="linha-campos nao-imprimir" onSubmit={(e) => { e.preventDefault(); aoReceber(s, n, obs) }}>
-        <label htmlFor={`rec-${s.id}`}>Quantidade que chegou</label>
-        <input id={`rec-${s.id}`} type="number" min="0" value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+      <form className="form-recebimento nao-imprimir" onSubmit={(e) => { e.preventDefault(); aoReceber(s, n, obs) }}>
+        <div className="campo">
+          <label htmlFor={`rec-${s.id}`}>Quantidade que chegou</label>
+          <input id={`rec-${s.id}`} type="number" min="0" value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+        </div>
         {diverg !== 0 && (
-          <>
-            <p className="aviso erro" data-testid="divergencia">
-              Divergência: {diverg > 0 ? `${diverg} a mais` : `${-diverg} a menos`}
-            </p>
+          <div className="campo">
             <label htmlFor={`obs-${s.id}`}>Observação</label>
             <input id={`obs-${s.id}`} value={obs} onChange={(e) => setObs(e.target.value)} />
-          </>
+          </div>
         )}
         <button type="submit">Confirmar recebimento</button>
+        {diverg !== 0 && (
+          <p className="aviso erro divergencia" data-testid="divergencia">
+            Divergência: {diverg > 0 ? `${diverg} a mais` : `${-diverg} a menos`} (fica registrada)
+          </p>
+        )}
       </form>
     </li>
   )

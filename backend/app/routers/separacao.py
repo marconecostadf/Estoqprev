@@ -122,6 +122,7 @@ async def _enviar(sep_id: str, usuario: dict) -> dict:
         raise HTTPException(422, f"{s.get('produto_nome')}: o lote do central está vencido e não pode ser enviado.")
     agora = datetime.now(timezone.utc)
     novo = await _trocar(s, "separada", {"$set": {"situacao": "enviada", "enviado_em": agora, "validade": lote.get("validade"),
+                                                  "custo_unitario": lote.get("custo_unitario", s.get("custo_unitario")),
                                                   "enviado_por_id": usuario["_id"], "enviado_por_nome": usuario["nome"]}})
     try:
         _, mov = await sair_do_central(usuario, s["lote_id"], s["quantidade"], "saida_envio",

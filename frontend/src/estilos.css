@@ -136,3 +136,7 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .sep.vencido { background: #fee2e2; padding: .5rem; border-radius: 6px; }
 .validade-sep.vencido strong { color: #b91c1c; font-size: 1.05rem; }
 @media print { .sep.alerta, .sep.vencido { border: 2px solid #000; } .validade-sep strong { text-decoration: underline; } }
+.form-recebimento { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: flex-end; margin-top: .5rem; }
+.form-recebimento .campo { display: grid; gap: .2rem; min-width: 160px; flex: 1 1 160px; }
+.form-recebimento button { flex: 0 0 auto; }
+.form-recebimento .divergencia { flex-basis: 100%; margin: 0; }
