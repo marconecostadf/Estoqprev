@@ -47,7 +47,7 @@
 ### Outros casos
 9. Gere de novo sem mudar nada: o resultado é o mesmo e as reservas não dobram (a separação continua 8 + 2).
 10. Entrada de mais 50 Cocas no central → gerar: a Coca sai da compra.
-11. Estoque central: altere a validade da Pipoca para uma data passada não é possível pela tela. Para ver o caso "vencido", lance uma entrada de outro produto com validade de ontem: ao gerar, aparece o aviso de vencidos não enviados, e o produto vai para a compra.
+11. Caso "vencido": no Estoque central, lance uma entrada do Chocolate com validade de ontem. Ao gerar, aparece o aviso "produto(s) do central estão vencidos e não foram enviados", e o Chocolate continua todo na compra.
 12. Entre como `teste.comprador` sem a permissão: "Acesso negado". Libere "Lista de compra" no perfil Comprador e gere a lista por ele. Na tela aparece "por Teste Comprador".
 13. **Auditoria** → "Lista de compra gerada" com o resumo.
 
