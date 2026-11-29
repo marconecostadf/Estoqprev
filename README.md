@@ -6,6 +6,12 @@ App web/PWA de prevenção de perdas, validade, lista de compras e estoque centr
 - **backend/**: FastAPI (Python 3.11+).
 - **Banco**: MongoDB.
 
+## Como trabalhamos
+- Código e evolução: Claude Code, neste repositório.
+- Build e publicação: plataforma Emergent.
+- Regras do agente e prompts: veja `CLAUDE.md`.
+- Entregas por etapa, com testes e roteiro de teste manual em `docs/etapa-*.md`.
+
 > README completo (publicação no Emergent, variáveis de produção) fica para a Etapa 5.3.
 
 ## Rodar localmente
