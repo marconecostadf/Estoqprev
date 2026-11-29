@@ -1,0 +1,68 @@
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from ..auditoria import registrar
+from ..db import get_db, marca_teste
+from ..security import exige
+from ..util import saida
+
+router = APIRouter(prefix="/mercadinhos", tags=["mercadinhos"])
+pode = exige("mercadinhos")
+
+
+class MercadinhoNovo(BaseModel):
+    nome: str
+    endereco: str = ""
+    prioritario: bool = False
+    ativo: bool = True
+
+
+class MercadinhoEdicao(BaseModel):
+    nome: str | None = None
+    endereco: str | None = None
+    prioritario: bool | None = None
+    ativo: bool | None = None
+
+
+@router.get("")
+async def listar(_: dict = Depends(pode)):
+    return [saida(m) async for m in get_db().mercadinhos.find({}).sort("nome", 1)]
+
+
+@router.post("", status_code=201)
+async def criar(dados: MercadinhoNovo, usuario: dict = Depends(pode)):
+    nome = dados.nome.strip()
+    if not nome:
+        raise HTTPException(422, "O nome do mercadinho é obrigatório.")
+    db = get_db()
+    if await db.mercadinhos.find_one({"nome": nome}):
+        raise HTTPException(409, "Já existe um mercadinho com este nome.")
+    doc = marca_teste({
+        "_id": str(uuid.uuid4()), "nome": nome, "endereco": dados.endereco.strip(),
+        "prioritario": dados.prioritario, "ativo": dados.ativo, "criado_em": datetime.now(timezone.utc),
+    })
+    await db.mercadinhos.insert_one(doc)
+    await registrar("mercadinho_criado", usuario, "mercadinho", doc["_id"], {"nome": nome, "prioritario": dados.prioritario})
+    return saida(doc)
+
+
+@router.put("/{merc_id}")
+async def editar(merc_id: str, dados: MercadinhoEdicao, usuario: dict = Depends(pode)):
+    db = get_db()
+    atual = await db.mercadinhos.find_one({"_id": merc_id})
+    if not atual:
+        raise HTTPException(404, "Mercadinho não encontrado.")
+    mud = {k: (v.strip() if isinstance(v, str) else v) for k, v in dados.model_dump(exclude_none=True).items()}
+    if "nome" in mud:
+        if not mud["nome"]:
+            raise HTTPException(422, "O nome do mercadinho é obrigatório.")
+        if await db.mercadinhos.find_one({"nome": mud["nome"], "_id": {"$ne": merc_id}}):
+            raise HTTPException(409, "Já existe um mercadinho com este nome.")
+    if mud:
+        await db.mercadinhos.update_one({"_id": merc_id}, {"$set": mud})
+        antes = {k: atual.get(k) for k in mud}
+        await registrar("mercadinho_alterado", usuario, "mercadinho", merc_id, {"antes": antes, "depois": mud})
+    return saida(await db.mercadinhos.find_one({"_id": merc_id}))

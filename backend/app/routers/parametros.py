@@ -1,0 +1,50 @@
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from ..auditoria import registrar
+from ..calculos import custo_pelo_percentual
+from ..db import get_db
+from ..security import exige
+from ..seed import PARAMETROS_PADRAO
+
+router = APIRouter(prefix="/parametros", tags=["parâmetros"])
+pode = exige("parametros")
+
+PRAZOS_VALIDOS = (30, 40)
+
+
+class ParametrosEdicao(BaseModel):
+    percentual_custo: float | None = None
+    prazo_alerta_validade_dias: int | None = None
+
+
+async def ler_parametros() -> dict:
+    doc = await get_db().parametros.find_one({"_id": "geral"}) or dict(PARAMETROS_PADRAO)
+    return {"percentual_custo": doc["percentual_custo"], "prazo_alerta_validade_dias": doc["prazo_alerta_validade_dias"]}
+
+
+@router.get("")
+async def obter(_: dict = Depends(pode)):
+    return await ler_parametros()
+
+
+@router.put("")
+async def alterar(dados: ParametrosEdicao, usuario: dict = Depends(pode)):
+    mud = dados.model_dump(exclude_none=True)
+    if "percentual_custo" in mud and not (0 < mud["percentual_custo"] <= 100):
+        raise HTTPException(422, "O percentual de custo deve ser maior que 0 e no máximo 100.")
+    if "prazo_alerta_validade_dias" in mud and mud["prazo_alerta_validade_dias"] not in PRAZOS_VALIDOS:
+        raise HTTPException(422, "O prazo de alerta de validade deve ser 30 ou 40 dias.")
+    antes = await ler_parametros()
+    if mud:
+        await get_db().parametros.update_one({"_id": "geral"}, {"$set": mud}, upsert=True)
+        await registrar("parametros_alterados", usuario, "parametros", "geral",
+                        {"antes": {k: antes[k] for k in mud}, "depois": mud})
+    return await ler_parametros()
+
+
+@router.get("/custo-exemplo")
+async def custo_exemplo(valor_venda: float, _: dict = Depends(pode)):
+    p = await ler_parametros()
+    return {"valor_venda": valor_venda, "percentual_custo": p["percentual_custo"],
+            "custo": custo_pelo_percentual(valor_venda, p["percentual_custo"])}

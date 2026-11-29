@@ -1,0 +1,35 @@
+from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+
+from .config import settings
+
+_client: AsyncIOMotorClient | None = None
+_db: AsyncIOMotorDatabase | None = None
+
+
+async def conectar(mongo_url: str | None = None, db_name: str | None = None) -> AsyncIOMotorDatabase:
+    global _client, _db
+    _client = AsyncIOMotorClient(mongo_url or settings.mongo_url, tz_aware=True)
+    _db = _client[db_name or settings.db_name]
+    await _db.funcionarios.create_index("login", unique=True)
+    await _db.auditoria.create_index([("data", -1)])
+    return _db
+
+
+async def desconectar() -> None:
+    global _client, _db
+    if _client is not None:
+        _client.close()
+    _client = None
+    _db = None
+
+
+def get_db() -> AsyncIOMotorDatabase:
+    if _db is None:
+        raise RuntimeError("Banco de dados não conectado")
+    return _db
+
+
+def marca_teste(doc: dict) -> dict:
+    """Todo registro criado passa por aqui: recebe is_test conforme MODO_TESTE."""
+    doc["is_test"] = bool(settings.modo_teste)
+    return doc

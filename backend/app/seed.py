@@ -1,0 +1,36 @@
+"""Dados iniciais obrigatórios: perfis, parâmetros e administrador inicial.
+
+Não são dados de teste: perfis e parâmetros são configuração do sistema.
+"""
+import uuid
+from datetime import datetime, timezone
+
+from .config import settings
+from .db import get_db
+from .permissoes import PERFIS_PADRAO
+from .security import hash_senha
+
+PARAMETROS_PADRAO = {
+    "_id": "geral",
+    "percentual_custo": 60.0,
+    "prazo_alerta_validade_dias": 30,
+}
+
+
+async def garantir_dados_iniciais() -> None:
+    db = get_db()
+    for perfil in PERFIS_PADRAO:
+        await db.perfis.update_one({"_id": perfil["_id"]}, {"$setOnInsert": {**perfil, "is_test": False}}, upsert=True)
+    await db.parametros.update_one({"_id": "geral"}, {"$setOnInsert": {**PARAMETROS_PADRAO, "is_test": False}}, upsert=True)
+
+    if settings.admin_login and settings.admin_senha and await db.funcionarios.count_documents({}) == 0:
+        await db.funcionarios.insert_one({
+            "_id": str(uuid.uuid4()),
+            "nome": settings.admin_nome,
+            "login": settings.admin_login.strip().lower(),
+            "senha_hash": hash_senha(settings.admin_senha),
+            "perfil_id": "administrador",
+            "ativo": True,
+            "criado_em": datetime.now(timezone.utc),
+            "is_test": bool(settings.modo_teste),
+        })

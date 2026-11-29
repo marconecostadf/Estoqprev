@@ -1,0 +1,58 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { ADMIN, renderizar, simularApi } from './apoio'
+
+function backend() {
+  let p = { percentual_custo: 60, prazo_alerta_validade_dias: 30 }
+  return simularApi({
+    'GET /auth/eu': () => [200, ADMIN],
+    'GET /parametros/custo-exemplo': (_, caminho) => {
+      const v = Number(new URLSearchParams(caminho.split('?')[1]).get('valor_venda'))
+      return [200, { valor_venda: v, percentual_custo: p.percentual_custo, custo: Math.round(v * p.percentual_custo) / 100 }]
+    },
+    'GET /parametros': () => [200, p],
+    'PUT /parametros': (c) => {
+      if (![30, 40].includes(c.prazo_alerta_validade_dias)) return [422, { detail: 'O prazo de alerta de validade deve ser 30 ou 40 dias.' }]
+      if (!(c.percentual_custo > 0 && c.percentual_custo <= 100)) return [422, { detail: 'O percentual de custo deve ser maior que 0 e no máximo 100.' }]
+      p = { ...p, ...c }
+      return [200, p]
+    },
+  })
+}
+
+test('mostra os valores padrão e o exemplo 15,99 -> R$ 9,59', async () => {
+  backend()
+  renderizar('/parametros', { logadoComo: ADMIN })
+  expect(await screen.findByDisplayValue('60')).toBeInTheDocument()
+  expect(screen.getByLabelText('Prazo de alerta de validade')).toHaveValue('30')
+  expect(await screen.findByTestId('custo-exemplo')).toHaveTextContent('R$ 9,59')
+})
+
+test('o prazo de alerta só oferece 30 ou 40 dias', async () => {
+  backend()
+  renderizar('/parametros', { logadoComo: ADMIN })
+  const sel = await screen.findByLabelText('Prazo de alerta de validade')
+  expect([...sel.options].map((o) => o.value)).toEqual(['30', '40'])
+})
+
+test('alterar e salvar parâmetros envia os valores e confirma', async () => {
+  const chamadas = backend()
+  renderizar('/parametros', { logadoComo: ADMIN })
+  const pct = await screen.findByLabelText(/Percentual do custo/)
+  await userEvent.clear(pct)
+  await userEvent.type(pct, '55,5')
+  await userEvent.selectOptions(screen.getByLabelText('Prazo de alerta de validade'), '40')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Parâmetros salvos.')
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40 })
+})
+
+test('percentual inválido mostra o erro do servidor', async () => {
+  backend()
+  renderizar('/parametros', { logadoComo: ADMIN })
+  const pct = await screen.findByLabelText(/Percentual do custo/)
+  await userEvent.clear(pct)
+  await userEvent.type(pct, '150')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('no máximo 100'))
+})

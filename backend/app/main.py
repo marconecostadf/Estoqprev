@@ -1,0 +1,39 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from .config import settings
+from .db import conectar, desconectar
+from .routers import auditoria, auth, funcionarios, mercadinhos, parametros, perfis
+from .seed import garantir_dados_iniciais
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await conectar()
+    await garantir_dados_iniciais()
+    yield
+    await desconectar()
+
+
+def criar_app(com_lifespan: bool = True) -> FastAPI:
+    app = FastAPI(title="ESTOQPREV", lifespan=lifespan if com_lifespan else None)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria):
+        app.include_router(r.router, prefix="/api")
+
+    @app.get("/api/saude")
+    async def saude():
+        return {"ok": True}
+
+    return app
+
+
+app = criar_app()
