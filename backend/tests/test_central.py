@@ -89,7 +89,7 @@ async def test_entrada_exige_motivo_custo_e_quantidade_inteira(client, admin, pr
     assert await db.lotes_central.count_documents({}) == 0
 
 
-async def test_mesma_validade_soma_no_lote_com_custo_medio(client, admin, produtos, db):
+async def test_mesmo_produto_soma_no_lote_com_custo_medio(client, admin, produtos, db):
     await entrar(client, admin, qtd=10, validade=dia(60), custo=9.0)
     r = await entrar(client, admin, qtd=10, validade=dia(60), custo=10.0)
     assert r.json()["somou_em_lote_existente"] is True
@@ -100,11 +100,23 @@ async def test_mesma_validade_soma_no_lote_com_custo_medio(client, admin, produt
     assert [m["custo_unitario"] for m in movs] == [9.0, 10.0], "cada movimentação guarda o custo real da entrada"
 
 
-async def test_validade_diferente_vira_outro_lote(client, admin, produtos, db):
-    await entrar(client, admin, qtd=10, validade=dia(60))
-    r = await entrar(client, admin, qtd=5, validade=dia(120))
-    assert r.json()["somou_em_lote_existente"] is False
-    assert await db.lotes_central.count_documents({}) == 2
+async def test_um_lote_so_por_produto_fica_a_validade_mais_antiga(client, admin, produtos, db):
+    await entrar(client, admin, qtd=10, validade=dia(120))
+    r = await entrar(client, admin, qtd=5, validade=dia(60))
+    assert r.json()["somou_em_lote_existente"] is True and r.json()["lote"]["validade"] == dia(60)
+    r = await entrar(client, admin, qtd=5, validade=dia(200))
+    assert r.json()["lote"]["validade"] == dia(60) and r.json()["lote"]["quantidade"] == 20
+    assert await db.lotes_central.count_documents({}) == 1
+    mov = await db.movimentacoes_central.find_one({}, sort=[("data", -1)])
+    assert mov["validade"] == dia(200), "o histórico guarda a validade que realmente entrou"
+    s = (await client.get("/api/central/saldo", headers=admin)).json()
+    assert s["produtos"][0]["lotes"][0]["validades_posteriores"] == [dia(120), dia(200)]
+
+
+async def test_sem_validade_mais_com_validade_fica_a_data(client, admin, produtos, db):
+    await entrar(client, admin, qtd=2)
+    r = await entrar(client, admin, qtd=3, validade=dia(45))
+    assert r.json()["lote"]["validade"] == dia(45)
 
 
 async def test_produto_sem_validade(client, admin, produtos, db):
@@ -150,23 +162,20 @@ async def test_lote_zerado_some_do_saldo_e_nova_entrada_cria_lote_novo(client, a
 
 # ---- saldo por lote ---------------------------------------------------------------
 
-async def test_saldo_por_produto_e_por_lote_com_destaque_de_validade(client, admin, produtos):
-    await entrar(client, admin, qtd=10, validade=dia(90), custo=9.0)
-    await entrar(client, admin, qtd=4, validade=dia(10), custo=8.0)
-    await entrar(client, admin, qtd=1, validade=dia(-2), custo=8.0)
+async def test_saldo_por_produto_e_por_lote_com_destaque_de_validade(client, admin, produtos, db):
+    await db.produtos.insert_one({"_id": "p3", "codigo": "1003", "nome": "TESTE Água", "preco_venda": 3.0, "is_test": True})
+    await entrar(client, admin, qtd=10, validade=dia(10), custo=9.0)
+    await entrar(client, admin, codigo="1003", qtd=1, validade=dia(-2), custo=1.0)
     await entrar(client, admin, codigo="1002", qtd=5, custo=2.0)
     s = (await client.get("/api/central/saldo", headers=admin)).json()
     assert s["prazo_alerta_dias"] == 30
-    coca, pipoca = s["produtos"]
-    assert coca["produto_codigo"] == "1001" and coca["quantidade"] == 15 and coca["situacao"] == "vencido"
-    assert coca["valor_total"] == 90 + 32 + 8
-    assert [(l["validade"], l["situacao"]) for l in coca["lotes"]] == \
-        [(dia(-2), "vencido"), (dia(10), "alerta"), (dia(90), "ok")]
-    assert coca["lotes"][1]["dias_para_vencer"] == 10
+    agua, coca, pipoca = s["produtos"]
+    assert agua["situacao"] == "vencido" and agua["lotes"][0]["dias_para_vencer"] == -2
+    assert coca["situacao"] == "alerta" and coca["lotes"][0]["dias_para_vencer"] == 10 and coca["valor_total"] == 90
     assert pipoca["situacao"] == "sem_validade" and pipoca["lotes"][0]["validade"] is None
-    assert s["total_unidades"] == 20
+    assert s["total_unidades"] == 16
     so = (await client.get("/api/central/saldo", headers=admin, params={"so_alerta": True})).json()
-    assert [p["produto_codigo"] for p in so["produtos"]] == ["1001"]
+    assert [p["produto_codigo"] for p in so["produtos"]] == ["1003", "1001"]
 
 
 async def test_prazo_de_40_dias_muda_o_destaque(client, admin, produtos):
@@ -211,3 +220,38 @@ async def test_estoque_central_exige_permissao(client, produtos, criar_funcionar
     assert (await entrar(client, token)).status_code == 403
     assert (await client.get("/api/central/saldo", headers=token)).status_code == 403
     assert (await client.get("/api/central/historico", headers=token)).status_code == 403
+
+
+# ---- verificação de validade ------------------------------------------------------
+
+async def test_alertas_usam_o_prazo_dos_parametros(client, admin, produtos, db):
+    await db.produtos.insert_one({"_id": "p3", "codigo": "1003", "nome": "TESTE Água", "preco_venda": 3.0, "is_test": True})
+    await entrar(client, admin, qtd=1, validade=dia(-1))
+    await entrar(client, admin, codigo="1003", qtd=2, validade=dia(35), custo=1.0)
+    await entrar(client, admin, codigo="1002", qtd=2, custo=2.0)
+    a = (await client.get("/api/central/alertas", headers=admin)).json()
+    assert [i["produto_codigo"] for i in a["vencidos"]] == ["1001"] and a["vencendo"] == []
+    await client.put("/api/parametros", headers=admin, json={"prazo_alerta_validade_dias": 40})
+    a = (await client.get("/api/central/alertas", headers=admin)).json()
+    assert a["prazo_alerta_dias"] == 40 and [i["produto_codigo"] for i in a["vencendo"]] == ["1003"]
+
+
+async def test_alterar_validade_depois_de_conferir(client, admin, produtos, db):
+    lote = (await entrar(client, admin, qtd=10, validade=dia(-1))).json()["lote"]
+    await entrar(client, admin, qtd=5, validade=dia(90))
+    url = f"/api/central/lotes/{lote['id']}/validade"
+    r = await client.put(url, headers=admin, json={"validade": dia(90), "motivo": "Vencidos retirados"})
+    assert r.status_code == 422 and "Confirme" in r.json()["detail"]
+    r = await client.put(url, headers=admin, json={"validade": dia(-5), "motivo": "x", "conferido_sem_vencidos": True})
+    assert r.status_code == 422 and "já passou" in r.json()["detail"]
+    r = await client.put(url, headers=admin, json={"validade": dia(90), "motivo": " ", "conferido_sem_vencidos": True})
+    assert r.status_code == 422
+    r = await client.put(url, headers=admin, json={"validade": dia(90), "motivo": "Vencidos retirados", "conferido_sem_vencidos": True})
+    assert r.status_code == 200 and r.json()["lote"]["validade"] == dia(90)
+    assert (await client.get("/api/central/alertas", headers=admin)).json()["vencidos"] == []
+    m = await db.movimentacoes_central.find_one({"tipo": "validade_alterada"})
+    assert m["validade_anterior"] == dia(-1) and m["validade"] == dia(90) and m["quantidade"] == 0
+    assert m["motivo"] == "Vencidos retirados" and m["funcionario_nome"] == "Admin Teste"
+    assert await db.auditoria.find_one({"acao": "central_validade_alterada"})
+    r = await client.put(url, headers=admin, json={"validade": dia(90), "motivo": "x", "conferido_sem_vencidos": True})
+    assert r.status_code == 422 and "igual" in r.json()["detail"]

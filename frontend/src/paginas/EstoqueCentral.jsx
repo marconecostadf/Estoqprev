@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import AlertaValidade from '../componentes/AlertaValidade'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { dataBR, dataHora, numeroBR, real } from '../formatos'
@@ -22,10 +24,11 @@ function Validade({ lote }) {
   )
 }
 
-function Saldo({ aviso }) {
+function Saldo({ aviso, alertaInicial }) {
   const [dados, setDados] = useState(null)
   const [busca, setBusca] = useState('')
-  const [soAlerta, setSoAlerta] = useState(false)
+  const [soAlerta, setSoAlerta] = useState(!!alertaInicial)
+  const [novaVal, setNovaVal] = useState(null) // { lote, produto, validade, semValidade, motivo, conferido }
   const [aberto, setAberto] = useState({})
   const [ajuste, setAjuste] = useState(null) // { lote, quantidade, motivo, sentido }
   const [erro, setErro] = useState('')
@@ -47,6 +50,22 @@ function Saldo({ aviso }) {
       await api('/central/ajustes', { metodo: 'POST', corpo: { lote_id: ajuste.lote.id, quantidade: ajuste.sentido === 'menos' ? -n : n, motivo: ajuste.motivo } })
       aviso(`Ajuste registrado: ${ajuste.sentido === 'menos' ? '-' : '+'}${n} unidade(s).`)
       setAjuste(null)
+      carregar()
+    } catch (e) { setErro(e.message) }
+  }
+
+  async function salvarValidade(e) {
+    e.preventDefault()
+    setErro('')
+    if (!novaVal.conferido) { setErro('Confirme que conferiu e não há mais produto vencido deste item.'); return }
+    if (!novaVal.semValidade && !novaVal.validade) { setErro('Informe a nova validade.'); return }
+    try {
+      await api(`/central/lotes/${novaVal.lote.id}/validade`, {
+        metodo: 'PUT',
+        corpo: { validade: novaVal.semValidade ? null : novaVal.validade, motivo: novaVal.motivo, conferido_sem_vencidos: true },
+      })
+      aviso(`Validade de ${novaVal.produto.produto_nome} alterada para ${novaVal.semValidade ? 'sem validade' : dataBR(novaVal.validade)}.`)
+      setNovaVal(null)
       carregar()
     } catch (e) { setErro(e.message) }
   }
@@ -85,7 +104,10 @@ function Saldo({ aviso }) {
                       <td><Validade lote={l} /></td>
                       <td>{l.quantidade}</td>
                       <td>{real(l.custo_unitario)}</td>
-                      <td><button className="secundario pequeno" onClick={() => setAjuste({ lote: l, produto: p, quantidade: '', motivo: '', sentido: 'menos' })}>Ajustar</button></td>
+                      <td className="acoes-lote">
+                        <button className="secundario pequeno" onClick={() => { setNovaVal(null); setAjuste({ lote: l, produto: p, quantidade: '', motivo: '', sentido: 'menos' }) }}>Ajustar</button>
+                        <button className="secundario pequeno" onClick={() => { setAjuste(null); setNovaVal({ lote: l, produto: p, validade: l.validades_posteriores?.[0] || '', semValidade: false, motivo: '', conferido: false }) }}>Alterar validade</button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -94,6 +116,23 @@ function Saldo({ aviso }) {
           </li>
         ))}
       </ul>
+      {novaVal && (
+        <form className="cartao formulario" onSubmit={salvarValidade} aria-label="Alterar validade">
+          <h3>Alterar validade</h3>
+          <p>{novaVal.produto.produto_nome} · saldo {novaVal.lote.quantidade} un · validade atual <strong>{dataBR(novaVal.lote.validade)}</strong></p>
+          {novaVal.lote.validades_posteriores?.length > 0 && (
+            <p className="sutil">Validades que já entraram depois: {novaVal.lote.validades_posteriores.map(dataBR).join(', ')}</p>
+          )}
+          <label>Nova validade<input type="date" value={novaVal.validade} disabled={novaVal.semValidade} onChange={(e) => setNovaVal({ ...novaVal, validade: e.target.value })} /></label>
+          <label className="linha"><input type="checkbox" checked={novaVal.semValidade} onChange={(e) => setNovaVal({ ...novaVal, semValidade: e.target.checked })} /> Produto sem validade</label>
+          <label>Motivo<input value={novaVal.motivo} onChange={(e) => setNovaVal({ ...novaVal, motivo: e.target.value })} placeholder="Ex.: vencidos retirados na conferência" required /></label>
+          <label className="linha"><input type="checkbox" checked={novaVal.conferido} onChange={(e) => setNovaVal({ ...novaVal, conferido: e.target.checked })} /> Conferi o estoque central e não há mais produto vencido deste item</label>
+          <div className="acoes">
+            <button type="submit">Salvar validade</button>
+            <button type="button" className="secundario" onClick={() => setNovaVal(null)}>Cancelar</button>
+          </div>
+        </form>
+      )}
       {ajuste && (
         <form className="cartao formulario" onSubmit={salvarAjuste} aria-label="Ajuste de lote">
           <h3>Ajustar lote</h3>
@@ -152,7 +191,7 @@ function NovaEntrada({ aviso }) {
         corpo: { produto_codigo: produto.codigo, quantidade: qtd, custo_unitario: custo, motivo: f.motivo, validade: f.semValidade ? null : f.validade },
       })
       aviso(r.somou_em_lote_existente
-        ? `Entrada registrada: ${qtd} un somadas ao lote de mesma validade (agora ${r.lote.quantidade} un).`
+        ? `Entrada registrada: ${qtd} un somadas ao lote do produto (agora ${r.lote.quantidade} un, validade ${dataBR(r.lote.validade)}).`
         : `Entrada registrada: novo lote com ${qtd} un.`)
       setProduto(null); setBusca('')
       setF({ quantidade: '', validade: '', semValidade: false, custo: '', motivo: '' })
@@ -216,6 +255,7 @@ function Historico() {
 
   const paginas = Math.max(1, Math.ceil(dados.total / POR))
   const sinal = (m) => (m.tipo === 'ajuste_saida' ? '-' : '+')
+  const resumo = (m) => (m.tipo === 'validade_alterada' ? `${dataBR(m.validade_anterior)} → ${dataBR(m.validade)}` : `${sinal(m)}${m.quantidade} un · ${real(m.valor_total)}`)
   return (
     <div>
       <form className="filtros" onSubmit={(e) => { e.preventDefault(); setPagina(1); carregar(1) }}>
@@ -237,7 +277,7 @@ function Historico() {
           <li key={m.id} className="cartao" data-testid="movimentacao">
             <div className="item">
               <strong>{dados.tipos[m.tipo] || m.tipo}</strong>
-              <strong>{sinal(m)}{m.quantidade} un · {real(m.valor_total)}</strong>
+              <strong>{resumo(m)}</strong>
             </div>
             <div>{m.produto_nome} <span className="sutil">· {m.produto_codigo} · validade {dataBR(m.validade)} · custo {real(m.custo_unitario)}</span></div>
             <div className="sutil">{m.origem} → {m.destino} · {m.motivo}</div>
@@ -257,18 +297,22 @@ function Historico() {
 const ABAS = [['saldo', 'Saldo'], ['entrada', 'Nova entrada'], ['historico', 'Histórico']]
 
 export default function EstoqueCentral() {
+  const [params] = useSearchParams()
   const [aba, setAba] = useState('saldo')
   const [ok, setOk] = useState('')
+  const [chave, setChave] = useState(0)
+  const [alerta, setAlerta] = useState(params.get('alerta') === '1')
   return (
     <section>
       <h2>Estoque central</h2>
+      <AlertaValidade key={`a${chave}`} aoVer={() => { setAba('saldo'); setAlerta(true); setChave(chave + 1) }} />
       <div className="abas" role="tablist">
         {ABAS.map(([k, n]) => (
           <button key={k} role="tab" aria-selected={aba === k} className={aba === k ? 'aba ativa' : 'aba'} onClick={() => { setAba(k); setOk('') }}>{n}</button>
         ))}
       </div>
       <Aviso ok={ok} />
-      {aba === 'saldo' && <Saldo aviso={setOk} />}
+      {aba === 'saldo' && <Saldo key={chave} alertaInicial={alerta} aviso={(t) => { setOk(t); setChave(chave + 1) }} />}
       {aba === 'entrada' && <NovaEntrada aviso={setOk} />}
       {aba === 'historico' && <Historico />}
     </section>

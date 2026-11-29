@@ -76,3 +76,7 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .escolha { width: 100%; background: #fff; color: var(--texto); text-align: left; }
 .escolha:hover { background: #fffbeb; }
 .filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .5rem; align-items: end; margin-bottom: .75rem; }
+.alerta-validade { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; background: #fef3c7; color: #78350f; border: 1px solid var(--ouro); border-radius: 10px; padding: .6rem .8rem; margin: .75rem 0; }
+.alerta-validade.grave { background: #fee2e2; color: #7f1d1d; border-color: #dc2626; }
+.acoes-lote { display: flex; gap: .3rem; flex-wrap: wrap; }
+.alerta-validade a { color: inherit; font-weight: 700; }

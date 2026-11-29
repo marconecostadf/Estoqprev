@@ -115,3 +115,40 @@ test('histórico mostra tipo, quantidade, custo, origem, destino, motivo e funci
   expect(m).toHaveTextContent('Estoque central → Ajuste manual · Quebra')
   expect(m).toHaveTextContent('Operador Central')
 })
+
+const ALERTAS = { prazo_alerta_dias: 30, vencidos: [{ lote_id: 'l1', produto_codigo: '1001' }], vencendo: [{ lote_id: 'l9' }, { lote_id: 'l8' }] }
+
+test('aviso de validade no início e no estoque central, com o prazo dos parâmetros', async () => {
+  backend({ 'GET /central/alertas': () => [200, ALERTAS] })
+  renderizar('/', { logadoComo: U })
+  const aviso = await screen.findByRole('alert', { name: 'Verificação de validade' })
+  expect(aviso).toHaveTextContent('1 produto(s) vencido(s) e 2 vencendo em até 30 dias')
+  expect(within(aviso).getByRole('link', { name: 'Ver produtos' })).toHaveAttribute('href', '/estoque-central?alerta=1')
+})
+
+test('sem vencidos nem vencendo não mostra aviso', async () => {
+  backend({ 'GET /central/alertas': () => [200, { prazo_alerta_dias: 30, vencidos: [], vencendo: [] }] })
+  renderizar('/', { logadoComo: U })
+  await screen.findByText('Olá, Admin Teste')
+  expect(screen.queryByRole('alert', { name: 'Verificação de validade' })).toBeNull()
+})
+
+test('alterar validade exige a conferência e envia a nova data', async () => {
+  const saldo = structuredClone(SALDO)
+  saldo.produtos[0].lotes = [{ ...SALDO.produtos[0].lotes[0], validades_posteriores: ['2027-02-27'] }]
+  const chamadas = backend({ 'GET /central/saldo': () => [200, saldo], 'PUT /central/lotes/l1/validade': () => [200, { lote: {} }] })
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  await userEvent.click(screen.getByRole('button', { name: 'Alterar validade' }))
+  const form = screen.getByRole('form', { name: 'Alterar validade' })
+  expect(form).toHaveTextContent('Validades que já entraram depois: 27/02/2027')
+  expect(within(form).getByLabelText('Nova validade')).toHaveValue('2027-02-27')
+  await userEvent.type(within(form).getByLabelText('Motivo'), 'Vencidos retirados')
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar validade' }))
+  expect(screen.getAllByRole('alert').at(-1)).toHaveTextContent('Confirme que conferiu')
+  expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(false)
+  await userEvent.click(within(form).getByLabelText(/Conferi o estoque central/))
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar validade' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('alterada para 27/02/2027')
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ validade: '2027-02-27', motivo: 'Vencidos retirados', conferido_sem_vencidos: true })
+})

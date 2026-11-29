@@ -3,7 +3,10 @@
 Regras combinadas com o Marcone (29/11/2026):
 - custo de compra é obrigatório na entrada (o app sugere: custo do cadastro ou percentual sobre a venda);
 - ajuste manual pode aumentar ou diminuir um lote, nunca deixando o lote negativo;
-- entrada do mesmo produto com a mesma validade soma no lote existente (custo médio ponderado);
+- um lote só por produto: toda entrada soma no lote do produto, que fica com a validade mais antiga
+  e o custo médio ponderado (resposta do Marcone ao cartão, 29/11);
+- verificação de validade: aviso de vencidos/vencendo; depois de conferir que não sobrou produto vencido,
+  a validade do lote pode ser alterada (com motivo, fica no histórico);
 - validade é opcional (há produtos sem validade); quantidades em unidades inteiras.
 """
 import re
@@ -30,6 +33,7 @@ TIPOS = {
     "entrada_manual": "Entrada manual",
     "ajuste_entrada": "Ajuste para mais",
     "ajuste_saida": "Ajuste para menos",
+    "validade_alterada": "Validade alterada",
 }
 
 
@@ -57,6 +61,18 @@ class Entrada(BaseModel):
     motivo: str
 
 
+class NovaValidade(BaseModel):
+    validade: date | None = None  # None = produto passa a ficar sem validade
+    motivo: str
+    conferido_sem_vencidos: bool = False
+
+
+def validade_mais_antiga(a: str | None, b: str | None) -> str | None:
+    """Ao somar no lote, fica a validade mais antiga; sem validade só quando nenhuma das duas tem."""
+    datas = [d for d in (a, b) if d]
+    return min(datas) if datas else None
+
+
 class Ajuste(BaseModel):
     lote_id: str
     quantidade: int  # positivo aumenta, negativo diminui
@@ -77,10 +93,9 @@ async def _produto(codigo: str) -> dict:
     return p
 
 
-async def _lote_para_somar(produto_codigo: str, validade: str | None) -> dict | None:
-    """Regra de junção de lotes: mesmo produto e mesma validade (ou ambos sem validade)."""
-    return await get_db().lotes_central.find_one(
-        {"produto_codigo": produto_codigo, "validade": validade, "quantidade": {"$gt": 0}})
+async def _lote_para_somar(produto_codigo: str) -> dict | None:
+    """Regra de junção de lotes: um lote só por produto (o lote com saldo)."""
+    return await get_db().lotes_central.find_one({"produto_codigo": produto_codigo, "quantidade": {"$gt": 0}})
 
 
 async def _movimentar(usuario: dict, tipo: str, produto: dict, lote: dict, quantidade: int, custo: float,
@@ -118,22 +133,28 @@ async def entrada_manual(dados: Entrada, usuario: dict = Depends(pode)):
     db = get_db()
     validade = dados.validade.isoformat() if dados.validade else None
     agora = datetime.now(timezone.utc)
-    lote = await _lote_para_somar(produto["codigo"], validade)
+    recebida = {"validade": validade, "quantidade": dados.quantidade, "data": agora}
+    lote = await _lote_para_somar(produto["codigo"])
     if lote:
         novo_custo = custo_medio(lote["quantidade"], lote["custo_unitario"], dados.quantidade, dados.custo_unitario)
-        await db.lotes_central.update_one({"_id": lote["_id"]}, {
-            "$inc": {"quantidade": dados.quantidade}, "$set": {"custo_unitario": novo_custo, "atualizado_em": agora}})
+        nova_validade = validade_mais_antiga(lote.get("validade"), validade)
+        r = await db.lotes_central.update_one({"_id": lote["_id"], "quantidade": lote["quantidade"]}, {
+            "$inc": {"quantidade": dados.quantidade},
+            "$set": {"custo_unitario": novo_custo, "validade": nova_validade, "atualizado_em": agora},
+            "$push": {"validades_recebidas": recebida}})
+        if r.modified_count == 0:
+            raise HTTPException(409, "O saldo do produto mudou ao mesmo tempo. Tente de novo.")
         somou = True
     else:
         lote = marca_teste({
             "_id": str(uuid.uuid4()), "produto_codigo": produto["codigo"], "produto_nome": produto["nome"],
             "validade": validade, "quantidade": dados.quantidade, "custo_unitario": round(dados.custo_unitario, 4),
-            "criado_em": agora, "atualizado_em": agora,
+            "validades_recebidas": [recebida], "criado_em": agora, "atualizado_em": agora,
         })
         await db.lotes_central.insert_one(lote)
         somou = False
-    mov = await _movimentar(usuario, "entrada_manual", produto, lote, dados.quantidade, dados.custo_unitario,
-                            motivo, "Lançamento manual", LOCAL)
+    mov = await _movimentar(usuario, "entrada_manual", produto, {**lote, "validade": validade}, dados.quantidade,
+                            dados.custo_unitario, motivo, "Lançamento manual", LOCAL)
     await registrar("central_entrada", usuario, "lote_central", lote["_id"],
                     {"produto": produto["codigo"], "quantidade": dados.quantidade, "validade": validade,
                      "custo_unitario": dados.custo_unitario, "somou_em_lote_existente": somou, "motivo": motivo})
@@ -188,7 +209,10 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, _: dict = Dep
             "quantidade": 0, "valor_total": 0.0, "situacao": "sem_validade", "lotes": []})
         p["quantidade"] += l["quantidade"]
         p["valor_total"] = round(p["valor_total"] + valor(l["quantidade"], l["custo_unitario"]), 2)
+        posteriores = sorted({v["validade"] for v in l.get("validades_recebidas", [])
+                              if v.get("validade") and (not l.get("validade") or v["validade"] > l["validade"])})
         p["lotes"].append({"id": l["_id"], "validade": l.get("validade"), "quantidade": l["quantidade"],
+                           "validades_posteriores": posteriores,
                            "custo_unitario": round(l["custo_unitario"], 2), "situacao": sit, "dias_para_vencer": dias,
                            "valor_total": valor(l["quantidade"], l["custo_unitario"])})
         if ordem[sit] < ordem[p["situacao"]]:
@@ -226,3 +250,49 @@ async def historico(produto_codigo: str | None = None, tipo: str | None = None, 
     total = await db.movimentacoes_central.count_documents(filtro)
     cur = db.movimentacoes_central.find(filtro).sort("data", -1).skip((pagina - 1) * por_pagina).limit(por_pagina)
     return {"total": total, "tipos": TIPOS, "itens": [saida(m) async for m in cur]}
+
+
+@router.put("/lotes/{lote_id}/validade")
+async def alterar_validade(lote_id: str, dados: NovaValidade, usuario: dict = Depends(pode)):
+    """Troca a validade do lote depois da verificação física (não sobrou produto vencido)."""
+    motivo = _motivo(dados.motivo)
+    if not dados.conferido_sem_vencidos:
+        raise HTTPException(422, "Confirme que conferiu o estoque central e não há mais produto vencido deste item.")
+    db = get_db()
+    lote = await db.lotes_central.find_one({"_id": lote_id})
+    if not lote or lote["quantidade"] <= 0:
+        raise HTTPException(404, "Lote não encontrado.")
+    nova = dados.validade.isoformat() if dados.validade else None
+    if nova and dados.validade < hoje():
+        raise HTTPException(422, "A nova validade não pode ser uma data que já passou.")
+    if nova == lote.get("validade"):
+        raise HTTPException(422, "A nova validade é igual à atual.")
+    await db.lotes_central.update_one({"_id": lote_id}, {"$set": {"validade": nova, "atualizado_em": datetime.now(timezone.utc)}})
+    produto = await db.produtos.find_one({"codigo": lote["produto_codigo"]}) or \
+        {"codigo": lote["produto_codigo"], "nome": lote.get("produto_nome")}
+    mov = await _movimentar(usuario, "validade_alterada", produto, {**lote, "validade": nova}, 0, lote["custo_unitario"],
+                            motivo, f"Validade anterior: {_br(lote.get('validade'))}", f"Nova validade: {_br(nova)}")
+    await db.movimentacoes_central.update_one({"_id": mov["_id"]}, {"$set": {"validade_anterior": lote.get("validade")}})
+    await registrar("central_validade_alterada", usuario, "lote_central", lote_id,
+                    {"produto": lote["produto_codigo"], "antes": lote.get("validade"), "depois": nova, "motivo": motivo})
+    return {"lote": saida(await db.lotes_central.find_one({"_id": lote_id}))}
+
+
+def _br(iso: str | None) -> str:
+    return "/".join(reversed(iso.split("-"))) if iso else "sem validade"
+
+
+@router.get("/alertas")
+async def alertas(_: dict = Depends(pode)):
+    """Verificação de validade do estoque central: quantos produtos estão vencidos ou vencendo."""
+    prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
+    vencidos, vencendo = [], []
+    async for l in get_db().lotes_central.find({"quantidade": {"$gt": 0}, "validade": {"$ne": None}}).sort("validade", 1):
+        sit, dias = situacao_validade(l["validade"], prazo)
+        item = {"lote_id": l["_id"], "produto_codigo": l["produto_codigo"], "produto_nome": l.get("produto_nome"),
+                "validade": l["validade"], "quantidade": l["quantidade"], "dias_para_vencer": dias}
+        if sit == "vencido":
+            vencidos.append(item)
+        elif sit == "alerta":
+            vencendo.append(item)
+    return {"prazo_alerta_dias": prazo, "vencidos": vencidos, "vencendo": vencendo}
