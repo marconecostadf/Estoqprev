@@ -16,14 +16,18 @@
 - Aceita valores no formato brasileiro ("R$ 1.234,56", "15,99", "15/03/2027") e códigos que o Excel transformou em número (123.0 vira "123").
 - Nova permissão **"Importação de planilhas"**. Por padrão só o Administrador tem; libere para outros perfis na tela Perfis.
 - Auditoria registra cada importação confirmada.
+- **Estoque local negativo no Excel é considerado zero.**
+- A lista do mercadinho serve para compor a lista de compras: os preços dela ficam só naquele mercadinho (cada um tem seu markup) e nunca alteram o cadastro geral.
+- Logo e ícone do EstoqPrev: banner na tela de login, ícone no cabeçalho, ícone do app instalado (Android e iPhone) e favicon.
 - Tudo o que é criado na importação recebe `is_test: true` quando `MODO_TESTE=true`.
 
 ## Testes automatizados
-- Backend (pytest): **65 passaram, 0 falharam**. São 20 novos e mais os 45 da Etapa 1.1 (regressão).
+- Backend (pytest): **67 passaram, 0 falharam**. São 22 novos e mais os 45 da Etapa 1.1 (regressão).
   - leitura de colunas e amostra; colunas extras ignoradas; a prévia não grava nada;
   - as três regras (atualiza, novo no mercadinho e no cadastro geral, inativa sem apagar); a inativação não afeta outro mercadinho; produto que volta é reativado sem duplicar;
   - data e hora da importação por mercadinho, histórico e auditoria; mapeamento salvo separado por tipo; cabeçalho na linha 2;
   - erros: coluna faltando, campo obrigatório sem coluna, valor inválido (preço, quantidade, data), nome vazio, código repetido, arquivo que não é Excel, formato .csv recusado, mercadinho não escolhido. Em todos os casos o banco continua vazio;
+  - estoque negativo considerado zerado; a lista do mercadinho não altera os preços do cadastro geral;
   - formato brasileiro e código numérico; importação do cadastro de produtos e reimportação; a lista do mercadinho não duplica produto do cadastro; permissão; arquivo .xls antigo.
 - Frontend (Vitest): **25 passaram, 0 falharam**. São 6 novos e mais os 19 da 1.1.
   - acesso negado sem permissão; fluxo completo (ler colunas, mapear, ver exemplo, resumo, confirmar); mapeamento salvo vem preenchido; coluna salva que sumiu do arquivo aparece marcada; exige mercadinho; erros listados sem botão de confirmar.
@@ -44,6 +48,7 @@ As planilhas de exemplo estão em `docs/planilhas-exemplo/` (todos os produtos c
 7. Conferir → **0 atualizados, 4 novos, 0 inativados** (e nenhum novo no cadastro geral, porque já vieram no passo 5) → Confirmar. Aparece "Última importação deste mercadinho" com a data e hora.
 8. Mesmo mercadinho → arquivo `3-mercadinho-segunda.xlsx`. **O mapeamento já vem preenchido.**
 9. Conferir → **3 atualizados, 1 novo, 1 inativado**. Abra "Ver inativados": deve ser a Pipoca Bacon. Confirmar.
+9b. Abra a planilha `3-mercadinho-segunda.xlsx`, troque o Estoque de uma linha para -5 e importe: esse produto fica com estoque 0.
 10. Mesmo mercadinho → `4-mercadinho-volta-pipoca.xlsx` → Conferir → **4 atualizados (1 volta a ficar ativo), 0 novos, 0 inativados** → Confirmar.
 11. Mercadinho "Teste Mercadinho 2" → `2-mercadinho-primeira.xlsx` → Confirmar. Depois mande `3-mercadinho-segunda.xlsx` para o **Mercadinho 2**: a Pipoca sai só do Mercadinho 2. O Mercadinho 1 não muda.
 
@@ -64,13 +69,9 @@ As planilhas de exemplo estão em `docs/planilhas-exemplo/` (todos os produtos c
 Assumido (me diga se algum estiver errado):
 - **Campos obrigatórios**. No cadastro de produtos: código, nome e preço de venda. Na lista do mercadinho: código, nome, preço de venda, estoque local e estoque mínimo. Código de barras, preço de compra e validade são opcionais.
 - **Qualquer erro bloqueia o arquivo inteiro.** Importar só as linhas boas seria perigoso, porque uma linha com erro que ficasse de fora seria tratada como "produto fora do Excel" e o produto seria inativado.
-- O **estoque local pode ser negativo**, porque sistemas de venda às vezes mostram saldo negativo. Preços e estoque mínimo não podem ser negativos.
-- O mapeamento é **um por tipo de planilha**, igual para os 4 mercadinhos (supondo que o sistema de vendas exporta o mesmo formato).
+- O mapeamento é um só para os 4 mercadinhos (confirmado: todos exportam as mesmas colunas).
 - Só a **primeira aba** da planilha é lida.
 - Uma data inválida em uma linha (por exemplo, 31/02) bloqueia o arquivo, como qualquer outro erro.
 - A dúvida sobre validade na lista de compra (ponto em aberto da especificação) fica para a Fase 2.
 
-Perguntas de regra de negócio:
-1. Na **lista do mercadinho**, quando o nome ou o preço de um produto vêm diferentes do **cadastro geral**, o cadastro geral deve ser atualizado também? Hoje só o mercadinho é atualizado, e o cadastro geral só muda pela importação do cadastro de produtos.
-2. Estoque local **negativo** no Excel: aceito como está (hoje) ou trato como zero?
-3. Cada mercadinho exporta a planilha com as **mesmas colunas**? Se for diferente, eu salvo um mapeamento por mercadinho.
+Respondido pelo Marcone (29/11): a lista do mercadinho não altera o cadastro geral (preço é por mercadinho); estoque negativo vira zero; os 4 mercadinhos usam as mesmas colunas.

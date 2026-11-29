@@ -10,7 +10,9 @@ export default function Layout({ children }) {
   return (
     <div className="app">
       <header className="topo">
-        <NavLink to="/" className="marca" onClick={() => setAberto(false)}>EstoqPrev</NavLink>
+        <NavLink to="/" className="marca" onClick={() => setAberto(false)}>
+          <img src="/icone-192.png" alt="" width="32" height="32" /><span>Estoq<span className="ouro">Prev</span></span>
+        </NavLink>
         <button className="botao-menu" aria-label="Abrir menu" aria-expanded={aberto} onClick={() => setAberto(!aberto)}>☰</button>
         <nav className={aberto ? 'menu aberto' : 'menu'} aria-label="Menu principal">
           <NavLink to="/" end onClick={() => setAberto(false)}>Início</NavLink>

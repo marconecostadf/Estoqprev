@@ -38,7 +38,7 @@ CAMPOS = {
         ("codigo_barras", "Código de barras", "codigo", False),
         ("preco_compra", "Preço de compra", "preco", False),
         ("preco_venda", "Preço de venda", "preco", True),
-        ("estoque_local", "Estoque local", "quantidade", True),
+        ("estoque_local", "Estoque local", "quantidade", True),  # negativo vira 0
         ("estoque_minimo", "Estoque mínimo", "quantidade_positiva", True),
         ("validade", "Data de validade", "data", False),
     ],
@@ -74,6 +74,8 @@ def _converte(valor, tipo: str):
     n = numero(valor)
     if tipo in ("preco", "quantidade_positiva") and n < 0:
         raise ValueError
+    if tipo == "quantidade" and n < 0:
+        return 0.0  # regra: estoque negativo vindo do Excel é considerado zerado
     return n
 
 

@@ -258,3 +258,19 @@ async def test_lista_de_mercadinhos_para_quem_so_importa(client, admin, criar_fu
     r = await client.get("/api/importacao/mercadinhos", headers=token)
     assert r.status_code == 200 and [m["nome"] for m in r.json()] == ["Mercadinho Teste A"]
     assert (await client.get("/api/mercadinhos", headers=token)).status_code == 403
+
+
+async def test_estoque_negativo_e_considerado_zerado(client, admin, merc, db):
+    await importar(client, admin, merc, [linha("1", "Coca", saldo=-3), linha("2", "Pipoca", saldo="-1,5")])
+    for cod in ("1", "2"):
+        e = await db.estoque_mercadinho.find_one({"produto_codigo": cod})
+        assert e["estoque_local"] == 0
+
+
+async def test_lista_do_mercadinho_nao_altera_precos_do_cadastro_geral(client, admin, merc, db):
+    await enviar(client, admin, "confirmar", xlsx([linha("1", "Coca", venda=5.99, custo=3.0)]), tipo="produtos", mapa=MAPA_PROD)
+    await importar(client, admin, merc, [linha("1", "Coca", venda=7.49, custo=3.5)])
+    p = await db.produtos.find_one({"codigo": "1"})
+    assert (p["preco_venda"], p["preco_compra"]) == (5.99, 3.0)
+    e = await db.estoque_mercadinho.find_one({"mercadinho_id": merc, "produto_codigo": "1"})
+    assert (e["preco_venda"], e["preco_compra"]) == (7.49, 3.5)

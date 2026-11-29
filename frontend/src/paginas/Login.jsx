@@ -25,8 +25,7 @@ export default function Login() {
   return (
     <main className="tela-login">
       <form className="cartao" onSubmit={enviar}>
-        <h1>EstoqPrev</h1>
-        <p className="sutil">Prevenção de perdas e estoque</p>
+        <img src="/banner.jpg" alt="EstoqPrev — Gestão de Estoque e Prevenção de Perdas" className="banner" />
         <label>Usuário
           <input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" autoCapitalize="none" required />
         </label>
