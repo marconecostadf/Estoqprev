@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .db import conectar, desconectar
-from .routers import auditoria, auth, funcionarios, mercadinhos, parametros, perfis
+from .routers import auditoria, auth, funcionarios, importacao, mercadinhos, parametros, perfis
 from .seed import garantir_dados_iniciais
 
 
@@ -26,7 +26,7 @@ def criar_app(com_lifespan: bool = True) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria):
+    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria, importacao):
         app.include_router(r.router, prefix="/api")
 
     @app.get("/api/saude")

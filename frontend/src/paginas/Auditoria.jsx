@@ -7,6 +7,7 @@ export const ACOES = {
   login_falhou: 'Tentativa de login falhou',
   funcionario_criado: 'Funcionário cadastrado',
   funcionario_alterado: 'Funcionário alterado',
+  importacao_confirmada: 'Planilha importada',
   perfil_criado: 'Perfil criado',
   senha_trocada: 'Funcionário trocou a própria senha',
   perfil_alterado: 'Permissões de perfil alteradas',

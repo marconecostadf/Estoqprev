@@ -35,6 +35,9 @@ Para criar um funcionário de cada perfil (senha `teste123`) e 4 mercadinhos de 
 cd backend && python -m scripts.criar_dados_teste
 ```
 
+## Planilhas de exemplo
+Em `docs/planilhas-exemplo/` (usadas no roteiro de teste da Etapa 1.2).
+
 ## Testes
 
 ```bash

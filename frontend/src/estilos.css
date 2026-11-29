@@ -50,3 +50,7 @@ fieldset { margin: 0; }
   .menu.aberto { display: flex; }
   .menu .quem { padding: .5rem .7rem; }
 }
+.resumo { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.numero { background: var(--fundo); border-radius: 8px; padding: .6rem; text-align: center; }
+.numero strong { display: block; font-size: 1.6rem; }
+details summary { cursor: pointer; color: var(--cor); }

@@ -14,7 +14,7 @@ export function simularApi(rotas) {
   global.fetch = vi.fn(async (url, opts = {}) => {
     const caminho = url.replace(/^.*\/api/, '')
     const metodo = opts.method || 'GET'
-    const corpo = opts.body ? JSON.parse(opts.body) : undefined
+    const corpo = opts.body instanceof FormData ? Object.fromEntries(opts.body.entries()) : opts.body ? JSON.parse(opts.body) : undefined
     chamadas.push({ metodo, caminho, corpo })
     const chave = Object.keys(rotas).find((k) => {
       const [m, c] = k.split(' ')
