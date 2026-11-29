@@ -44,7 +44,7 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
         else:
             cards["lista_compra"] = None
 
-    if perms & {"lista_compra", "estoque_central"}:
+    if perms & {"lista_compra", "estoque_central", "separacao"}:
         por_merc: dict[str, dict] = {}
         async for s in db.separacoes.find({"situacao": {"$in": list(RESERVA_ATIVA)}}):
             g = por_merc.setdefault(s["mercadinho_id"], {"mercadinho_nome": s.get("mercadinho_nome"),

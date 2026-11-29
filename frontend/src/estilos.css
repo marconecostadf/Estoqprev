@@ -131,3 +131,8 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
   .cartao { break-inside: avoid; box-shadow: none; border: 1px solid #999; }
   .validade-sep strong { font-weight: 800; }
 }
+/* Separação e recebimento (2.3) */
+.barra-acao { align-items: center; margin: .5rem 0; position: sticky; top: 0; background: var(--fundo, #fff); padding: .4rem 0; z-index: 5; }
+.sep.vencido { background: #fee2e2; padding: .5rem; border-radius: 6px; }
+.validade-sep.vencido strong { color: #b91c1c; font-size: 1.05rem; }
+@media print { .sep.alerta, .sep.vencido { border: 2px solid #000; } .validade-sep strong { text-decoration: underline; } }

@@ -1,27 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
-import { dataBR, dataHora, real } from '../formatos'
-
-const VALIDADE = {
-  vencido: ['Vencido', 'vermelho'],
-  alerta: ['Vence em breve', 'destaque'],
-  ok: ['No prazo', 'verde'],
-  sem_validade: ['Sem validade', 'cinza'],
-}
-
-function Validade({ s }) {
-  if (!s.situacao_validade) return null
-  const [rotulo, classe] = VALIDADE[s.situacao_validade]
-  const dias = s.dias_para_vencer
-  return (
-    <span className={`validade-sep ${s.situacao_validade}`}>
-      Validade: <strong>{s.validade ? dataBR(s.validade) : 'sem validade'}</strong>
-      {dias != null && dias >= 0 && ` (${dias} dia${dias === 1 ? '' : 's'})`}{' '}
-      <span className={`etiqueta ${classe}`}>{rotulo}</span>
-    </span>
-  )
-}
+import Validade from '../componentes/Validade'
+import { dataHora, real } from '../formatos'
 
 export default function ListaCompra() {
   const [dados, setDados] = useState(null)
