@@ -20,16 +20,8 @@ label.linha { display: flex; gap: .5rem; align-items: center; font-weight: 400; 
 .tela-login { min-height: 100vh; display: grid; place-items: center; padding: 1rem; background: var(--preto); }
 .banner { width: 100%; height: auto; border-radius: 8px; display: block; }
 .tela-login form { width: 100%; max-width: 420px; display: grid; gap: .9rem; }
-.topo { background: var(--preto); border-bottom: 2px solid var(--ouro); color: #fff; display: flex; flex-wrap: wrap; align-items: center; padding: .5rem 1rem; gap: .5rem; position: sticky; top: 0; z-index: 10; }
 .marca { color: #fff; font-weight: 800; font-size: 1.25rem; text-decoration: none; margin-right: auto; display: flex; align-items: center; gap: .5rem; font-style: italic; }
 .ouro { color: var(--ouro); }
-.botao-menu { display: none; background: transparent; font-size: 1.4rem; }
-.menu { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
-.menu a { color: #fff; text-decoration: none; padding: .5rem .7rem; border-radius: 6px; }
-.menu a.active { background: rgba(224,169,31,.25); color: var(--ouro); }
-.menu .quem { font-size: .85rem; opacity: .9; padding: 0 .5rem; }
-.menu button.secundario { background: transparent; color: #fff; border-color: #fff; min-height: 36px; padding: .3rem .8rem; }
-.conteudo { max-width: 960px; margin: 0 auto; padding: 1rem; }
 .cabecalho { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .75rem; }
 .grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; margin-top: 1rem; }
 .atalho { text-decoration: none; color: var(--cor); font-weight: 600; font-size: 1.1rem; }
@@ -46,12 +38,6 @@ label.linha { display: flex; gap: .5rem; align-items: center; font-weight: 400; 
 .filtro { max-width: 320px; }
 .detalhes { display: block; font-size: .8rem; color: var(--sutil); word-break: break-all; margin-top: .3rem; }
 fieldset { margin: 0; }
-@media (max-width: 720px) {
-  .botao-menu { display: block; }
-  .menu { display: none; width: 100%; flex-direction: column; align-items: stretch; }
-  .menu.aberto { display: flex; }
-  .menu .quem { padding: .5rem .7rem; }
-}
 .resumo { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
 .numero { background: var(--fundo); border-radius: 8px; padding: .6rem; text-align: center; }
 .numero strong { display: block; font-size: 1.6rem; }
@@ -80,3 +66,30 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .alerta-validade.grave { background: #fee2e2; color: #7f1d1d; border-color: #dc2626; }
 .acoes-lote { display: flex; gap: .3rem; flex-wrap: wrap; }
 .alerta-validade a { color: inherit; font-weight: 700; }
+
+/* Menu lateral */
+.app { min-height: 100vh; }
+.lateral { position: fixed; top: 0; left: 0; bottom: 0; width: 240px; background: var(--preto); color: #fff;
+  border-right: 2px solid var(--ouro); display: flex; flex-direction: column; z-index: 30; overflow-y: auto; }
+.lateral-marca { padding: 1rem; border-bottom: 1px solid rgba(224,169,31,.35); }
+.menu { display: flex; flex-direction: column; padding: .5rem; gap: .15rem; flex: 1; }
+.menu a { color: #f3f4f6; text-decoration: none; padding: .7rem .8rem; border-radius: 8px; border-left: 3px solid transparent; }
+.menu a:hover { background: rgba(255,255,255,.08); }
+.menu a.active { background: rgba(224,169,31,.18); color: var(--ouro); border-left-color: var(--ouro); font-weight: 600; }
+.lateral-rodape { padding: 1rem; border-top: 1px solid rgba(224,169,31,.35); display: grid; gap: .6rem; }
+.lateral-rodape .quem { display: grid; font-size: .9rem; }
+.lateral-rodape .quem span { opacity: .75; font-size: .8rem; }
+.lateral-rodape button.secundario { background: transparent; color: #fff; border-color: var(--ouro); }
+.conteudo { margin-left: 240px; padding: 1.25rem 1.5rem; max-width: 1100px; }
+.topo-celular { display: none; }
+.botao-menu { background: transparent; font-size: 1.5rem; color: #fff; }
+.fundo-menu { display: none; }
+
+@media (max-width: 900px) {
+  .topo-celular { display: flex; align-items: center; justify-content: space-between; background: var(--preto);
+    border-bottom: 2px solid var(--ouro); padding: .4rem 1rem; position: sticky; top: 0; z-index: 20; }
+  .lateral { transform: translateX(-100%); transition: transform .2s ease; width: 260px; }
+  .menu-aberto .lateral { transform: translateX(0); }
+  .fundo-menu { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 25; }
+  .conteudo { margin-left: 0; padding: 1rem; }
+}
