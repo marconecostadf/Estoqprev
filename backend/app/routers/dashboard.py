@@ -7,7 +7,7 @@ from ..calculos import valor
 from ..db import get_db
 from ..security import usuario_atual
 from ..util import saida
-from .central import alertas as alertas_validade
+from .central import alertas as alertas_validade, situacao_validade
 from .lista_compra import RESERVA_ATIVA
 from .parametros import ler_parametros
 
@@ -20,6 +20,16 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
     db = get_db()
     params = await ler_parametros()
     cards: dict = {}
+
+    if "validade" in perms:  # arquivo "Produtos a vencer" do TouchPay
+        prazo = params["prazo_alerta_validade_dias"]
+        ativos = [m["_id"] async for m in db.mercadinhos.find({"ativo": True}, {"_id": 1})]
+        venc, alerta = 0, 0
+        async for v in db.validades_mercadinho.find({"quantidade": {"$gt": 0}, "mercadinho_id": {"$in": ativos}}):
+            sit = situacao_validade(v.get("validade"), prazo)[0]
+            venc += sit == "vencido"
+            alerta += sit == "alerta"
+        cards["validade_mercadinhos"] = {"vencidos": venc, "vencendo": alerta, "prazo_alerta_dias": prazo}
 
     if "estoque_central" in perms:
         cards["validade"] = await alertas_validade(usuario)

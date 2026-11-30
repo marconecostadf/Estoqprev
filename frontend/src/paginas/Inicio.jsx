@@ -48,6 +48,16 @@ export default function Inicio() {
               </div>
             </Cartao>
           )}
+          {d.validade_mercadinhos && (
+            <Cartao titulo="Validade nos mercadinhos" link="/validade" testid="card-validade-mercadinhos"
+              alerta={d.validade_mercadinhos.vencidos ? 'grave' : d.validade_mercadinhos.vencendo ? 'leve' : null}>
+              <div className="nums">
+                <Numero valor={d.validade_mercadinhos.vencidos} rotulo="vencidos" />
+                <Numero valor={d.validade_mercadinhos.vencendo} rotulo={`vencendo em até ${d.validade_mercadinhos.prazo_alerta_dias} dias`} />
+              </div>
+              <p className="sutil">Pelo último arquivo "Produtos a vencer" do TouchPay.</p>
+            </Cartao>
+          )}
           {d.central && (
             <Cartao titulo="Estoque central" link="/estoque-central" testid="card-central">
               <div className="nums">
