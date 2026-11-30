@@ -1,3 +1,4 @@
+import InstalarApp from '../componentes/InstalarApp'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
@@ -35,6 +36,7 @@ export default function Inicio() {
   return (
     <section>
       <h2>Olá, {usuario.nome}</h2>
+      <InstalarApp />
       <p className="sutil">Perfil: {usuario.perfil_nome}</p>
 
       {d && Object.keys(d).length > 0 && (
