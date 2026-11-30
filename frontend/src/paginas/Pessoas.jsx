@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, apiArquivo } from '../api'
 import { useAuth } from '../auth'
 import Aviso from '../componentes/Aviso'
 import Midia from '../componentes/Midia'
+import SoltarArquivo from '../componentes/SoltarArquivo'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { dataHora, real } from '../formatos'
 
@@ -64,10 +65,8 @@ function NovaPessoa({ mercadinhos, aoCriar, aoCancelar, aoAbrir }) {
           {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
         </select>
       </label>
-      <label>Foto (das câmeras do mercado)
-        <input type="file" accept="image/*" capture="environment"
-          onChange={(e) => { const a = e.target.files[0]; setFoto(a || null); setPrevia(a ? URL.createObjectURL(a) : null) }} />
-      </label>
+      <SoltarArquivo rotulo="Foto (das câmeras do mercado)" accept="image/*" capture="environment" dica="foto exportada do SIM Next"
+        nomeAtual={foto?.name} aoEscolher={(a) => { setFoto(a); setPrevia(URL.createObjectURL(a)) }} />
       {previa && <Comparar mercadinhoId={f.mercadinho_id} foto={foto} previa={previa} aoEscolher={aoAbrir} />}
       <p className="sutil">Nome, telefone e apartamento são opcionais: preencha quando souber (por exemplo, depois da resposta do síndico).</p>
       <div className="linha-campos">
@@ -167,10 +166,13 @@ function Detalhe({ id, voltar }) {
           <div className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}{p.telefone ? ` · ${p.telefone}` : ''}</div>
           <div className="sutil">Cadastrada em {dataHora(p.criado_em)} por {p.criado_por_nome}</div>
           {p.tem_video && <Midia pessoaId={id} tipo="video" versao={versao} />}
+          {editar && (
+            <SoltarArquivo rotulo="Trocar a foto" accept="image/*" capture="environment" aoEscolher={(a) => subir('foto', a)} />
+          )}
           {editar && ehPC() && (
-            <label className="so-pc">Vídeo do momento (até 50 MB)
-              <input type="file" accept="video/*" onChange={(e) => subir('video', e.target.files[0])} />
-            </label>
+            <div className="so-pc">
+              <SoltarArquivo rotulo="Vídeo do momento (até 50 MB)" accept="video/*" dica="vídeo exportado do SIM Next" aoEscolher={(a) => subir('video', a)} />
+            </div>
           )}
         </div>
       </div>
@@ -218,7 +220,8 @@ export default function Pessoas() {
   const { pode } = useAuth()
   const [dados, setDados] = useState(null)
   const [filtro, setFiltro] = useState({ mercadinho_id: '', busca: '' })
-  const [novo, setNovo] = useState(false)
+  const [params] = useSearchParams()
+  const [novo, setNovo] = useState(params.get('nova') === '1')
   const [aberta, setAberta] = useState(null)
   const [erro, setErro] = useState('')
 

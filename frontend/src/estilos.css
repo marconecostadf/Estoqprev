@@ -11,7 +11,7 @@ h1, h2, h3 { margin: 0 0 .5rem; }
 button { background: var(--cor); color: #fff; border: 0; border-radius: 8px; padding: .65rem 1rem; font-size: 1rem; cursor: pointer; min-height: 44px; }
 button:hover { background: var(--cor-escura); }
 button:disabled { opacity: .5; cursor: default; }
-button.secundario { background: #fff; color: var(--cor); border: 1px solid var(--cor); }
+button.secundario, a.botao.secundario { background: #fff; color: var(--cor); border: 1px solid var(--cor); }
 input, select { width: 100%; padding: .6rem; font-size: 1rem; border: 1px solid var(--borda); border-radius: 8px; margin-top: .25rem; min-height: 44px; background: #fff; }
 input[type=checkbox] { width: 1.2rem; min-height: auto; margin: 0; }
 label { display: block; font-weight: 500; }
@@ -265,3 +265,20 @@ a.botao.whatsapp { background: #16a34a; color: #fff; }
 .comparar-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .6rem; margin-top: .5rem; }
 .comparar-item, .comparar-nova { display: grid; gap: .25rem; align-content: start; background: #fff; border: 1px solid var(--borda); border-radius: 10px; padding: .45rem; }
 .comparar-nova { border: 2px solid var(--ouro); }
+
+/* Área de arrastar e soltar (foto e vídeo das câmeras) */
+.soltar-campo { display: flex; flex-direction: column; gap: .3rem; margin: .5rem 0; }
+.soltar-rotulo { font-weight: 600; font-size: .95rem; }
+.soltar-area { border: 2px dashed var(--borda); border-radius: 12px; padding: 1.2rem 1rem; text-align: center; cursor: pointer; display: flex; flex-direction: column; gap: .25rem; background: #fafafa; transition: border-color .15s, background .15s; word-break: break-word; }
+.soltar-area:hover, .soltar-area:focus-visible { border-color: var(--ouro); outline: none; }
+.soltar-area.sobre { border-color: var(--cor); background: #fdf6e3; }
+.soltar-entrada { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.erro-campo { color: var(--erro); font-size: .85rem; }
+
+/* Ícone Câmeras no início */
+.cartao.cameras { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.cameras-icone { font-size: 2rem; width: 56px; height: 56px; border-radius: 14px; background: var(--preto); display: grid; place-items: center; flex-shrink: 0; }
+.cameras-texto { flex: 1 1 200px; }
+.cameras-texto h3 { margin: 0 0 .2rem; }
+.cameras-texto p { margin: 0; }
+.cartao.cameras .acoes { display: flex; gap: .5rem; flex-wrap: wrap; }
