@@ -17,6 +17,7 @@ PERMISSOES: dict[str, str] = {
     "compras": "Comprar no mercado (lista compartilhada)",
     "separacao": "Separação e envio do estoque central",
     "recebimento": "Recebimento no mercadinho",
+    "validade": "Validade e transferências",
 }
 
 PERFIL_ADMIN = "administrador"

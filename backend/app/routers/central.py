@@ -37,6 +37,8 @@ TIPOS = {
     "entrada_compra": "Entrada de compra",
     "estorno_compra": "Estorno de compra",
     "saida_envio": "Envio para mercadinho",
+    "transferencia_saida": "Transferência para mercadinho",
+    "devolucao_mercadinho": "Devolução de mercadinho",
 }
 
 
