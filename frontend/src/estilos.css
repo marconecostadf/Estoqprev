@@ -282,3 +282,6 @@ a.botao.whatsapp { background: #16a34a; color: #fff; }
 .cameras-texto h3 { margin: 0 0 .2rem; }
 .cameras-texto p { margin: 0; }
 .cartao.cameras .acoes { display: flex; gap: .5rem; flex-wrap: wrap; }
+/* Importar planograma */
+.linha-check { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-weight: normal; }
+.linha-check input { width: auto; }

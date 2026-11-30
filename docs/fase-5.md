@@ -4,8 +4,8 @@
 
 - **Administrador:** recebe sempre todas as permissões, inclusive as que forem criadas depois. Não dá para tirar.
 - **Os outros 3 perfis** (Operador de mercadinho, Comprador e Operador do estoque central) começam **sem nenhuma permissão**. Quem libera é o administrador, na tela **Perfis e permissões**.
-- **Funções que existem hoje:** 17. Todas aparecem na tela de perfis.
-- **Planos:** o app não tem planos de assinatura. Se "planos" for uma configuração do Emergent, as 17 chaves abaixo são as que precisam entrar lá.
+- **Funções que existem hoje:** 18. Todas aparecem na tela de perfis.
+- **Planos:** o app não tem planos de assinatura. Se "planos" for uma configuração do Emergent, as 18 chaves abaixo são as que precisam entrar lá.
 
 ### Tabela para revisar
 ✔ = sugestão para liberar. Nada disso está aplicado: depois que você confirmar, é só marcar na tela Perfis e permissões (ou eu deixo como padrão para instalações novas).
@@ -19,6 +19,7 @@
 | Parâmetros (`parametros`) | ✔ sempre | | | |
 | Registro de auditoria (`auditoria`) | ✔ sempre | | | |
 | Importação de planilhas do TouchPay (`importacao`) | ✔ sempre | | | ✔ |
+| Importar planograma: lista do mercadinho e estoque central (`planograma`) | ✔ sempre | | | ✔ |
 | Estoque central (`estoque_central`) | ✔ sempre | | | ✔ |
 | Lista de compra: gerar e consultar (`lista_compra`) | ✔ sempre | | ✔ | ✔ |
 | Comprar no mercado (`compras`) | ✔ sempre | | ✔ | |

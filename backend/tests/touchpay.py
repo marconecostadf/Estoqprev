@@ -58,3 +58,18 @@ def _bytes(wb) -> bytes:
     b = io.BytesIO()
     wb.save(b)
     return b.getvalue()
+
+
+CAB_PLANOGRAMA = ["Seleção", "ID produto", "Código Produto", "Descrição Produto", "Categoria produto", "Preço",
+                  "Código de barras", "Capacidade mola", "Mínimo crítico", "Nível de par", "Quant. atual", "Tipo do Produto"]
+
+
+def planograma(itens: list[tuple]) -> bytes:
+    """Planograma geral (Vendas › Planograma geral). itens = [(codigo_barras, nome, categoria, preco, qtd_atual)]"""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Estoque"
+    ws.append(CAB_PLANOGRAMA)
+    for n, (cod, nome, cat, preco, qtd) in enumerate(itens):
+        ws.append([0, 1000 + n, cod, nome, cat, preco, cod, 0, 1, 5, qtd, "Público"])
+    return _bytes(wb)

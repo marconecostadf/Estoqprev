@@ -1,0 +1,215 @@
+import { useEffect, useRef, useState } from 'react'
+import { api } from '../api'
+import Aviso from '../componentes/Aviso'
+import { dataHora, real } from '../formatos'
+
+const ONDE = ['Vendas', 'Planograma geral']
+
+function ListaProdutos({ titulo, itens }) {
+  if (!itens.length) return null
+  return (
+    <details>
+      <summary>{titulo} ({itens.length})</summary>
+      <ul className="mini">{itens.map((p) => <li key={p.codigo}>{p.nome} <span className="sutil">· {p.codigo}</span></li>)}</ul>
+    </details>
+  )
+}
+
+function Enviar({ rodada, aoEnviar }) {
+  const [mercadinhoId, setMercadinhoId] = useState('')
+  const [arquivo, setArquivo] = useState(null)
+  const [previa, setPrevia] = useState(null)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const campo = useRef(null)
+
+  function formulario() {
+    const f = new FormData()
+    f.append('arquivo', arquivo)
+    f.append('mercadinho_id', mercadinhoId)
+    return f
+  }
+  const mostrarErro = (e) => setErro(e.erros?.length ? `${e.message} ${e.erros.join(' ')}` : e.message)
+
+  async function conferir() {
+    setErro(''); setOk(''); setPrevia(null)
+    if (!mercadinhoId) { setErro('Escolha de qual mercadinho é este planograma.'); return }
+    if (!arquivo) { setErro('Escolha o arquivo.'); return }
+    setOcupado(true)
+    try { setPrevia(await api('/planograma/previa', { metodo: 'POST', formulario: formulario() })) }
+    catch (e) { mostrarErro(e) } finally { setOcupado(false) }
+  }
+
+  async function confirmar() {
+    setErro(''); setOcupado(true)
+    try {
+      const r = await api('/planograma/confirmar', { metodo: 'POST', formulario: formulario() })
+      const l = r.lista_mercadinho
+      let msg = `${r.mercadinho.nome}: lista atualizada com ${l.produtos} produtos (${l.entraram} entraram, ${l.sairam} saíram).`
+      if (r.central_concluido) {
+        const c = r.central_concluido
+        msg += ` Todos os mercadinhos enviaram: estoque central atualizado (${c.incluidos} incluídos, ` +
+          `${c.marcados_exclusao} marcados para exclusão).`
+      } else {
+        msg += ` Estoque central: faltam ${r.rodada.faltam.join(', ')}.`
+      }
+      setOk(msg)
+      setPrevia(null); setArquivo(null); setMercadinhoId('')
+      if (campo.current) campo.current.value = ''
+      aoEnviar()
+    } catch (e) { mostrarErro(e) } finally { setOcupado(false) }
+  }
+
+  const lm = previa?.lista_mercadinho
+  return (
+    <div className="cartao" data-testid="enviar-planograma">
+      <h3>Enviar planograma</h3>
+      <p className="onde">No TouchPay: <strong>{ONDE.join(' › ')}</strong> (versão Excel)</p>
+      <p className="sutil">Um arquivo por mercadinho. Ele atualiza a lista do mercadinho na hora e conta para a rodada do estoque central.</p>
+      <label htmlFor="plan-merc">Mercadinho deste arquivo</label>
+      <select id="plan-merc" value={mercadinhoId} onChange={(e) => { setMercadinhoId(e.target.value); setPrevia(null) }}>
+        <option value="">Escolha…</option>
+        {(rodada?.mercadinhos || []).map((m) => (
+          <option key={m.id} value={m.id} disabled={m.enviado}>{m.nome}{m.enviado ? ' (já enviado nesta rodada)' : ''}</option>
+        ))}
+      </select>
+      <label htmlFor="plan-arq">Arquivo (.xlsx)</label>
+      <input id="plan-arq" ref={campo} type="file" accept=".xlsx,.xls"
+        onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setErro(''); setOk('') }} />
+      <Aviso erro={erro} ok={ok} />
+      {lm && (
+        <div className="resumo-importacao" data-testid="previa-planograma">
+          <p><strong>Lista do {previa.mercadinho.nome}</strong>: {lm.produtos} produtos no arquivo.
+            {' '}{lm.entram.length} entram, {lm.saem.length} saem e {lm.ficam} continuam.</p>
+          <ListaProdutos titulo="Entram na lista" itens={lm.entram} />
+          <ListaProdutos titulo="Saem da lista" itens={lm.saem} />
+          {previa.central.ja_enviou_nesta_rodada && (
+            <p className="aviso erro" role="alert">Este mercadinho já enviou o planograma nesta rodada. Só é permitido um arquivo por mercadinho.</p>
+          )}
+        </div>
+      )}
+      <div className="acoes">
+        {lm
+          ? <>
+            <button onClick={confirmar} disabled={ocupado || previa.central.ja_enviou_nesta_rodada}>Confirmar importação</button>
+            <button className="secundario" onClick={() => setPrevia(null)}>Voltar</button>
+          </>
+          : <button onClick={conferir} disabled={ocupado || !arquivo}>{ocupado ? 'Lendo…' : 'Conferir arquivo'}</button>}
+      </div>
+    </div>
+  )
+}
+
+function Rodada({ rodada, aoMudar }) {
+  const [erro, setErro] = useState('')
+  if (!rodada) return null
+  const enviados = rodada.mercadinhos.filter((m) => m.enviado).length
+  async function cancelar() {
+    setErro('')
+    try { await api('/planograma/rodada/cancelar', { metodo: 'POST' }); aoMudar() } catch (e) { setErro(e.message) }
+  }
+  const u = rodada.ultima_concluida
+  return (
+    <div className="cartao" data-testid="rodada-central">
+      <h3>Rodada do estoque central</h3>
+      <p className="sutil">O estoque central só é atualizado quando todos os mercadinhos ativos enviarem o planograma.</p>
+      <p><strong>{enviados} de {rodada.mercadinhos.length}</strong> mercadinhos enviaram.</p>
+      <ul className="mini">
+        {rodada.mercadinhos.map((m) => (
+          <li key={m.id}>
+            {m.enviado
+              ? <><span className="etiqueta verde">Enviado</span> {m.nome} <span className="sutil">· {dataHora(m.enviado_em)} · {m.enviado_por} · {m.produtos} produtos</span></>
+              : <><span className="etiqueta destaque">Falta</span> {m.nome}</>}
+          </li>
+        ))}
+      </ul>
+      <Aviso erro={erro} />
+      {rodada.id && <div className="acoes"><button className="secundario" onClick={cancelar}>Cancelar rodada</button></div>}
+      {u && (
+        <p className="sutil">Última rodada concluída em {dataHora(u.concluida_em)}: {u.resultado.incluidos} incluídos,
+          {' '}{u.resultado.reativados} reativados, {u.resultado.atualizados} atualizados e {u.resultado.marcados_exclusao} marcados para exclusão.</p>
+      )}
+    </div>
+  )
+}
+
+function Exclusoes({ produtos, aoMudar }) {
+  const [sel, setSel] = useState([])
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const marcados = produtos.filter((p) => p.marcado_exclusao)
+  const alternar = (c) => setSel(sel.includes(c) ? sel.filter((x) => x !== c) : [...sel, c])
+
+  async function enviar(acao) {
+    setErro(''); setOk('')
+    try {
+      const r = await api(`/planograma/central/${acao}`, { metodo: 'POST', corpo: { codigos: sel } })
+      if (acao === 'excluir') {
+        setOk(`${r.excluidos} excluídos do estoque central.` +
+          (r.com_saldo.length ? ` Não excluídos porque ainda têm saldo: ${r.com_saldo.map((p) => `${p.nome} (${p.saldo} un)`).join(', ')}.` : ''))
+      } else {
+        setOk(`${r.mantidos} mantidos no estoque central.`)
+      }
+      setSel([]); aoMudar()
+    } catch (e) { setErro(e.message) }
+  }
+
+  return (
+    <div className="cartao" data-testid="exclusoes-central">
+      <h3>Marcados para exclusão no estoque central</h3>
+      <p className="sutil">Produtos do estoque central que não vieram em nenhum planograma. Só saem quando você confirmar,
+        e produto com saldo no central não pode ser excluído.</p>
+      {marcados.length === 0 && <p className="sutil">Nenhum produto marcado.</p>}
+      {marcados.length > 0 && (
+        <>
+          <label className="linha-check">
+            <input type="checkbox" checked={sel.length === marcados.length}
+              onChange={(e) => setSel(e.target.checked ? marcados.map((p) => p.codigo) : [])} /> Selecionar todos
+          </label>
+          <ul className="lista">
+            {marcados.map((p) => (
+              <li key={p.codigo}>
+                <label className="linha-check">
+                  <input type="checkbox" checked={sel.includes(p.codigo)} onChange={() => alternar(p.codigo)} />
+                  {p.nome} <span className="sutil">· {p.codigo} · {real(p.preco_venda)}</span>
+                  {p.saldo > 0 ? <span className="etiqueta vermelho">Saldo {p.saldo} un</span> : <span className="etiqueta cinza">Sem saldo</span>}
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="acoes">
+            <button onClick={() => enviar('excluir')} disabled={!sel.length}>Confirmar exclusão ({sel.length})</button>
+            <button className="secundario" onClick={() => enviar('manter')} disabled={!sel.length}>Manter no central</button>
+          </div>
+        </>
+      )}
+      <Aviso erro={erro} ok={ok} />
+      <p className="sutil">{produtos.length} produtos no estoque central.</p>
+    </div>
+  )
+}
+
+export default function Planograma() {
+  const [rodada, setRodada] = useState(null)
+  const [central, setCentral] = useState([])
+  const carregar = () => {
+    api('/planograma/rodada').then(setRodada).catch(() => {})
+    api('/planograma/central').then(setCentral).catch(() => {})
+  }
+  useEffect(carregar, [])
+
+  return (
+    <section>
+      <h2>Importar planograma</h2>
+      <p className="sutil">O planograma de cada mercadinho mantém duas bases: a lista do mercadinho (entra o que está no arquivo
+        e sai o que não está) e o estoque central (entra só o que ainda não existe; o que não está em nenhum arquivo fica marcado
+        para exclusão).</p>
+      <div className="quadros-importacao">
+        <Enviar rodada={rodada} aoEnviar={carregar} />
+        <Rodada rodada={rodada} aoMudar={carregar} />
+        <Exclusoes produtos={central} aoMudar={carregar} />
+      </div>
+    </section>
+  )
+}

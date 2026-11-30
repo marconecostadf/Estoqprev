@@ -1,0 +1,321 @@
+"""Importação do Planograma geral do TouchPay (Vendas › Planograma geral, versão Excel).
+
+Um arquivo por mercadinho. O mesmo envio serve para duas bases:
+
+1. Lista do mercadinho (produtos_mercadinho): sincroniza na hora.
+   Está no Excel e não na base -> entra. Está na base e não no Excel -> sai (fica inativo, com histórico).
+2. Estoque central (produtos_central): por rodada. Cada mercadinho ativo envia UM arquivo por rodada.
+   Só quando todos enviaram a rodada é concluída:
+   - produto que está em algum arquivo e não está no central -> entra com saldo 0;
+   - produto que já está no central -> nome, categoria e preço atualizados;
+   - produto do central que não está em nenhum arquivo -> marcado para exclusão.
+   A exclusão só acontece com a confirmação do usuário, e só para produto sem saldo no central.
+
+A chave de comparação é o código de barras (único).
+"""
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+
+from ..auditoria import registrar
+from ..db import get_db, marca_teste
+from ..security import exige
+from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de
+
+router = APIRouter(prefix="/planograma", tags=["planograma"])
+pode = exige("planograma")
+
+NOME, ONDE = "Planograma geral", "TouchPay › Vendas › Planograma geral (versão Excel)"
+# campo: (nome da coluna no TouchPay, tipo, obrigatório)
+COLUNAS = {
+    "codigo_barras": ("Código de barras", "codigo", True),
+    "codigo_produto": ("Código Produto", "codigo", False),
+    "touchpay_id": ("ID produto", "codigo", False),
+    "nome": ("Descrição Produto", "texto", True),
+    "categoria": ("Categoria produto", "texto", False),
+    "preco": ("Preço", "preco", False),
+    "minimo_critico": ("Mínimo crítico", "quantidade", False),
+    "nivel_par": ("Nível de par", "quantidade", False),
+    "quantidade_atual": ("Quant. atual", "quantidade", False),
+}
+ABERTA = "aberta"
+
+
+def interpretar(abas: list[tuple[str, list[list]]]) -> tuple[list[dict], list[str]]:
+    """Lê o Planograma geral. Devolve (produtos, erros). Um produto por código de barras."""
+    erros: list[str] = []
+    registros: list[dict] = []
+    achou = False
+    for nome_aba, linhas in abas:
+        achado = _achar_cabecalho(linhas, COLUNAS)
+        if not achado:
+            continue
+        achou = True
+        inicio, indices = achado
+        registros += _linhas_de(linhas, inicio, indices, COLUNAS, nome_aba, erros)
+    if not achou:
+        faltam = _faltando(abas[0][1] if abas else [], COLUNAS)
+        return [], [f'Este arquivo não parece ser o "{NOME}" do TouchPay ({ONDE}). Colunas que faltam: {", ".join(faltam)}.']
+    vistos: dict[str, dict] = {}
+    for r in registros:
+        c = r.get("codigo_barras")
+        if not c:
+            continue
+        if c in vistos:
+            erros.append(f'{r["_aba"]}, linha {r["_linha"]}: código de barras {c} repetido '
+                         f'(já está na linha {vistos[c]["_linha"]}).')
+        else:
+            vistos[c] = r
+    if not vistos and not erros:
+        erros.append("O arquivo não tem nenhum produto abaixo do cabeçalho.")
+    return list(vistos.values()), erros[:101]
+
+
+async def _mercadinho(mercadinho_id: str | None) -> dict:
+    if not mercadinho_id:
+        raise HTTPException(422, "Escolha de qual mercadinho é este planograma.")
+    m = await get_db().mercadinhos.find_one({"_id": mercadinho_id})
+    if not m:
+        raise HTTPException(404, "Mercadinho não encontrado.")
+    if not m.get("ativo", True):
+        raise HTTPException(422, "Este mercadinho está inativo.")
+    return m
+
+
+async def _rodada_aberta() -> dict | None:
+    return await get_db().rodadas_central.find_one({"situacao": ABERTA})
+
+
+async def _mercadinhos_ativos() -> list[dict]:
+    return [m async for m in get_db().mercadinhos.find({"ativo": True}, {"nome": 1}).sort("nome", 1)]
+
+
+async def _comparar_mercadinho(mid: str, produtos: list[dict]) -> dict:
+    db = get_db()
+    codigos = {p["codigo_barras"] for p in produtos}
+    na_base = {d["produto_codigo"]: d async for d in db.produtos_mercadinho.find({"mercadinho_id": mid, "ativo": True})}
+    entram = [{"codigo": p["codigo_barras"], "nome": p["nome"]} for p in produtos if p["codigo_barras"] not in na_base]
+    saem = [{"codigo": c, "nome": d.get("nome")} for c, d in na_base.items() if c not in codigos]
+    return {"produtos": len(codigos), "ficam": len(codigos) - len(entram),
+            "entram": sorted(entram, key=lambda x: x["nome"] or ""), "saem": sorted(saem, key=lambda x: x["nome"] or "")}
+
+
+async def _preparar(arquivo: UploadFile, mercadinho_id: str | None) -> tuple[dict, list[dict]]:
+    merc = await _mercadinho(mercadinho_id)
+    produtos, erros = interpretar(await _ler(arquivo))
+    if erros:
+        raise HTTPException(422, {"mensagem": "O arquivo tem erros. Nada foi importado.", "erros": erros})
+    return merc, produtos
+
+
+async def _situacao_rodada(rodada: dict | None) -> dict:
+    ativos = await _mercadinhos_ativos()
+    enviados = (rodada or {}).get("arquivos", {})
+    return {
+        "id": rodada["_id"] if rodada else None,
+        "aberta_em": rodada.get("aberta_em") if rodada else None,
+        "mercadinhos": [{"id": m["_id"], "nome": m["nome"], "enviado": m["_id"] in enviados,
+                         "enviado_em": enviados.get(m["_id"], {}).get("enviado_em"),
+                         "enviado_por": enviados.get(m["_id"], {}).get("funcionario_nome"),
+                         "produtos": enviados.get(m["_id"], {}).get("produtos")} for m in ativos],
+        "faltam": [m["nome"] for m in ativos if m["_id"] not in enviados],
+    }
+
+
+@router.get("/layout")
+async def layout(_: dict = Depends(pode)):
+    return {"nome": NOME, "onde": ONDE, "colunas": [c for c, _, _ in COLUNAS.values()]}
+
+
+@router.post("/previa")
+async def previa(arquivo: UploadFile = File(...), mercadinho_id: str | None = Form(None), _: dict = Depends(pode)):
+    merc, produtos = await _preparar(arquivo, mercadinho_id)
+    rodada = await _rodada_aberta()
+    ja_enviou = bool(rodada and merc["_id"] in rodada.get("arquivos", {}))
+    return {"ok": True, "mercadinho": {"id": merc["_id"], "nome": merc["nome"]},
+            "lista_mercadinho": await _comparar_mercadinho(merc["_id"], produtos),
+            "central": {"ja_enviou_nesta_rodada": ja_enviou}}
+
+
+async def _sincronizar_mercadinho(merc: dict, produtos: list[dict], agora, imp_id: str) -> dict:
+    db = get_db()
+    mid = merc["_id"]
+    comp = await _comparar_mercadinho(mid, produtos)
+    for p in produtos:
+        await db.produtos_mercadinho.update_one(
+            {"mercadinho_id": mid, "produto_codigo": p["codigo_barras"]},
+            {"$set": {"ativo": True, "nome": p["nome"], "categoria": p.get("categoria"), "visto_em": agora,
+                      "importacao_id": imp_id},
+             "$unset": {"excluido_em": ""},
+             "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "mercadinho_id": mid, "criado_em": agora})},
+            upsert=True)
+    saem = [s["codigo"] for s in comp["saem"]]
+    if saem:
+        await db.produtos_mercadinho.update_many(
+            {"mercadinho_id": mid, "ativo": True, "produto_codigo": {"$in": saem}},
+            {"$set": {"ativo": False, "excluido_em": agora, "importacao_id": imp_id}})
+    await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultimo_planograma_em": agora}})
+    return {"produtos": comp["produtos"], "entraram": len(comp["entram"]), "sairam": len(saem)}
+
+
+async def _concluir_rodada(rodada: dict, usuario: dict, agora) -> dict:
+    """Todos os mercadinhos enviaram: aplica no estoque central."""
+    db = get_db()
+    # junta os arquivos; o preço/nome/categoria que vale é o do arquivo enviado por último
+    uniao: dict[str, dict] = {}
+    for env in sorted(rodada["arquivos"].values(), key=lambda e: e["enviado_em"]):
+        for p in env["itens"]:
+            uniao[p["codigo"]] = p
+    no_central = {d["produto_codigo"]: d async for d in db.produtos_central.find({})}
+    incluidos, reativados, atualizados = [], [], 0
+    for cod, p in uniao.items():
+        dados = {"nome": p["nome"], "categoria": p.get("categoria"), "preco_venda": p.get("preco"), "atualizado_em": agora}
+        atual = no_central.get(cod)
+        if atual is None:
+            await db.produtos_central.insert_one(marca_teste({
+                "_id": str(uuid.uuid4()), "produto_codigo": cod, **dados, "ativo": True, "marcado_exclusao": False,
+                "criado_em": agora, "rodada_id": rodada["_id"]}))
+            incluidos.append(cod)
+        else:
+            mud = {**dados, "marcado_exclusao": False, "ativo": True}
+            if not atual.get("ativo", True):
+                reativados.append(cod)
+                mud["reativado_em"] = agora
+            await db.produtos_central.update_one({"_id": atual["_id"]}, {"$set": mud,
+                                                                         "$unset": {"marcado_em": "", "excluido_em": ""}})
+            atualizados += 1
+        # cadastro geral: produto novo entra; nome, categoria e preço seguem o planograma
+        await db.produtos.update_one({"codigo": cod}, {
+            "$set": {"nome": p["nome"], "codigo_barras": cod, "categoria": p.get("categoria"),
+                     **({"preco_venda": p["preco"]} if p.get("preco") is not None else {}), "atualizado_em": agora},
+            "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "criado_em": agora, "origem": f"TouchPay ({NOME})"})},
+            upsert=True)
+    marcar = [c for c, d in no_central.items() if d.get("ativo", True) and c not in uniao]
+    if marcar:
+        await db.produtos_central.update_many(
+            {"produto_codigo": {"$in": marcar}, "marcado_exclusao": {"$ne": True}},
+            {"$set": {"marcado_exclusao": True, "marcado_em": agora, "rodada_id": rodada["_id"]}})
+    resultado = {"incluidos": len(incluidos), "reativados": len(reativados),
+                 "atualizados": atualizados - len(reativados), "marcados_exclusao": len(marcar)}
+    await db.rodadas_central.update_one({"_id": rodada["_id"]}, {"$set": {
+        "situacao": "concluida", "concluida_em": agora, "resultado": resultado}})
+    await registrar("planograma_central_concluido", usuario, "rodada_central", rodada["_id"], resultado)
+    return resultado
+
+
+@router.post("/confirmar")
+async def confirmar(arquivo: UploadFile = File(...), mercadinho_id: str | None = Form(None),
+                    usuario: dict = Depends(pode)):
+    merc, produtos = await _preparar(arquivo, mercadinho_id)
+    db = get_db()
+    agora = datetime.now(timezone.utc)
+    rodada = await _rodada_aberta()
+    if rodada and merc["_id"] in rodada.get("arquivos", {}):
+        raise HTTPException(409, f'{merc["nome"]} já enviou o planograma nesta rodada do estoque central. '
+                                 f'Só é permitido um arquivo por mercadinho em cada rodada.')
+    if not rodada:
+        rodada = marca_teste({"_id": str(uuid.uuid4()), "situacao": ABERTA, "aberta_em": agora, "arquivos": {}})
+        await db.rodadas_central.insert_one(rodada)
+    imp_id = str(uuid.uuid4())
+    envio = {"enviado_em": agora, "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"],
+             "arquivo": arquivo.filename, "produtos": len(produtos), "importacao_id": imp_id,
+             "itens": [{"codigo": p["codigo_barras"], "nome": p["nome"], "categoria": p.get("categoria"),
+                        "preco": p.get("preco")} for p in produtos]}
+    r = await db.rodadas_central.update_one(
+        {"_id": rodada["_id"], "situacao": ABERTA, f"arquivos.{merc['_id']}": {"$exists": False}},
+        {"$set": {f"arquivos.{merc['_id']}": envio}})
+    if r.modified_count == 0:
+        raise HTTPException(409, "A rodada mudou ao mesmo tempo. Confira e tente de novo.")
+    lista = await _sincronizar_mercadinho(merc, produtos, agora, imp_id)
+    await db.importacoes.insert_one(marca_teste({
+        "_id": imp_id, "tipo": "planograma", "mercadinho_id": merc["_id"], "mercadinho_nome": merc["nome"],
+        "arquivo": arquivo.filename, "data": agora, "funcionario_id": usuario["_id"],
+        "funcionario_nome": usuario["nome"], "resumo": lista, "rodada_id": rodada["_id"]}))
+    await registrar("planograma_importado", usuario, "mercadinho", merc["_id"], {"arquivo": arquivo.filename, **lista})
+    rodada = await db.rodadas_central.find_one({"_id": rodada["_id"]})
+    sit = await _situacao_rodada(rodada)
+    central = None
+    if not sit["faltam"]:
+        central = await _concluir_rodada(rodada, usuario, agora)
+    return {"mercadinho": {"id": merc["_id"], "nome": merc["nome"]}, "lista_mercadinho": lista,
+            "rodada": sit, "central_concluido": central}
+
+
+@router.get("/rodada")
+async def rodada_atual(_: dict = Depends(pode)):
+    db = get_db()
+    sit = await _situacao_rodada(await _rodada_aberta())
+    ultima = await db.rodadas_central.find_one({"situacao": "concluida"}, sort=[("concluida_em", -1)])
+    sit["ultima_concluida"] = ({"id": ultima["_id"], "concluida_em": ultima["concluida_em"],
+                                "resultado": ultima.get("resultado")} if ultima else None)
+    sit["marcados_exclusao"] = await db.produtos_central.count_documents({"ativo": True, "marcado_exclusao": True})
+    return sit
+
+
+@router.post("/rodada/cancelar")
+async def cancelar_rodada(usuario: dict = Depends(pode)):
+    """Descarta os envios da rodada para o central. A lista de cada mercadinho já sincronizada continua."""
+    r = await get_db().rodadas_central.update_one(
+        {"situacao": ABERTA}, {"$set": {"situacao": "cancelada", "cancelada_em": datetime.now(timezone.utc),
+                                         "cancelada_por": usuario["nome"]}})
+    if r.modified_count == 0:
+        raise HTTPException(404, "Não há rodada aberta.")
+    await registrar("planograma_rodada_cancelada", usuario, "rodada_central", None, {})
+    return {"ok": True}
+
+
+async def _saldos(codigos: list[str]) -> dict[str, int]:
+    saldos: dict[str, int] = {}
+    async for l in get_db().lotes_central.find({"produto_codigo": {"$in": codigos}, "quantidade": {"$gt": 0}}):
+        saldos[l["produto_codigo"]] = saldos.get(l["produto_codigo"], 0) + l["quantidade"]
+    return saldos
+
+
+@router.get("/central")
+async def produtos_central(_: dict = Depends(pode)):
+    """Produtos do estoque central (base do planograma), com o saldo e a marca de exclusão."""
+    docs = [d async for d in get_db().produtos_central.find({"ativo": True}).sort("nome", 1)]
+    saldos = await _saldos([d["produto_codigo"] for d in docs])
+    return [{"codigo": d["produto_codigo"], "nome": d.get("nome"), "categoria": d.get("categoria"),
+             "preco_venda": d.get("preco_venda"), "saldo": saldos.get(d["produto_codigo"], 0),
+             "marcado_exclusao": bool(d.get("marcado_exclusao")), "marcado_em": d.get("marcado_em")} for d in docs]
+
+
+@router.get("/mercadinho/{mercadinho_id}")
+async def lista_mercadinho(mercadinho_id: str, _: dict = Depends(pode)):
+    cur = get_db().produtos_mercadinho.find({"mercadinho_id": mercadinho_id, "ativo": True}).sort("nome", 1)
+    return [{"codigo": d["produto_codigo"], "nome": d.get("nome"), "categoria": d.get("categoria")} async for d in cur]
+
+
+class Codigos(BaseModel):
+    codigos: list[str] = Field(min_length=1)
+
+
+@router.post("/central/excluir")
+async def excluir_marcados(dados: Codigos, usuario: dict = Depends(pode)):
+    """Confirma a exclusão dos marcados. Produto com saldo no central não sai."""
+    db = get_db()
+    agora = datetime.now(timezone.utc)
+    marcados = {d["produto_codigo"]: d async for d in db.produtos_central.find(
+        {"produto_codigo": {"$in": dados.codigos}, "ativo": True, "marcado_exclusao": True})}
+    saldos = await _saldos(list(marcados))
+    com_saldo = [{"codigo": c, "nome": marcados[c].get("nome"), "saldo": saldos[c]} for c in marcados if saldos.get(c)]
+    excluir = [c for c in marcados if not saldos.get(c)]
+    if excluir:
+        await db.produtos_central.update_many({"produto_codigo": {"$in": excluir}}, {"$set": {
+            "ativo": False, "marcado_exclusao": False, "excluido_em": agora, "excluido_por": usuario["nome"]}})
+        await registrar("planograma_central_excluidos", usuario, "produtos_central", None, {"codigos": excluir})
+    return {"excluidos": len(excluir), "com_saldo": com_saldo,
+            "nao_marcados": [c for c in dados.codigos if c not in marcados]}
+
+
+@router.post("/central/manter")
+async def manter_marcados(dados: Codigos, usuario: dict = Depends(pode)):
+    """Tira a marca de exclusão (o produto continua no central)."""
+    r = await get_db().produtos_central.update_many(
+        {"produto_codigo": {"$in": dados.codigos}, "ativo": True, "marcado_exclusao": True},
+        {"$set": {"marcado_exclusao": False}, "$unset": {"marcado_em": ""}})
+    await registrar("planograma_central_mantidos", usuario, "produtos_central", None, {"codigos": dados.codigos})
+    return {"mantidos": r.modified_count}

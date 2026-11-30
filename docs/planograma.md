@@ -1,0 +1,83 @@
+# Importar planograma: lista do mercadinho e estoque central
+
+## O que foi feito
+- Tela nova **Importar planograma**, no menu logo abaixo de "Importar do TouchPay". Ela usa a permissão nova `planograma`.
+- O arquivo é o **Planograma geral** do TouchPay (**Vendas › Planograma geral**, versão Excel). As colunas são reconhecidas sozinhas. Se o arquivo for outro, a tela avisa quais colunas faltam.
+- O arquivo não diz de qual mercadinho é, então você escolhe o mercadinho antes de enviar.
+- **Chave de comparação:** o código de barras.
+- **Um envio serve para as duas bases:**
+
+| Base | Regra |
+|---|---|
+| **Lista do mercadinho** (base nova) | Atualiza na hora. O que está no Excel e não está na base entra. O que está na base e não está no Excel sai: fica inativo, com data, e não é apagado de vez. |
+| **Estoque central** | Funciona por **rodada**. Cada mercadinho ativo envia **um arquivo por rodada**. Só quando o último mercadinho envia, o central é atualizado. |
+
+- **Quando a rodada do central é concluída:**
+  - o produto que está em algum arquivo e não está no central **entra com saldo 0**;
+  - o produto que já está no central recebe o **nome, a categoria e o preço** do planograma, e o cadastro geral também;
+  - o produto do central que não está em nenhum arquivo fica **marcado para exclusão**.
+- **Exclusão no central:** o quadro "Marcados para exclusão" lista esses produtos. Você seleciona e toca em **Confirmar exclusão** ou em **Manter no central**. Produto com saldo no central não é excluído, e a tela diz quanto ainda tem.
+- **Na prévia (Conferir arquivo)** aparece o que entra e o que sai da lista do mercadinho antes de gravar.
+- O quadro **Rodada do estoque central** mostra quem já enviou e quem falta. Também tem o botão **Cancelar rodada**: ele descarta os envios para o central, mas a lista de cada mercadinho já atualizada continua.
+- Um mercadinho que já enviou aparece bloqueado na escolha até a rodada terminar.
+- A importação antiga dos 3 arquivos do TouchPay continua como está. Ela será reescrita ou retirada depois.
+
+## Testes
+- **Backend:** 10 testes novos em `tests/test_planograma.py`:
+  - permissão;
+  - escolher o mercadinho e reconhecer arquivo errado;
+  - código repetido e preço inválido;
+  - sincronização da lista do mercadinho;
+  - um arquivo por mercadinho na rodada;
+  - o central só conclui com todos os mercadinhos;
+  - mercadinho inativo não conta;
+  - marcar para exclusão, confirmar e bloquear quem tem saldo, e reativar quando o produto volta;
+  - manter no central;
+  - cancelar a rodada.
+- **Frontend:** 4 testes novos em `planograma.test.jsx`:
+  - acesso negado;
+  - quadro da rodada com mercadinho já enviado bloqueado;
+  - prévia com o que entra e sai, depois a confirmação;
+  - exclusão com aviso de saldo.
+- **Com o seu arquivo real** (`Relatorio_estoque.xlsx`): **369 produtos** lidos, sem erros.
+
+## Roteiro de teste manual
+1. Em **Perfis e permissões**, confira a função "Importar planograma". O Administrador já tem.
+2. Abra **Importar planograma**. O quadro da rodada mostra todos os mercadinhos ativos como **Falta**.
+3. Escolha o Meridian, envie o `Relatorio_estoque.xlsx` e toque em **Conferir arquivo**.
+   - Na primeira vez aparecem 369 produtos que entram e 0 que saem.
+   - Toque em **Confirmar importação**.
+   - A mensagem diz quais mercadinhos ainda faltam para o central.
+4. Na escolha de mercadinho, o Meridian aparece como "(já enviado nesta rodada)" e não pode ser escolhido.
+5. Envie o planograma de cada um dos outros mercadinhos. No último envio, a mensagem diz "estoque central atualizado" com quantos produtos foram incluídos.
+6. **Teste da exclusão:**
+   1. Apague 2 linhas do arquivo de um mercadinho.
+   2. Faça uma rodada nova enviando os arquivos de todos.
+   3. Se esses 2 produtos não estiverem em nenhum outro arquivo, eles aparecem em **Marcados para exclusão**.
+   4. Selecione e toque em **Confirmar exclusão**.
+7. **Lista do mercadinho:** na prévia da rodada nova, os produtos apagados do arquivo aparecem em "Saem da lista".
+8. Toque em **Cancelar rodada** com uma rodada pela metade. Os quadros voltam para **Falta**.
+
+## O que foi assumido (confirme)
+- **Quando dois mercadinhos têm preços diferentes** para o mesmo produto, o central fica com o preço do **último arquivo enviado** na rodada.
+- **Produto com saldo no central** não pode ser excluído até o saldo zerar.
+- A **lista do mercadinho** guarda só código, nome e categoria. Quantidades e preços do mercadinho continuam vindo das outras importações, como você pediu.
+- **Produto excluído que volta** num planograma é reativado, tanto na lista do mercadinho quanto no central.
+
+## Prompt para o Emergent (só esta mudança)
+
+---
+
+Atualize o app EstoqPrev com a branch indicada pelo Marcone. Ela traz a tela nova **Importar planograma** (rota `/planograma` no frontend e `/api/planograma` no backend).
+
+1. Não reescreva o código. Faça o deploy do backend e do frontend (`npm ci && npm run build`) como antes. O app cria sozinho os índices das coleções novas: `produtos_mercadinho`, `produtos_central` e `rodadas_central`.
+2. Rode os testes: `cd backend && python -m pytest` e `cd frontend && npm test`. Todos devem passar.
+3. Adicione a função nova `planograma` ("Importar planograma: lista do mercadinho e estoque central") aos **perfis de acesso** e aos **planos**. O Administrador já recebe todas.
+4. Ao terminar os testes, **apague todos os dados criados para teste**:
+   1. Troque `MODO_TESTE` para `false` e reinicie o backend.
+   2. Na pasta `backend`, rode o comando abaixo.
+   3. A saída deve terminar com "Dados de teste restantes: 0. Dados reais intactos: sim."
+
+```bash
+python -m scripts.apagar_dados_teste --sim
+```
