@@ -18,6 +18,8 @@ PERMISSOES: dict[str, str] = {
     "separacao": "Separação e envio do estoque central",
     "recebimento": "Recebimento no mercadinho",
     "validade": "Validade e transferências",
+    "conferencia": "Conferência física e trocas",
+    "critica_perdas": "Crítica de quebra e divergência",
 }
 
 PERFIL_ADMIN = "administrador"
