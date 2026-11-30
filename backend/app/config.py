@@ -20,6 +20,10 @@ class Settings:
         self.admin_nome = os.getenv("ADMIN_NOME", "Administrador")
         self.modo_teste = _bool(os.getenv("MODO_TESTE"))
         self.fuso = os.getenv("FUSO_HORARIO", "America/Sao_Paulo")
+        # Asaas (Etapa 4.2): sandbox nos testes; troque a URL para https://api.asaas.com/v3 em produção
+        self.asaas_api_key = os.getenv("ASAAS_API_KEY", "")
+        self.asaas_url = os.getenv("ASAAS_URL", "https://sandbox.asaas.com/api/v3")
+        self.asaas_webhook_token = os.getenv("ASAAS_WEBHOOK_TOKEN", "")
 
 
 settings = Settings()

@@ -1,0 +1,233 @@
+"""Fase 4 — pessoas, orçamento, cobrança (Asaas simulada), pendências e síndico."""
+from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
+
+import pytest
+
+from app import asaas
+from app.config import settings
+
+from .test_conferencia import abrir, contar, item
+from .test_lista_compra import cenario  # noqa: F401
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+TOKEN = "token-webhook-teste"
+
+
+@pytest.fixture
+async def base(db, cenario):  # noqa: F811
+    """Mercadinho P com síndico; tabela de preços: Coca 6,00 e Pipoca 5,00. Acréscimo padrão: 10%."""
+    estoque, _ = cenario
+    await estoque("P", minimo=12, local=10, preco_venda=6.0)
+    await db.produtos.insert_one({"_id": "p2", "codigo": "2001", "nome": "TESTE Pipoca Bacon", "is_test": True})
+    await db.precos_mercadinho.insert_one({"_id": "pr2", "mercadinho_id": "P", "produto_codigo": "2001", "nome": "TESTE Pipoca Bacon",
+                                           "preco_venda": 5.0, "is_test": True})
+    await db.mercadinhos.update_one({"_id": "P"}, {"$set": {"sindico_nome": "Sr. João", "sindico_telefone": "5561988887777"}})
+
+
+@pytest.fixture
+def asaas_simulado(monkeypatch):
+    criados, cancelados = [], []
+
+    async def criar(valor, nome, descricao, referencia, dias=7):
+        criados.append({"valor": valor, "referencia": referencia, "dias": dias})
+        return {"id": f"link-{len(criados)}", "url": f"https://sandbox.asaas.com/c/link-{len(criados)}"}
+
+    async def cancelar(link_id):
+        cancelados.append(link_id)
+    monkeypatch.setattr(asaas, "criar_link", criar)
+    monkeypatch.setattr(asaas, "cancelar_link", cancelar)
+    monkeypatch.setattr(settings, "asaas_webhook_token", TOKEN)
+    return criados, cancelados
+
+
+async def nova_pessoa(client, h, **campos):
+    r = await client.post("/api/pessoas", headers=h, data={"mercadinho_id": "P", **campos},
+                          files={"foto": ("camera.png", PNG, "image/png")})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def orcamento_fechado(client, h, pessoa_id, itens):
+    o = (await client.get(f"/api/pessoas/{pessoa_id}/orcamento", headers=h)).json()
+    r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=h, json={"itens": itens})
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/api/orcamentos/{o['id']}/fechar", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def webhook(client, evento, payment_id, link_id, valor, evento_id=None):
+    corpo = {"id": evento_id or f"evt-{evento}-{payment_id}", "event": evento,
+             "payment": {"id": payment_id, "paymentLink": link_id, "value": valor, "billingType": "PIX"}}
+    return await client.post("/api/asaas/webhook", json=corpo, headers={"asaas-access-token": TOKEN})
+
+
+async def test_pessoa_com_foto_obrigatoria_e_video(client, admin, base, db):
+    r = await client.post("/api/pessoas", headers=admin, data={"mercadinho_id": "P"})
+    assert r.status_code == 422  # sem foto
+    r = await client.post("/api/pessoas", headers=admin, data={"mercadinho_id": "P"}, files={"foto": ("x.txt", b"oi", "text/plain")})
+    assert r.status_code == 422
+    p = await nova_pessoa(client, admin, apartamento="Bloco B 203")
+    assert p["nome"] is None and p["tem_foto"] and not p["tem_video"] and p["mercadinho_nome"] == "Mercadinho P"
+    foto = await client.get(f"/api/pessoas/{p['id']}/midia/foto", headers=admin)
+    assert foto.status_code == 200 and foto.content == PNG
+    r = await client.put(f"/api/pessoas/{p['id']}/midia/video", headers=admin, files={"arquivo": ("momento.mp4", b"v" * 500, "video/mp4")})
+    assert r.status_code == 200 and r.json()["tem_video"]
+    assert (await client.get(f"/api/pessoas/{p['id']}/midia/video", headers=admin)).content == b"v" * 500
+    r = await client.put(f"/api/pessoas/{p['id']}", headers=admin, json={"nome": "Carlos", "telefone": "(61) 99999-1234"})
+    assert r.json()["nome"] == "Carlos" and r.json()["telefone"] == "5561999991234"
+    assert await db.midias.files.count_documents({"metadata.is_test": True}) == 2
+
+
+async def test_orcamento_preco_de_venda_e_acrescimo(client, admin, base, db):
+    p = await nova_pessoa(client, admin, nome="Carlos")
+    o = (await client.get(f"/api/pessoas/{p['id']}/orcamento", headers=admin)).json()
+    prods = (await client.get(f"/api/orcamentos/{o['id']}/produtos", headers=admin)).json()
+    assert {(x["produto_nome"], x["preco_venda"]) for x in prods} == {("TESTE Coca", 6.0), ("TESTE Pipoca Bacon", 5.0)}
+    r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=admin,
+                         json={"itens": [{"produto_codigo": "1001", "quantidade": 2}, {"produto_codigo": "2001", "quantidade": 1},
+                                         {"produto_codigo": "1001", "quantidade": 1}]})
+    o = r.json()
+    assert o["subtotal"] == 23.0 and o["unidades"] == 4 and o["situacao"] == "aberto"
+    f = (await client.post(f"/api/orcamentos/{o['id']}/fechar", headers=admin)).json()
+    assert f["situacao"] == "pendente" and f["percentual_acrescimo"] == 10.0 and f["acrescimo"] == 2.3 and f["total"] == 25.3 and f["saldo"] == 25.3
+    r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=admin, json={"itens": []})
+    assert r.status_code == 409  # fechado não muda
+
+
+async def test_whatsapp_com_lista_sem_valor_unitario(client, admin, base, asaas_simulado):
+    p = await nova_pessoa(client, admin, nome="Carlos", telefone="61 99999-1234")
+    o = await orcamento_fechado(client, admin, p["id"], [{"produto_codigo": "1001", "quantidade": 2}, {"produto_codigo": "2001", "quantidade": 1}])
+    d = (await client.get(f"/api/cobranca/orcamentos/{o['id']}", headers=admin)).json()
+    assert d["whatsapp_texto"] == ("Olá, Carlos! No mercadinho Mercadinho P houve retirada de produtos e o pagamento não foi concluído:\n"
+                                   "• 2x TESTE Coca\n• 1x TESTE Pipoca Bacon\nTotal: R$ 18,70. Para regularizar, responda esta mensagem.")
+    assert "6,00" not in d["whatsapp_texto"]
+    d = (await client.post(f"/api/cobranca/orcamentos/{o['id']}/link", headers=admin, json={})).json()
+    assert d["link_ativo"]["valor"] == 18.7 and d["whatsapp_texto"].endswith("pague por este link: https://sandbox.asaas.com/c/link-1")
+    assert d["whatsapp_url"].startswith("https://wa.me/5561999991234?text=")
+    assert unquote(d["whatsapp_url"].split("text=")[1]) == d["whatsapp_texto"]
+
+
+async def test_pagamento_parcial_webhook_duplicado_e_cancelado(client, admin, base, asaas_simulado, db):
+    criados, cancelados = asaas_simulado
+    p = await nova_pessoa(client, admin, nome="Carlos")
+    o = await orcamento_fechado(client, admin, p["id"], [{"produto_codigo": "1001", "quantidade": 5}])  # 30 + 10% = 33
+    oid = o["id"]
+    r = await client.post(f"/api/cobranca/orcamentos/{oid}/link", headers=admin, json={"valor": 40})
+    assert r.status_code == 422  # passa do saldo
+    await client.post(f"/api/cobranca/orcamentos/{oid}/link", headers=admin, json={"valor": 13})
+    assert criados[-1]["valor"] == 13 and criados[-1]["dias"] == 7
+    assert (await client.post("/api/asaas/webhook", json={"event": "PAYMENT_CONFIRMED"})).status_code == 401
+    r = await webhook(client, "PAYMENT_CONFIRMED", "pay_1", "link-1", 13)
+    assert r.json()["aplicado"] is True
+    d = (await client.get(f"/api/cobranca/orcamentos/{oid}", headers=admin)).json()
+    assert d["situacao"] == "pendente" and d["pago"] == 13 and d["saldo"] == 20  # parcial: continua pendente
+    # o mesmo aviso duas vezes, e o RECEIVED depois do CONFIRMED, não duplicam
+    assert (await webhook(client, "PAYMENT_CONFIRMED", "pay_1", "link-1", 13)).json()["duplicado"] is True
+    assert (await webhook(client, "PAYMENT_RECEIVED", "pay_1", "link-1", 13)).json()["aplicado"] is False
+    assert (await db.orcamentos.find_one({"_id": oid}))["pago"] == 13
+    # link do restante e pagamento: recuperado
+    d = (await client.post(f"/api/cobranca/orcamentos/{oid}/link", headers=admin, json={})).json()
+    assert criados[-1]["valor"] == 20
+    await webhook(client, "PAYMENT_RECEIVED", "pay_2", "link-2", 20)
+    o = await db.orcamentos.find_one({"_id": oid})
+    assert o["situacao"] == "pago" and o["saldo"] == 0 and o["pago_em"]
+    pend = (await client.get("/api/cobranca/pendencias", headers=admin)).json()
+    assert pend["pendencias"] == []
+    # estorno do segundo pagamento: volta às pendências
+    r = await webhook(client, "PAYMENT_REFUNDED", "pay_2", "link-2", 20)
+    assert r.json()["estornado"] is True
+    o = await db.orcamentos.find_one({"_id": oid})
+    assert o["situacao"] == "pendente" and o["saldo"] == 20
+    pend = (await client.get("/api/cobranca/pendencias", headers=admin)).json()
+    assert [x["id"] for x in pend["pendencias"]] == [oid] and pend["total_pendente"] == 20
+
+
+async def test_link_novo_cancela_o_anterior_e_vencido(client, admin, base, asaas_simulado, db):
+    criados, cancelados = asaas_simulado
+    p = await nova_pessoa(client, admin)
+    o = await orcamento_fechado(client, admin, p["id"], [{"produto_codigo": "1001", "quantidade": 2}])
+    await client.post(f"/api/cobranca/orcamentos/{o['id']}/link", headers=admin, json={})
+    await client.post(f"/api/cobranca/orcamentos/{o['id']}/link", headers=admin, json={})
+    assert cancelados == ["link-1"]
+    await db.cobrancas.update_one({"asaas_id": "link-2"}, {"$set": {"vence_em": datetime.now(timezone.utc) - timedelta(minutes=1)}})
+    d = (await client.get(f"/api/cobranca/orcamentos/{o['id']}", headers=admin)).json()
+    assert d["link_ativo"] is None and {c["situacao"] for c in d["links"]} == {"cancelada", "vencida"}
+    assert d["whatsapp_texto"].endswith("responda esta mensagem.")
+
+
+async def test_pagamento_manual_e_indicadores(client, admin, base, asaas_simulado, db):
+    p = await nova_pessoa(client, admin)
+    o = await orcamento_fechado(client, admin, p["id"], [{"produto_codigo": "2001", "quantidade": 2}])  # 11,00
+    r = await client.post(f"/api/cobranca/orcamentos/{o['id']}/pagamentos", headers=admin, json={"valor": 5, "forma": "dinheiro"})
+    assert r.status_code == 201 and r.json()["saldo"] == 6.0
+    ind = (await client.get("/api/cobranca/indicadores", headers=admin)).json()
+    assert ind["recuperado"] == 5 and ind["pendente"] == 6 and ind["por_mercadinho"][0]["mercadinho_nome"] == "Mercadinho P"
+    assert (await client.get("/api/cobranca/indicadores?mercadinho_id=A", headers=admin)).json()["recuperado"] == 0
+
+
+async def test_furto_da_conferencia_vira_pendente_e_recuperado(client, admin, base, asaas_simulado, db):
+    p = await nova_pessoa(client, admin, nome="Carlos")
+    cid = await abrir(client, admin)
+    await contar(client, admin, cid, "1001", 7)  # faltaram 3
+    res = (await client.post(f"/api/conferencias/{cid}/terminar-contagem", headers=admin)).json()
+    coca = item(res, "1001")
+    r = await client.post(f"/api/conferencias/{cid}/itens/{coca['id']}/pessoa", headers=admin, json={"pessoa_id": p["id"], "quantidade": 2})
+    assert r.status_code == 422  # precisa marcar furto antes
+    await client.put(f"/api/conferencias/{cid}/itens/{coca['id']}/motivo", headers=admin, json={"motivo": "furto"})
+    r = await client.post(f"/api/conferencias/{cid}/itens/{coca['id']}/pessoa", headers=admin, json={"pessoa_id": p["id"], "quantidade": 4})
+    assert r.status_code == 422
+    r = await client.post(f"/api/conferencias/{cid}/itens/{coca['id']}/pessoa", headers=admin, json={"pessoa_id": p["id"], "quantidade": 2})
+    assert r.status_code == 201, r.text
+    await client.post(f"/api/conferencias/{cid}/finalizar", headers=admin)
+    o = (await client.get(f"/api/pessoas/{p['id']}/orcamento", headers=admin)).json()
+    assert o["itens"][0]["origem"] == "conferencia" and o["subtotal"] == 12.0
+    await client.post(f"/api/orcamentos/{o['id']}/fechar", headers=admin)
+    crit = (await client.get("/api/critica", headers=admin)).json()
+    por = {l["motivo"]: l["quantidade"] for l in crit["linhas"]}
+    assert por == {"furto": -1, "furto_pendente": -2}
+    await client.post(f"/api/cobranca/orcamentos/{o['id']}/pagamentos", headers=admin, json={"valor": 13.2, "forma": "pix"})
+    crit = (await client.get("/api/critica", headers=admin)).json()
+    assert {l["motivo"]: l["quantidade"] for l in crit["linhas"]} == {"furto": -1, "recuperado": -2}
+    assert crit["resumo"]["unidades_perdidas"] == 1
+
+
+async def test_foto_para_o_sindico_sem_lista(client, admin, base, asaas_simulado, db):
+    p = await nova_pessoa(client, admin)
+    await orcamento_fechado(client, admin, p["id"], [{"produto_codigo": "1001", "quantidade": 2}])
+    r = await client.post(f"/api/pessoas/{p['id']}/envios-sindico", headers=admin, json={"canal": "whatsapp_pc"})
+    assert r.status_code == 201
+    d = r.json()
+    assert "Coca" not in d["texto"] and "R$" not in d["texto"] and "identificar" in d["texto"] and "Sr. João" in d["texto"]
+    assert d["whatsapp_url"].startswith("https://wa.me/5561988887777?text=")
+    det = (await client.get(f"/api/pessoas/{p['id']}", headers=admin)).json()
+    e = det["envios_sindico"][0]
+    assert e["sindico_nome"] == "Sr. João" and e["funcionario_nome"] == "Admin Teste" and e["canal"] == "whatsapp_pc" and e["data"]
+    assert await db.auditoria.find_one({"acao": "foto_enviada_sindico"})
+
+
+async def test_foto_e_video_apagados_90_dias_depois_de_pago(client, admin, base, asaas_simulado, db):
+    from app.routers.pessoas import apagar_midias_vencidas
+    pago = await nova_pessoa(client, admin)
+    devendo = await nova_pessoa(client, admin)
+    await client.put(f"/api/pessoas/{pago['id']}/midia/video", headers=admin, files={"arquivo": ("m.mp4", b"v" * 10, "video/mp4")})
+    o = await orcamento_fechado(client, admin, pago["id"], [{"produto_codigo": "2001", "quantidade": 1}])
+    await client.post(f"/api/cobranca/orcamentos/{o['id']}/pagamentos", headers=admin, json={"valor": 5.5, "forma": "pix"})
+    await orcamento_fechado(client, admin, devendo["id"], [{"produto_codigo": "2001", "quantidade": 1}])
+    agora = datetime.now(timezone.utc)
+    assert await apagar_midias_vencidas(agora + timedelta(days=89)) == 0
+    assert await apagar_midias_vencidas(agora + timedelta(days=91)) == 1
+    assert (await client.get(f"/api/pessoas/{pago['id']}/midia/foto", headers=admin)).status_code == 404
+    assert (await client.get(f"/api/pessoas/{devendo['id']}/midia/foto", headers=admin)).status_code == 200
+    assert await db.midias.files.count_documents({"metadata.pessoa_id": pago["id"]}) == 0
+
+
+async def test_permissoes(client, admin, base, criar_funcionario, db):
+    _, h = await criar_funcionario("operador_mercadinho")
+    assert (await client.get("/api/pessoas", headers=h)).status_code == 403
+    assert (await client.get("/api/cobranca/pendencias", headers=h)).status_code == 403
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["cobranca"]}})
+    assert (await client.get("/api/pessoas", headers=h)).status_code == 200  # vê a foto para cobrar
+    r = await client.post("/api/pessoas", headers=h, data={"mercadinho_id": "P"}, files={"foto": ("c.png", PNG, "image/png")})
+    assert r.status_code == 403

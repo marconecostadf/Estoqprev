@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -5,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .db import conectar, desconectar
-from .routers import auditoria, auth, central, compras, conferencia, critica, dashboard, lista_compra, funcionarios, importacao, mercadinhos, parametros, perfis, separacao, validade
+from .routers import auditoria, auth, central, cobranca, compras, conferencia, critica, dashboard, lista_compra, funcionarios, importacao, mercadinhos, parametros, perfis, pessoas, separacao, validade
 from .seed import garantir_dados_iniciais
 
 
@@ -13,7 +14,9 @@ from .seed import garantir_dados_iniciais
 async def lifespan(app: FastAPI):
     await conectar()
     await garantir_dados_iniciais()
+    tarefa = asyncio.create_task(pessoas.rotina_midias())  # apaga foto/vídeo vencidos (LGPD)
     yield
+    tarefa.cancel()
     await desconectar()
 
 
@@ -26,7 +29,7 @@ def criar_app(com_lifespan: bool = True) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria, importacao, central, lista_compra, dashboard, compras, separacao, validade, conferencia, critica):
+    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria, importacao, central, lista_compra, dashboard, compras, separacao, validade, conferencia, critica, pessoas, cobranca):
         app.include_router(r.router, prefix="/api")
 
     app.add_api_websocket_route("/api/ws/compras", compras.tempo_real)

@@ -20,6 +20,8 @@ PERMISSOES: dict[str, str] = {
     "validade": "Validade e transferências",
     "conferencia": "Conferência física e trocas",
     "critica_perdas": "Crítica de quebra e divergência",
+    "pessoas": "Pessoas e orçamento (quem levou sem pagar)",
+    "cobranca": "Cobrança e pagamentos pendentes",
 }
 
 PERFIL_ADMIN = "administrador"

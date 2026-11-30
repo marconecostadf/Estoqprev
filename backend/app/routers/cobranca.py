@@ -1,0 +1,254 @@
+"""Fase 4 — Cobrança (4.2) e pagamentos pendentes (4.3).
+
+- WhatsApp por link (wa.me), com a lista (produto e quantidade, sem valor unitário) e o total no texto;
+- link de pagamento da Asaas (Pix, débito ou crédito), de valor escolhido (pagamento parcial é aceito);
+- cada pagamento confirmado abate do saldo; a pendência só recebe baixa ("recuperado") quando o saldo zera;
+- webhook idempotente: o mesmo aviso duas vezes não duplica; pagamento cancelado/estornado volta às pendências;
+- link vencido ou cancelado deixa de valer e dá para gerar outro;
+- pagamento feito por fora (dinheiro ou Pix direto) é registrado à mão;
+- indicador de valor recuperado e pendente por período e por mercadinho.
+"""
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from .. import asaas
+from ..auditoria import registrar
+from ..config import settings
+from ..db import get_db, marca_teste
+from ..security import exige
+from ..util import saida
+from .pessoas import brl, recalcula, whatsapp_url
+
+router = APIRouter(tags=["cobrança"])
+pode = exige("cobranca")
+DIAS_LINK = 7
+
+
+class NovoLink(BaseModel):
+    valor: float | None = Field(default=None, gt=0)
+
+
+class PagamentoManual(BaseModel):
+    valor: float = Field(gt=0)
+    forma: Literal["dinheiro", "pix", "cartao", "outro"]
+    observacao: str | None = Field(default=None, max_length=200)
+
+
+async def _orcamento(oid: str) -> dict:
+    o = await get_db().orcamentos.find_one({"_id": oid})
+    if not o:
+        raise HTTPException(404, "Orçamento não encontrado.")
+    return o
+
+
+async def _vencer_links() -> None:
+    await get_db().cobrancas.update_many({"situacao": "ativa", "vence_em": {"$lt": datetime.now(timezone.utc)}},
+                                        {"$set": {"situacao": "vencida"}})
+
+
+def mensagem_pessoa(o: dict, link: str | None) -> str:
+    ola = f"Olá, {o['pessoa_nome']}!" if o.get("pessoa_nome") else "Olá!"
+    linhas = "\n".join(f"• {i['quantidade']}x {i['produto_nome']}" for i in o["itens"])
+    texto = (f"{ola} No mercadinho {o['mercadinho_nome']} houve retirada de produtos e o pagamento não foi concluído:\n"
+             f"{linhas}\nTotal: {brl(o['total'])}.")
+    if o.get("pago"):
+        texto += f" Já recebemos {brl(o['pago'])}; falta {brl(o['saldo'])}."
+    texto += f" Para regularizar, pague por este link: {link}" if link else " Para regularizar, responda esta mensagem."
+    return texto
+
+
+async def _montar(o: dict) -> dict:
+    db = get_db()
+    p = await db.pessoas.find_one({"_id": o["pessoa_id"]}) or {}
+    links = [saida(c) async for c in db.cobrancas.find({"orcamento_id": o["_id"]}).sort("criado_em", -1)]
+    pags = [saida(x) async for x in db.pagamentos.find({"orcamento_id": o["_id"]}).sort("data", -1)]
+    ativo = next((c for c in links if c["situacao"] == "ativa"), None)
+    texto = mensagem_pessoa(o, ativo["url"] if ativo else None)
+    return {**saida(dict(o)), "pessoa_telefone": p.get("telefone"), "pessoa_apartamento": p.get("apartamento"),
+            "tem_foto": bool(p.get("foto_id")), "links": links, "pagamentos": pags, "link_ativo": ativo,
+            "whatsapp_texto": texto, "whatsapp_url": whatsapp_url(p.get("telefone"), texto)}
+
+
+@router.get("/cobranca/pendencias")
+async def pendencias(mercadinho_id: str | None = None, _: dict = Depends(pode)):
+    await _vencer_links()
+    db = get_db()
+    filtro: dict = {"situacao": "pendente"}
+    if mercadinho_id:
+        filtro["mercadinho_id"] = mercadinho_id
+    itens = [await _montar(o) async for o in db.orcamentos.find(filtro).sort("fechado_em", 1)]
+    mercs = [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({}).sort("nome", 1)]
+    return {"pendencias": itens, "total_pendente": round(sum(o["saldo"] for o in itens), 2), "mercadinhos": mercs}
+
+
+@router.get("/cobranca/orcamentos/{oid}")
+async def detalhe(oid: str, _: dict = Depends(pode)):
+    await _vencer_links()
+    return await _montar(await _orcamento(oid))
+
+
+@router.post("/cobranca/orcamentos/{oid}/link", status_code=201)
+async def gerar_link(oid: str, dados: NovoLink, usuario: dict = Depends(pode)):
+    """Link da Asaas com o valor escolhido (padrão: o saldo). O link anterior ainda ativo é desativado."""
+    db = get_db()
+    o = await _orcamento(oid)
+    if o["situacao"] != "pendente":
+        raise HTTPException(409, "Só dá para cobrar um orçamento fechado e ainda pendente.")
+    v = round(dados.valor or o["saldo"], 2)
+    if v > o["saldo"] + 0.001:
+        raise HTTPException(422, f"O valor passa do saldo em aberto ({brl(o['saldo'])}).")
+    if v < 5:
+        raise HTTPException(422, "A Asaas aceita links a partir de R$ 5,00.")
+    cid = str(uuid.uuid4())
+    link = await asaas.criar_link(v, f"EstoqPrev - {o['mercadinho_nome']}",
+                                  f"Produtos retirados no mercadinho {o['mercadinho_nome']} sem pagamento.", cid, DIAS_LINK)
+    async for antigo in db.cobrancas.find({"orcamento_id": oid, "situacao": "ativa"}):
+        await asaas.cancelar_link(antigo["asaas_id"])
+        await db.cobrancas.update_one({"_id": antigo["_id"]}, {"$set": {"situacao": "cancelada", "cancelada_em": datetime.now(timezone.utc)}})
+    agora = datetime.now(timezone.utc)
+    c = marca_teste({"_id": cid, "orcamento_id": oid, "pessoa_id": o["pessoa_id"], "mercadinho_id": o["mercadinho_id"],
+                     "asaas_id": link["id"], "url": link["url"], "valor": v, "situacao": "ativa",
+                     "vence_em": agora + timedelta(days=DIAS_LINK), "criado_em": agora,
+                     "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"]})
+    await db.cobrancas.insert_one(c)
+    await registrar("link_pagamento_gerado", usuario, "orcamento", oid, {"valor": v, "asaas_id": link["id"]})
+    return await _montar(o)
+
+
+async def aplicar_pagamento(o: dict, valor_pago: float, origem: str, ref: str, extra: dict) -> bool:
+    """Registra o pagamento (uma vez só por ref) e abate do saldo. Saldo zerado = recuperado."""
+    db = get_db()
+    agora = datetime.now(timezone.utc)
+    doc = marca_teste({"_id": ref, "orcamento_id": o["_id"], "pessoa_id": o["pessoa_id"], "mercadinho_id": o["mercadinho_id"],
+                       "mercadinho_nome": o["mercadinho_nome"], "valor": round(valor_pago, 2), "origem": origem,
+                       "data": agora, **extra})
+    try:
+        await db.pagamentos.insert_one(doc)
+    except Exception:  # já registrado (aviso repetido)
+        return False
+    o = await db.orcamentos.find_one_and_update({"_id": o["_id"]}, {"$inc": {"pago": round(valor_pago, 2)}}, return_document=True)
+    recalcula(o)
+    mud = {"saldo": o["saldo"]}
+    if o["saldo"] <= 0.004 and o["situacao"] == "pendente":
+        mud.update(situacao="pago", pago_em=agora)
+        await db.cobrancas.update_many({"orcamento_id": o["_id"], "situacao": "ativa"}, {"$set": {"situacao": "cancelada", "cancelada_em": agora}})
+    await db.orcamentos.update_one({"_id": o["_id"]}, {"$set": mud})
+    return True
+
+
+async def estornar_pagamento(ref: str) -> bool:
+    """Pagamento cancelado/estornado: tira do saldo pago e a dívida volta às pendências."""
+    db = get_db()
+    pag = await db.pagamentos.find_one_and_delete({"_id": ref})
+    if not pag:
+        return False
+    o = await db.orcamentos.find_one_and_update({"_id": pag["orcamento_id"]}, {"$inc": {"pago": -pag["valor"]}}, return_document=True)
+    recalcula(o)
+    mud: dict = {"saldo": o["saldo"]}
+    if o["situacao"] == "pago" and o["saldo"] > 0.004:
+        mud.update(situacao="pendente", pago_em=None)
+    await db.orcamentos.update_one({"_id": o["_id"]}, {"$set": mud})
+    await db.pagamentos_estornados.insert_one({**pag, "estornado_em": datetime.now(timezone.utc)})
+    return True
+
+
+@router.post("/cobranca/orcamentos/{oid}/pagamentos", status_code=201)
+async def pagamento_manual(oid: str, dados: PagamentoManual, usuario: dict = Depends(pode)):
+    o = await _orcamento(oid)
+    if o["situacao"] != "pendente":
+        raise HTTPException(409, "Este orçamento não está pendente.")
+    if dados.valor > o["saldo"] + 0.001:
+        raise HTTPException(422, f"O valor passa do saldo em aberto ({brl(o['saldo'])}).")
+    await aplicar_pagamento(o, dados.valor, "manual", f"manual-{uuid.uuid4()}",
+                            {"forma": dados.forma, "observacao": dados.observacao,
+                             "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"]})
+    await registrar("pagamento_registrado", usuario, "orcamento", oid, {"valor": dados.valor, "forma": dados.forma})
+    return await _montar(await _orcamento(oid))
+
+
+# ---------- webhook da Asaas (público, protegido pelo token) ----------
+
+PAGOU = {"PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"}
+DESFEZ = {"PAYMENT_DELETED", "PAYMENT_REFUNDED", "PAYMENT_CHARGEBACK_REQUESTED", "PAYMENT_RECEIVED_IN_CASH_UNDONE"}
+
+
+@router.post("/asaas/webhook")
+async def webhook(request: Request, asaas_access_token: str | None = Header(default=None)):
+    if not settings.asaas_webhook_token or asaas_access_token != settings.asaas_webhook_token:
+        raise HTTPException(401, "Token do webhook inválido.")
+    corpo = await request.json()
+    db = get_db()
+    evento, pay = corpo.get("event"), corpo.get("payment") or {}
+    evento_id = corpo.get("id") or f"{evento}-{pay.get('id')}"
+    try:
+        await db.asaas_eventos.insert_one(marca_teste({"_id": evento_id, "evento": evento, "payment_id": pay.get("id"),
+                                                       "recebido_em": datetime.now(timezone.utc), "corpo": corpo}))
+    except Exception:
+        return {"ok": True, "duplicado": True}
+    c = None
+    if pay.get("paymentLink"):
+        c = await db.cobrancas.find_one({"asaas_id": pay["paymentLink"]})
+    if not c and pay.get("externalReference"):
+        c = await db.cobrancas.find_one({"_id": pay["externalReference"]})
+    if not c:
+        return {"ok": True, "ignorado": "cobrança não encontrada"}
+    o = await db.orcamentos.find_one({"_id": c["orcamento_id"]})
+    ref = f"asaas-{pay.get('id')}"
+    if evento in PAGOU:
+        novo = await aplicar_pagamento(o, float(pay.get("value") or c["valor"]), "asaas", ref,
+                                       {"asaas_payment_id": pay.get("id"), "cobranca_id": c["_id"],
+                                        "forma": (pay.get("billingType") or "").lower() or None})
+        if novo:
+            await db.cobrancas.update_one({"_id": c["_id"]}, {"$set": {"situacao": "paga", "paga_em": datetime.now(timezone.utc)}})
+            await registrar("pagamento_asaas", None, "orcamento", o["_id"], {"valor": pay.get("value"), "evento": evento})
+        return {"ok": True, "aplicado": novo}
+    if evento in DESFEZ:
+        desfeito = await estornar_pagamento(ref)
+        await db.cobrancas.update_one({"_id": c["_id"]}, {"$set": {"situacao": "cancelada", "cancelada_em": datetime.now(timezone.utc)}})
+        if desfeito:
+            await registrar("pagamento_asaas_desfeito", None, "orcamento", o["_id"], {"evento": evento})
+        return {"ok": True, "estornado": desfeito}
+    if evento == "PAYMENT_OVERDUE":
+        await db.cobrancas.update_one({"_id": c["_id"], "situacao": "ativa"}, {"$set": {"situacao": "vencida"}})
+    return {"ok": True}
+
+
+# ---------- indicadores (4.3) ----------
+
+@router.get("/cobranca/indicadores")
+async def indicadores(de: date | None = None, ate: date | None = None, mercadinho_id: str | None = None,
+                      _: dict = Depends(pode)):
+    db = get_db()
+    fuso = ZoneInfo(settings.fuso)
+    fp: dict = {}
+    if de or ate:
+        fp["data"] = {}
+        if de:
+            fp["data"]["$gte"] = datetime.combine(de, datetime.min.time(), fuso)
+        if ate:
+            fp["data"]["$lte"] = datetime.combine(ate, datetime.max.time(), fuso)
+    fo: dict = {"situacao": "pendente"}
+    if mercadinho_id:
+        fp["mercadinho_id"] = mercadinho_id
+        fo["mercadinho_id"] = mercadinho_id
+    if de or ate:
+        fo["fechado_em"] = {k: v for k, v in fp["data"].items()}
+    por: dict[str, dict] = {}
+
+    def g(mid, nome):
+        return por.setdefault(mid, {"mercadinho_id": mid, "mercadinho_nome": nome, "recuperado": 0.0, "pendente": 0.0, "pessoas_pendentes": 0})
+    async for p in db.pagamentos.find(fp):
+        x = g(p["mercadinho_id"], p.get("mercadinho_nome"))
+        x["recuperado"] = round(x["recuperado"] + p["valor"], 2)
+    async for o in db.orcamentos.find(fo):
+        x = g(o["mercadinho_id"], o.get("mercadinho_nome"))
+        x["pendente"] = round(x["pendente"] + o.get("saldo", 0), 2)
+        x["pessoas_pendentes"] += 1
+    lista = sorted(por.values(), key=lambda x: x["mercadinho_nome"] or "")
+    return {"recuperado": round(sum(x["recuperado"] for x in lista), 2), "pendente": round(sum(x["pendente"] for x in lista), 2),
+            "por_mercadinho": lista}

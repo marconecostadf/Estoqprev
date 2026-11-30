@@ -15,6 +15,8 @@ PARAMETROS_PADRAO = {
     "percentual_custo": 60.0,
     "prazo_alerta_validade_dias": 30,
     "dias_alerta_importacao": 2,
+    "percentual_acrescimo_cobranca": 10.0,
+    "dias_apagar_midia": 90,
 }
 
 

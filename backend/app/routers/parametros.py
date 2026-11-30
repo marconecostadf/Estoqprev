@@ -17,12 +17,16 @@ class ParametrosEdicao(BaseModel):
     percentual_custo: float | None = None
     prazo_alerta_validade_dias: int | None = None
     dias_alerta_importacao: int | None = None
+    percentual_acrescimo_cobranca: float | None = None
+    dias_apagar_midia: int | None = None
 
 
 async def ler_parametros() -> dict:
     doc = await get_db().parametros.find_one({"_id": "geral"}) or dict(PARAMETROS_PADRAO)
     return {"percentual_custo": doc["percentual_custo"], "prazo_alerta_validade_dias": doc["prazo_alerta_validade_dias"],
-            "dias_alerta_importacao": doc.get("dias_alerta_importacao", PARAMETROS_PADRAO["dias_alerta_importacao"])}
+            "dias_alerta_importacao": doc.get("dias_alerta_importacao", PARAMETROS_PADRAO["dias_alerta_importacao"]),
+            "percentual_acrescimo_cobranca": doc.get("percentual_acrescimo_cobranca", PARAMETROS_PADRAO["percentual_acrescimo_cobranca"]),
+            "dias_apagar_midia": doc.get("dias_apagar_midia", PARAMETROS_PADRAO["dias_apagar_midia"])}
 
 
 @router.get("")
@@ -39,6 +43,10 @@ async def alterar(dados: ParametrosEdicao, usuario: dict = Depends(pode)):
         raise HTTPException(422, "O prazo de alerta de validade deve ser 30 ou 40 dias.")
     if "dias_alerta_importacao" in mud and not (1 <= mud["dias_alerta_importacao"] <= 60):
         raise HTTPException(422, "Os dias sem importar planilha devem ficar entre 1 e 60.")
+    if "percentual_acrescimo_cobranca" in mud and not (0 <= mud["percentual_acrescimo_cobranca"] <= 100):
+        raise HTTPException(422, "O acréscimo da cobrança deve ficar entre 0 e 100%.")
+    if "dias_apagar_midia" in mud and not (1 <= mud["dias_apagar_midia"] <= 3650):
+        raise HTTPException(422, "O prazo para apagar foto e vídeo deve ficar entre 1 e 3650 dias.")
     antes = await ler_parametros()
     if mud:
         await get_db().parametros.update_one({"_id": "geral"}, {"$set": mud}, upsert=True)
