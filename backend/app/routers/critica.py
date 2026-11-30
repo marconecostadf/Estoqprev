@@ -89,5 +89,6 @@ async def critica(local: Literal["todos", "central", "mercadinhos"] = "todos", m
                    "valor_perdido": round(sum(abs(l["valor"]) for l in perdas), 2),
                    "unidades_sobra": totais["sobra"]["unidades"], "valor_sobra": totais["sobra"]["valor"],
                    "diferenca_trocas": round(sum(t["diferenca_valor"] for t in trocas), 2)},
+        "mercadinhos": [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({}).sort("nome", 1)],
         "funcionarios": [{"id": k, "nome": v} for k, v in sorted(funcionarios.items(), key=lambda x: x[1])],
     }

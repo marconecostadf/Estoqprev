@@ -9,6 +9,8 @@ import { dataBR, dataHora, real } from '../formatos'
 const TIPOS_MOV = {
   entrada_manual: 'Entrada manual', ajuste_entrada: 'Ajuste para mais', ajuste_saida: 'Ajuste para menos',
   validade_alterada: 'Validade alterada', saida_envio: 'Envio para mercadinho', entrada_compra: 'Entrada de compra',
+  transferencia_saida: 'Transferência para mercadinho', devolucao_mercadinho: 'Devolução de mercadinho',
+  conferencia_entrada: 'Conferência: sobra', conferencia_saida: 'Conferência: falta',
 }
 
 function Cartao({ titulo, link, alerta, children, testid }) {

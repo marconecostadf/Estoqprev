@@ -158,3 +158,9 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .instalar-texto { display: grid; gap: .2rem; flex: 1 1 220px; }
 .passos-instalar { margin: .3rem 0 0; padding-left: 1.2rem; }
 @media print { .instalar-app { display: none; } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tabela-rolagem { overflow-x: auto; }
+.tabela-rolagem table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.tabela-rolagem th, .tabela-rolagem td { padding: .35rem .4rem; border-bottom: 1px solid var(--borda); text-align: left; }
+.tabela-rolagem td.num-dir { text-align: right; white-space: nowrap; }
+.negativo { color: #991b1b; }

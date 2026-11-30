@@ -166,6 +166,15 @@ async def listar(local: Literal["mercadinho", "central"] | None = None, mercadin
     return [saida(c) async for c in get_db().conferencias.find(filtro).sort("criado_em", -1).limit(50)]
 
 
+@router.get("/locais")
+async def locais(_: dict = Depends(pode)):
+    """Mercadinhos ativos e as conferências em andamento, para a tela inicial da conferência."""
+    db = get_db()
+    mercs = [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1)]
+    abertas = [saida(c) async for c in db.conferencias.find({"situacao": {"$in": list(ABERTAS)}}).sort("criado_em", -1)]
+    return {"mercadinhos": mercs, "abertas": abertas}
+
+
 @router.post("", status_code=201)
 async def abrir(dados: NovaConferencia, usuario: dict = Depends(pode)):
     db = get_db()
