@@ -13,13 +13,14 @@ test('esqueci a senha: e-mail protegido, data de nascimento e senha nova', async
   await userEvent.type(screen.getByLabelText('Seu e-mail'), 'marcone.teste@gmail.com')
   await userEvent.click(screen.getByRole('button', { name: 'Continuar' }))
   expect(await screen.findByTestId('email-protegido')).toHaveTextContent('ma***********@g****.com')
+  await userEvent.type(screen.getByLabelText('Confirme o e-mail completo'), 'marcone.teste@gmail.com')
   await userEvent.type(screen.getByLabelText('Data de nascimento'), '1980-12-25')
   await userEvent.type(screen.getByLabelText('Senha nova'), '1')
   await userEvent.click(screen.getByRole('button', { name: 'Criar senha nova' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Senha nova criada')
   expect(screen.getByRole('button', { name: 'Entrar' })).toBeInTheDocument()
   expect(chamadas.find((c) => c.caminho === '/auth/redefinir-senha').corpo).toEqual(
-    { email: 'marcone.teste@gmail.com', data_nascimento: '1980-12-25', nova_senha: '1' })
+    { email: 'marcone.teste@gmail.com', confirmacao_email: 'marcone.teste@gmail.com', data_nascimento: '1980-12-25', nova_senha: '1' })
 })
 
 test('esqueci a senha: data errada mostra o erro', async () => {
@@ -32,7 +33,8 @@ test('esqueci a senha: data errada mostra o erro', async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Esqueci a senha' }))
   await userEvent.type(screen.getByLabelText('Seu e-mail'), 'ana@e.com')
   await userEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-  await userEvent.type(await screen.findByLabelText('Data de nascimento'), '2000-01-01')
+  await userEvent.type(await screen.findByLabelText('Confirme o e-mail completo'), 'ana@e.com')
+  await userEvent.type(screen.getByLabelText('Data de nascimento'), '2000-01-01')
   await userEvent.type(screen.getByLabelText('Senha nova'), 'x')
   await userEvent.click(screen.getByRole('button', { name: 'Criar senha nova' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('não confere')

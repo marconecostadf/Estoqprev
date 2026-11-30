@@ -74,11 +74,14 @@ async def test_esqueci_a_senha(client, db):
     assert r.status_code == 200 and r.json()["email_protegido"] == "ma***********@g****.com"
     assert "antiga" not in r.text and "senha" not in r.json()
     assert (await client.post("/api/auth/esqueci-senha", json={"email": "ninguem@x.com"})).status_code == 404
-    r = await client.post("/api/auth/redefinir-senha", json={"email": "marcone.teste@gmail.com", "data_nascimento": "1980-12-24",
+    r = await client.post("/api/auth/redefinir-senha", json={"email": "marcone.teste@gmail.com", "confirmacao_email": "marcone.teste@gmail.com", "data_nascimento": "1980-12-24",
                                                              "nova_senha": "nova"})
-    assert r.status_code == 422 and "não confere" in r.json()["detail"]
-    r = await client.post("/api/auth/redefinir-senha", json={"email": "marcone.teste@gmail.com", "data_nascimento": "1980-12-25",
-                                                             "nova_senha": "n"})
+    assert r.status_code == 422 and "data de nascimento não confere" in r.json()["detail"]
+    r = await client.post("/api/auth/redefinir-senha", json={"email": "marcone.teste@gmail.com", "confirmacao_email": "outro@gmail.com",
+                                                             "data_nascimento": "1980-12-25", "nova_senha": "n"})
+    assert r.status_code == 422 and "e-mail digitado não confere" in r.json()["detail"]
+    r = await client.post("/api/auth/redefinir-senha", json={"email": "marcone.teste@gmail.com", "confirmacao_email": "Marcone.Teste@gmail.com ",
+                                                             "data_nascimento": "1980-12-25", "nova_senha": "n"})
     assert r.status_code == 200
     assert (await client.post("/api/auth/login", json={"login": "marcone.teste@gmail.com", "senha": "antiga"})).status_code == 401
     assert (await client.post("/api/auth/login", json={"login": "marcone.teste@gmail.com", "senha": "n"})).status_code == 200
@@ -88,10 +91,10 @@ async def test_esqueci_a_senha(client, db):
 async def test_redefinir_bloqueia_depois_de_5_erros(client, db):
     await nova_conta(client, nasc="1990-05-17")
     for _ in range(5):
-        r = await client.post("/api/auth/redefinir-senha", json={"email": "ana.teste@exemplo.com", "data_nascimento": "2000-01-01",
+        r = await client.post("/api/auth/redefinir-senha", json={"email": "ana.teste@exemplo.com", "confirmacao_email": "ana.teste@exemplo.com", "data_nascimento": "2000-01-01",
                                                                  "nova_senha": "z"})
         assert r.status_code == 422
-    r = await client.post("/api/auth/redefinir-senha", json={"email": "ana.teste@exemplo.com", "data_nascimento": "1990-05-17",
+    r = await client.post("/api/auth/redefinir-senha", json={"email": "ana.teste@exemplo.com", "confirmacao_email": "ana.teste@exemplo.com", "data_nascimento": "1990-05-17",
                                                              "nova_senha": "z"})
     assert r.status_code == 429
 
@@ -101,7 +104,7 @@ async def test_sem_data_de_nascimento_manda_falar_com_o_admin(client, criar_func
     await client.put(f"/api/funcionarios/{f['id']}", headers=admin, json={"email": "semdata@exemplo.com"})
     r = await client.post("/api/auth/esqueci-senha", json={"email": "semdata@exemplo.com"})
     assert r.json()["tem_data_nascimento"] is False
-    r = await client.post("/api/auth/redefinir-senha", json={"email": "semdata@exemplo.com", "data_nascimento": "1990-01-01",
+    r = await client.post("/api/auth/redefinir-senha", json={"email": "semdata@exemplo.com", "confirmacao_email": "semdata@exemplo.com", "data_nascimento": "1990-01-01",
                                                              "nova_senha": "z"})
     assert r.status_code == 422 and "administrador" in r.json()["detail"]
 
