@@ -7,7 +7,7 @@
 - **Esqueci a senha:**
   1. A pessoa informa o e-mail.
   2. O app mostra o e-mail protegido, só com dicas (ex.: `ma***********@g****.com`).
-  3. Ela confirma a **data de nascimento** e **cria uma senha nova** na tela. A senha antiga nunca é mostrada.
+  3. Ela **digita o e-mail completo de novo** para confirmar, informa a **data de nascimento** e **cria uma senha nova** na tela. A senha antiga nunca é mostrada.
   - Depois de 5 datas erradas em 15 minutos, o app bloqueia novas tentativas por 15 minutos.
   - Cada troca e cada data errada ficam na **Auditoria**.
   - Uma conta sem data de nascimento cadastrada recebe o aviso para pedir a troca ao administrador.
@@ -58,7 +58,7 @@
    1. Saia e toque **Esqueci a senha**.
    2. Informe o e-mail e confira o e-mail protegido.
    3. Coloque uma data de nascimento errada. Aparece "não confere".
-   4. Coloque a data certa e uma senha nova. Entre com a senha nova.
+   4. Digite um e-mail diferente na confirmação: aparece "O e-mail digitado não confere". Depois digite o e-mail certo, a data certa e uma senha nova. Entre com a senha nova.
 4. **Usuário antigo:**
    1. Em **Funcionários**, edite um funcionário antigo e cadastre o e-mail e a data de nascimento.
    2. Ele passa a entrar pelo e-mail.

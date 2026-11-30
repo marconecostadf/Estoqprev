@@ -38,6 +38,7 @@ function Esqueci({ ir }) {
   const [email, setEmail] = useState('')
   const [protegido, setProtegido] = useState(null)
   const [nasc, setNasc] = useState('')
+  const [confirma, setConfirma] = useState('')
   const [senha, setSenha] = useState('')
   const [erro, setErro] = useState('')
 
@@ -48,7 +49,7 @@ function Esqueci({ ir }) {
   async function redefinir(e) {
     e.preventDefault(); setErro('')
     try {
-      const r = await api('/auth/redefinir-senha', { metodo: 'POST', corpo: { email, data_nascimento: nasc, nova_senha: senha } })
+      const r = await api('/auth/redefinir-senha', { metodo: 'POST', corpo: { email, confirmacao_email: confirma, data_nascimento: nasc, nova_senha: senha } })
       ir('entrar', r.mensagem)
     } catch (err) { setErro(err.message) }
   }
@@ -68,6 +69,7 @@ function Esqueci({ ir }) {
           {!protegido.tem_data_nascimento && (
             <p className="aviso erro">Esta conta não tem data de nascimento cadastrada. Peça ao administrador para trocar sua senha.</p>
           )}
+          <label>Confirme o e-mail completo<input type="text" inputMode="email" value={confirma} onChange={(e) => setConfirma(e.target.value)} autoCapitalize="none" autoComplete="off" required /></label>
           <label>Data de nascimento<input type="date" value={nasc} onChange={(e) => setNasc(e.target.value)} required /></label>
           <label>Senha nova<input type="password" value={senha} onChange={(e) => setSenha(e.target.value)} autoComplete="new-password" required /></label>
           <Aviso erro={erro} />

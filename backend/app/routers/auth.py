@@ -94,6 +94,7 @@ class EsqueciEmail(BaseModel):
 
 class Redefinir(BaseModel):
     email: str
+    confirmacao_email: str  # a pessoa digita o e-mail completo de novo, depois de ver o e-mail protegido
     data_nascimento: date
     nova_senha: str
 
@@ -126,6 +127,10 @@ async def redefinir_senha(dados: Redefinir):
     erros = [t for t in f.get("tentativas_redefinir", []) if t > agora - JANELA]
     if len(erros) >= TENTATIVAS_MAX:
         raise HTTPException(429, "Muitas tentativas. Espere 15 minutos ou procure o administrador.")
+    if (dados.confirmacao_email or "").strip().lower() != f["email"]:
+        await db.funcionarios.update_one({"_id": f["_id"]}, {"$set": {"tentativas_redefinir": erros + [agora]}})
+        await registrar("redefinir_senha_falhou", None, "funcionario", f["_id"], {"email": f["email"], "motivo": "e-mail"})
+        raise HTTPException(422, "O e-mail digitado não confere.")
     if not f.get("data_nascimento"):
         raise HTTPException(422, "Esta conta não tem data de nascimento cadastrada. Peça ao administrador para trocar sua senha.")
     if f["data_nascimento"] != dados.data_nascimento.isoformat():
