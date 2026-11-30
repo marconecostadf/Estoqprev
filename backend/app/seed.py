@@ -17,6 +17,7 @@ PARAMETROS_PADRAO = {
     "dias_alerta_importacao": 2,
     "percentual_acrescimo_cobranca": 10.0,
     "dias_apagar_midia": 90,
+    "endereco_cameras": "",
 }
 
 

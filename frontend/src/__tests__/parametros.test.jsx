@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { ADMIN, renderizar, simularApi } from './apoio'
 
 function backend() {
-  let p = { percentual_custo: 60, prazo_alerta_validade_dias: 30, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90 }
+  let p = { percentual_custo: 60, prazo_alerta_validade_dias: 30, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90, endereco_cameras: '' }
   return simularApi({
     'GET /auth/eu': () => [200, ADMIN],
     'GET /parametros/custo-exemplo': (_, caminho) => {
@@ -44,7 +44,7 @@ test('alterar e salvar parâmetros envia os valores e confirma', async () => {
   await userEvent.selectOptions(screen.getByLabelText('Prazo de alerta de validade'), '40')
   await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Parâmetros salvos.')
-  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90 })
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90, endereco_cameras: '' })
 })
 
 test('percentual inválido mostra o erro do servidor', async () => {

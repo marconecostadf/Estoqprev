@@ -25,6 +25,27 @@ function Cartao({ titulo, link, alerta, children, testid }) {
   )
 }
 
+// Atalho para as câmeras. O SIM Next é um programa do computador (não abre dentro do app);
+// quando houver acesso pela web, o endereço dos Parâmetros abre numa janela ao lado.
+function Cameras({ endereco, podeCadastrar }) {
+  const abrir = () => window.open(endereco, 'estoqprev-cameras', 'width=1200,height=800')
+  return (
+    <div className="cartao cameras" data-testid="card-cameras">
+      <div className="cameras-icone" aria-hidden="true">📹</div>
+      <div className="cameras-texto">
+        <h3>Câmeras</h3>
+        {endereco
+          ? <p className="sutil">Abre as câmeras numa janela separada. Alterne entre as duas janelas e arraste a foto ou o vídeo para o cadastro da pessoa.</p>
+          : <p className="sutil">Abra o SIM Next no computador, exporte a foto ou o vídeo e arraste o arquivo para o cadastro da pessoa. Se um dia acessar as câmeras pelo navegador, coloque o endereço em Parâmetros e este botão abre direto.</p>}
+      </div>
+      <div className="acoes">
+        {endereco && <button onClick={abrir}>Abrir câmeras</button>}
+        {podeCadastrar && <Link className="botao secundario" to="/pessoas?nova=1">Cadastrar pessoa</Link>}
+      </div>
+    </div>
+  )
+}
+
 function Numero({ valor, rotulo }) {
   return <div className="num"><strong>{valor}</strong><span>{rotulo}</span></div>
 }
@@ -41,7 +62,9 @@ export default function Inicio() {
       <p className="sutil">Perfil: {usuario.perfil_nome}</p>
       <InstalarApp />
 
-      {d && Object.keys(d).length > 0 && (
+      {d?.cameras && <Cameras endereco={d.cameras.endereco} podeCadastrar={pode('pessoas')} />}
+
+      {d && Object.keys(d).filter((k) => k !== 'cameras').length > 0 && (
         <div className="dashboard">
           {d.validade && (
             <Cartao titulo="Validade no estoque central" link="/estoque-central?alerta=1" testid="card-validade"
