@@ -39,6 +39,7 @@
   - quadro da rodada com mercadinho já enviado bloqueado;
   - prévia com o que entra e sai, depois a confirmação;
   - exclusão com aviso de saldo.
+- **Regressão:** backend **168 passaram, 0 falharam**; frontend **80 passaram, 0 falharam**; build ok.
 - **Com o seu arquivo real** (`Relatorio_estoque.xlsx`): **369 produtos** lidos, sem erros.
 
 ## Roteiro de teste manual
