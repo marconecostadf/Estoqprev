@@ -9,14 +9,14 @@
 
 | Base | Regra |
 |---|---|
-| **Lista do mercadinho** (base nova) | Atualiza na hora. O que está no Excel e não está na base entra. O que está na base e não está no Excel sai: fica inativo, com data, e não é apagado de vez. |
+| **Lista do mercadinho** (base nova) | Guarda código, nome, categoria, quantidade em estoque ("Quant. atual"), quantidade desejada ("Nível de par") e validade (a validade virá do Excel de validade, um mercadinho por vez). Atualiza na hora. O que está no Excel e não está na base entra. O que está na base e não está no Excel sai: fica inativo, com data, e não é apagado de vez. |
 | **Estoque central** | Funciona por **rodada**. Cada mercadinho ativo envia **um arquivo por rodada**. Só quando o último mercadinho envia, o central é atualizado. |
 
 - **Quando a rodada do central é concluída:**
   - o produto que está em algum arquivo e não está no central **entra com saldo 0**;
   - o produto que já está no central recebe o **nome, a categoria e o preço** do planograma, e o cadastro geral também;
   - o produto do central que não está em nenhum arquivo fica **marcado para exclusão**.
-- **Exclusão no central:** o quadro "Marcados para exclusão" lista esses produtos. Você seleciona e toca em **Confirmar exclusão** ou em **Manter no central**. Produto com saldo no central não é excluído, e a tela diz quanto ainda tem.
+- **Exclusão no central:** o quadro "Marcados para exclusão" lista esses produtos. Você seleciona e toca em **Confirmar exclusão** ou em **Manter no central**. Produto com saldo também pode ser excluído: a tela avisa o saldo antes e, depois, lembra de retirar o produto do central. Os lotes do central não são alterados.
 - **Na prévia (Conferir arquivo)** aparece o que entra e o que sai da lista do mercadinho antes de gravar.
 - O quadro **Rodada do estoque central** mostra quem já enviou e quem falta. Também tem o botão **Cancelar rodada**: ele descarta os envios para o central, mas a lista de cada mercadinho já atualizada continua.
 - Um mercadinho que já enviou aparece bloqueado na escolha até a rodada terminar.
@@ -31,7 +31,7 @@
   - um arquivo por mercadinho na rodada;
   - o central só conclui com todos os mercadinhos;
   - mercadinho inativo não conta;
-  - marcar para exclusão, confirmar e bloquear quem tem saldo, e reativar quando o produto volta;
+  - marcar para exclusão, confirmar (inclusive com saldo, sem mexer nos lotes) e reativar quando o produto volta;
   - manter no central;
   - cancelar a rodada.
 - **Frontend:** 4 testes novos em `planograma.test.jsx`:
@@ -59,11 +59,11 @@
 7. **Lista do mercadinho:** na prévia da rodada nova, os produtos apagados do arquivo aparecem em "Saem da lista".
 8. Toque em **Cancelar rodada** com uma rodada pela metade. Os quadros voltam para **Falta**.
 
-## O que foi assumido (confirme)
-- **Quando dois mercadinhos têm preços diferentes** para o mesmo produto, o central fica com o preço do **último arquivo enviado** na rodada.
-- **Produto com saldo no central** não pode ser excluído até o saldo zerar.
-- A **lista do mercadinho** guarda só código, nome e categoria. Quantidades e preços do mercadinho continuam vindo das outras importações, como você pediu.
-- **Produto excluído que volta** num planograma é reativado, tanto na lista do mercadinho quanto no central.
+## Regras confirmadas pelo Marcone (30/11)
+- Preço do central é só referencial: fica o preço do **último arquivo enviado** na rodada.
+- Produto com saldo **pode ser excluído** quando você confirmar; você retira fisicamente.
+- A lista do mercadinho guarda também **qtd estoque, qtd desejada e validade**.
+- Produto excluído que volta num planograma é reativado, na lista do mercadinho e no central.
 
 ## Prompt para o Emergent (só esta mudança)
 

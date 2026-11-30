@@ -139,6 +139,7 @@ function Exclusoes({ produtos, aoMudar }) {
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
   const marcados = produtos.filter((p) => p.marcado_exclusao)
+  const selComSaldo = marcados.filter((p) => sel.includes(p.codigo) && p.saldo > 0)
   const alternar = (c) => setSel(sel.includes(c) ? sel.filter((x) => x !== c) : [...sel, c])
 
   async function enviar(acao) {
@@ -147,7 +148,7 @@ function Exclusoes({ produtos, aoMudar }) {
       const r = await api(`/planograma/central/${acao}`, { metodo: 'POST', corpo: { codigos: sel } })
       if (acao === 'excluir') {
         setOk(`${r.excluidos} excluídos do estoque central.` +
-          (r.com_saldo.length ? ` Não excluídos porque ainda têm saldo: ${r.com_saldo.map((p) => `${p.nome} (${p.saldo} un)`).join(', ')}.` : ''))
+          (r.com_saldo.length ? ` Retire do central o saldo de: ${r.com_saldo.map((p) => `${p.nome} (${p.saldo} un)`).join(', ')}.` : ''))
       } else {
         setOk(`${r.mantidos} mantidos no estoque central.`)
       }
@@ -158,8 +159,8 @@ function Exclusoes({ produtos, aoMudar }) {
   return (
     <div className="cartao" data-testid="exclusoes-central">
       <h3>Marcados para exclusão no estoque central</h3>
-      <p className="sutil">Produtos do estoque central que não vieram em nenhum planograma. Só saem quando você confirmar,
-        e produto com saldo no central não pode ser excluído.</p>
+      <p className="sutil">Produtos do estoque central que não vieram em nenhum planograma. Só saem quando você confirmar.
+        Produto com saldo também pode ser excluído: confira o saldo e retire o produto do central.</p>
       {marcados.length === 0 && <p className="sutil">Nenhum produto marcado.</p>}
       {marcados.length > 0 && (
         <>
@@ -178,6 +179,10 @@ function Exclusoes({ produtos, aoMudar }) {
               </li>
             ))}
           </ul>
+          {selComSaldo.length > 0 && (
+            <p className="aviso erro" role="alert">Atenção: {selComSaldo.length} selecionado(s) ainda têm saldo no central
+              ({selComSaldo.map((p) => `${p.nome}: ${p.saldo} un`).join(', ')}).</p>
+          )}
           <div className="acoes">
             <button onClick={() => enviar('excluir')} disabled={!sel.length}>Confirmar exclusão ({sel.length})</button>
             <button className="secundario" onClick={() => enviar('manter')} disabled={!sel.length}>Manter no central</button>

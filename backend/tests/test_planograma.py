@@ -60,6 +60,9 @@ async def test_lista_mercadinho_sincroniza(client, admin, mercs, db):
     assert r.json()["lista_mercadinho"] == {"produtos": 2, "entraram": 1, "sairam": 1}
     lista = (await client.get(f"/api/planograma/mercadinho/{a}", headers=admin)).json()
     assert sorted(x["codigo"] for x in lista) == sorted([AGUA[0], MIOJO[0]])
+    agua = next(x for x in lista if x["codigo"] == AGUA[0])
+    # qtd estoque = "Quant. atual", qtd desejada = "Nível de par"; validade vem depois por outro Excel
+    assert (agua["quantidade_estoque"], agua["quantidade_desejada"], agua["validade"]) == (10, 5, None)
     coca = await db.produtos_mercadinho.find_one({"mercadinho_id": a, "produto_codigo": COCA[0]})
     assert coca["ativo"] is False and coca["excluido_em"] and coca["is_test"] is True
     # outro mercadinho não é afetado
@@ -120,14 +123,16 @@ async def test_marca_exclusao_e_confirma(client, admin, mercs, db):
     # marcar não exclui
     assert len(central) == 4
     r = await client.post("/api/planograma/central/excluir", headers=admin, json={"codigos": [COCA[0], PIPOCA[0], AGUA[0]]})
-    assert r.json()["excluidos"] == 1
+    # com saldo também sai quando o usuário confirma (ele retira fisicamente); a resposta lista o saldo
+    assert r.json()["excluidos"] == 2
     assert r.json()["com_saldo"] == [{"codigo": COCA[0], "nome": COCA[1], "saldo": 4}]
     assert r.json()["nao_marcados"] == [AGUA[0]]
     central = {p["codigo"] for p in (await client.get("/api/planograma/central", headers=admin)).json()}
-    assert PIPOCA[0] not in central and COCA[0] in central
+    assert PIPOCA[0] not in central and COCA[0] not in central
+    assert (await db.lotes_central.find_one({"_id": "lote-teste"}))["quantidade"] == 4  # lote não é mexido
     # PIPOCA volta num planograma: é reativada
     res = await rodada(client, admin, mercs, [PIPOCA, COCA], [AGUA, MIOJO])
-    assert res["reativados"] == 1 and res["incluidos"] == 0 and res["marcados_exclusao"] == 0
+    assert res["reativados"] == 2 and res["incluidos"] == 0 and res["marcados_exclusao"] == 0
     assert (await db.produtos_central.find_one({"produto_codigo": COCA[0]}))["marcado_exclusao"] is False
 
 

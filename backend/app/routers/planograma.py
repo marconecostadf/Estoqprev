@@ -9,7 +9,8 @@ Um arquivo por mercadinho. O mesmo envio serve para duas bases:
    - produto que está em algum arquivo e não está no central -> entra com saldo 0;
    - produto que já está no central -> nome, categoria e preço atualizados;
    - produto do central que não está em nenhum arquivo -> marcado para exclusão.
-   A exclusão só acontece com a confirmação do usuário, e só para produto sem saldo no central.
+   A exclusão só acontece com a confirmação do usuário. Produto com saldo também pode sair (o usuário
+   retira fisicamente); a tela avisa o saldo antes, e os lotes do central não são mexidos.
 
 A chave de comparação é o código de barras (único).
 """
@@ -147,9 +148,12 @@ async def _sincronizar_mercadinho(merc: dict, produtos: list[dict], agora, imp_i
         await db.produtos_mercadinho.update_one(
             {"mercadinho_id": mid, "produto_codigo": p["codigo_barras"]},
             {"$set": {"ativo": True, "nome": p["nome"], "categoria": p.get("categoria"), "visto_em": agora,
+                      "quantidade_estoque": p.get("quantidade_atual"), "quantidade_desejada": p.get("nivel_par"),
                       "importacao_id": imp_id},
              "$unset": {"excluido_em": ""},
-             "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "mercadinho_id": mid, "criado_em": agora})},
+             # a validade vem depois, pelo Excel de validade (um mercadinho por vez)
+             "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "mercadinho_id": mid, "criado_em": agora,
+                                          "validade": None})},
             upsert=True)
     saem = [s["codigo"] for s in comp["saem"]]
     if saem:
@@ -286,7 +290,9 @@ async def produtos_central(_: dict = Depends(pode)):
 @router.get("/mercadinho/{mercadinho_id}")
 async def lista_mercadinho(mercadinho_id: str, _: dict = Depends(pode)):
     cur = get_db().produtos_mercadinho.find({"mercadinho_id": mercadinho_id, "ativo": True}).sort("nome", 1)
-    return [{"codigo": d["produto_codigo"], "nome": d.get("nome"), "categoria": d.get("categoria")} async for d in cur]
+    return [{"codigo": d["produto_codigo"], "nome": d.get("nome"), "categoria": d.get("categoria"),
+             "quantidade_estoque": d.get("quantidade_estoque"), "quantidade_desejada": d.get("quantidade_desejada"),
+             "validade": d.get("validade")} async for d in cur]
 
 
 class Codigos(BaseModel):
@@ -295,18 +301,19 @@ class Codigos(BaseModel):
 
 @router.post("/central/excluir")
 async def excluir_marcados(dados: Codigos, usuario: dict = Depends(pode)):
-    """Confirma a exclusão dos marcados. Produto com saldo no central não sai."""
+    """Confirma a exclusão dos marcados. Produto com saldo também sai (a tela avisa antes); os lotes não são mexidos."""
     db = get_db()
     agora = datetime.now(timezone.utc)
     marcados = {d["produto_codigo"]: d async for d in db.produtos_central.find(
         {"produto_codigo": {"$in": dados.codigos}, "ativo": True, "marcado_exclusao": True})}
     saldos = await _saldos(list(marcados))
     com_saldo = [{"codigo": c, "nome": marcados[c].get("nome"), "saldo": saldos[c]} for c in marcados if saldos.get(c)]
-    excluir = [c for c in marcados if not saldos.get(c)]
+    excluir = list(marcados)
     if excluir:
         await db.produtos_central.update_many({"produto_codigo": {"$in": excluir}}, {"$set": {
             "ativo": False, "marcado_exclusao": False, "excluido_em": agora, "excluido_por": usuario["nome"]}})
-        await registrar("planograma_central_excluidos", usuario, "produtos_central", None, {"codigos": excluir})
+        await registrar("planograma_central_excluidos", usuario, "produtos_central", None,
+                        {"codigos": excluir, "com_saldo": com_saldo})
     return {"excluidos": len(excluir), "com_saldo": com_saldo,
             "nao_marcados": [c for c in dados.codigos if c not in marcados]}
 

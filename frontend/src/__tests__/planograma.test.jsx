@@ -58,14 +58,14 @@ test('confere, mostra o que entra e sai da lista e confirma', async () => {
   expect(chamadas.find((c) => c.caminho === '/planograma/confirmar').corpo.mercadinho_id).toBe('m2')
 })
 
-test('exclusão no central só com confirmação e avisa quem tem saldo', async () => {
+test('exclusão no central só com confirmação, avisando quem tem saldo', async () => {
   const chamadas = backend({
     'GET /planograma/central': () => [200, [
       { codigo: '1', nome: 'TESTE PIPOCA', preco_venda: 4, saldo: 0, marcado_exclusao: true },
       { codigo: '2', nome: 'TESTE COCA', preco_venda: 12, saldo: 4, marcado_exclusao: true },
       { codigo: '3', nome: 'TESTE AGUA', preco_venda: 2.5, saldo: 0, marcado_exclusao: false },
     ]],
-    'POST /planograma/central/excluir': () => [200, { excluidos: 1, com_saldo: [{ codigo: '2', nome: 'TESTE COCA', saldo: 4 }], nao_marcados: [] }],
+    'POST /planograma/central/excluir': () => [200, { excluidos: 2, com_saldo: [{ codigo: '2', nome: 'TESTE COCA', saldo: 4 }], nao_marcados: [] }],
   })
   renderizar('/planograma', { logadoComo: U })
   const ex = await screen.findByTestId('exclusoes-central')
@@ -73,7 +73,8 @@ test('exclusão no central só com confirmação e avisa quem tem saldo', async 
   expect(within(ex).queryByText(/TESTE AGUA/)).not.toBeInTheDocument()
   expect(within(ex).getByRole('button', { name: 'Confirmar exclusão (0)' })).toBeDisabled()
   await userEvent.click(within(ex).getByLabelText('Selecionar todos'))
+  expect(within(ex).getByRole('alert')).toHaveTextContent('1 selecionado(s) ainda têm saldo no central (TESTE COCA: 4 un)')
   await userEvent.click(within(ex).getByRole('button', { name: 'Confirmar exclusão (2)' }))
-  expect(await within(ex).findByRole('status')).toHaveTextContent('1 excluídos do estoque central. Não excluídos porque ainda têm saldo: TESTE COCA (4 un).')
+  expect(await within(ex).findByRole('status')).toHaveTextContent('2 excluídos do estoque central. Retire do central o saldo de: TESTE COCA (4 un).')
   expect(chamadas.find((c) => c.caminho === '/planograma/central/excluir').corpo).toEqual({ codigos: ['1', '2'] })
 })
