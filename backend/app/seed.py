@@ -29,6 +29,8 @@ async def garantir_dados_iniciais() -> None:
             "_id": str(uuid.uuid4()),
             "nome": settings.admin_nome,
             "login": settings.admin_login.strip().lower(),
+            **({"email": settings.admin_login.strip().lower()} if "@" in settings.admin_login else {}),
+            "acesso": "aprovado",
             "senha_hash": hash_senha(settings.admin_senha),
             "perfil_id": "administrador",
             "ativo": True,

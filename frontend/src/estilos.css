@@ -149,3 +149,6 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .ligar-ponto { background: #fef3c7; border-radius: 8px; padding: .5rem; display: grid; gap: .3rem; }
 .erros { color: #b91c1c; margin: 0; padding-left: 1.1rem; }
 @media (max-width: 1100px) { .quadros-importacao { grid-template-columns: 1fr; } }
+.links-login { display: flex; justify-content: space-between; gap: .5rem; margin-top: .75rem; flex-wrap: wrap; }
+.tela-login h2 { margin: .5rem 0; }
+.tela-login form { display: grid; gap: .6rem; }

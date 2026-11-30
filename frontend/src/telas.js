@@ -7,6 +7,7 @@ export const TELAS = [
   { caminho: '/estoque-central', nome: 'Estoque central', permissao: 'estoque_central' },
   { caminho: '/importacao', nome: 'Importar do TouchPay', permissao: 'importacao' },
   { caminho: '/funcionarios', nome: 'Funcionários', permissao: 'funcionarios' },
+  { caminho: '/aprovacao-acesso', nome: 'Aprovação de acesso', permissao: 'acessos' },
   { caminho: '/perfis', nome: 'Perfis e permissões', permissao: 'perfis' },
   { caminho: '/mercadinhos', nome: 'Mercadinhos', permissao: 'mercadinhos' },
   { caminho: '/parametros', nome: 'Parâmetros', permissao: 'parametros' },

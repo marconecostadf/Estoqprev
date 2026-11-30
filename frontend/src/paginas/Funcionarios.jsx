@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 
-const VAZIO = { id: null, nome: '', login: '', senha: '', perfil_id: '', ativo: true }
+const VAZIO = { id: null, nome: '', email: '', data_nascimento: '', senha: '', perfil_id: '', ativo: true }
 
 export default function Funcionarios() {
   const [lista, setLista] = useState([])
@@ -29,10 +29,14 @@ export default function Funcionarios() {
       if (form.id) {
         const corpo = { nome: form.nome, perfil_id: form.perfil_id, ativo: form.ativo }
         if (form.senha) corpo.senha = form.senha
+        if (form.email) corpo.email = form.email
+        if (form.data_nascimento) corpo.data_nascimento = form.data_nascimento
         await api(`/funcionarios/${form.id}`, { metodo: 'PUT', corpo })
         setOk('Funcionário atualizado.')
       } else {
-        await api('/funcionarios', { metodo: 'POST', corpo: form })
+        const { id, ...corpo } = form
+        if (!corpo.data_nascimento) delete corpo.data_nascimento
+        await api('/funcionarios', { metodo: 'POST', corpo })
         setOk('Funcionário cadastrado.')
       }
       setForm(null)
@@ -53,9 +57,11 @@ export default function Funcionarios() {
         <form className="cartao formulario" onSubmit={salvar} aria-label="Formulário de funcionário">
           <h3>{form.id ? 'Editar funcionário' : 'Novo funcionário'}</h3>
           <label>Nome<input value={form.nome} onChange={campo('nome')} required /></label>
-          <label>Usuário de login<input value={form.login} onChange={campo('login')} disabled={!!form.id} autoCapitalize="none" required minLength={3} /></label>
+          <label>E-mail (usado para entrar)<input type="text" inputMode="email" value={form.email || ''} onChange={campo('email')} autoCapitalize="none" required={!form.id} /></label>
+          {form.id && !form.email && <p className="sutil">Ainda entra pelo usuário antigo "{form.login}". Cadastre o e-mail para entrar por ele.</p>}
+          <label>Data de nascimento (para "Esqueci a senha")<input type="date" value={form.data_nascimento || ''} onChange={campo('data_nascimento')} /></label>
           <label>{form.id ? 'Nova senha (deixe em branco para manter)' : 'Senha'}
-            <input type="password" value={form.senha} onChange={campo('senha')} required={!form.id} minLength={6} autoComplete="new-password" />
+            <input type="password" value={form.senha} onChange={campo('senha')} required={!form.id} autoComplete="new-password" />
           </label>
           <label>Perfil
             <select value={form.perfil_id} onChange={campo('perfil_id')} required>
@@ -73,8 +79,11 @@ export default function Funcionarios() {
         {lista.map((f) => (
           <li key={f.id} className="cartao item">
             <div>
-              <strong>{f.nome}</strong> {!f.ativo && <span className="etiqueta cinza">Inativo</span>}
-              <div className="sutil">{f.login} · {nomePerfil(f.perfil_id)}</div>
+              <strong>{f.nome}</strong>{' '}
+              {f.acesso === 'pendente' ? <span className="etiqueta destaque">Aguardando aprovação</span>
+                : f.acesso === 'recusado' ? <span className="etiqueta cinza">Acesso recusado</span>
+                  : !f.ativo && <span className="etiqueta cinza">Inativo</span>}
+              <div className="sutil">{f.email || f.login} · {f.perfil_id ? nomePerfil(f.perfil_id) : 'sem perfil'}</div>
             </div>
             <button className="secundario" onClick={() => { setOk(''); setErro(''); setForm({ ...VAZIO, ...f, senha: '' }) }}>Editar</button>
           </li>

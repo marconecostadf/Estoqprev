@@ -17,10 +17,13 @@ async def test_login_duplicado(client, admin, criar_funcionario):
     assert r.status_code == 409
 
 
-async def test_senha_curta_e_perfil_inexistente(client, admin):
+async def test_senha_de_qualquer_tamanho_mas_nao_vazia_e_perfil_inexistente(client, admin):
     r = await client.post("/api/funcionarios", headers=admin,
-                          json={"nome": "A", "login": "aaa", "senha": "123", "perfil_id": "comprador"})
+                          json={"nome": "A", "login": "aaa", "senha": "", "perfil_id": "comprador"})
     assert r.status_code == 422
+    r = await client.post("/api/funcionarios", headers=admin,
+                          json={"nome": "A", "email": "a@teste.com", "senha": "1", "perfil_id": "comprador"})
+    assert r.status_code == 201
     r = await client.post("/api/funcionarios", headers=admin,
                           json={"nome": "A", "login": "aaa", "senha": "senha123", "perfil_id": "gerente"})
     assert r.status_code == 422
@@ -113,7 +116,7 @@ async def test_funcionario_troca_a_propria_senha(client, criar_funcionario, db):
     _, token = await criar_funcionario("operador_mercadinho", login="op1")
     r = await client.post("/api/auth/trocar-senha", headers=token, json={"senha_atual": "errada", "nova_senha": "nova123"})
     assert r.status_code == 422 and "atual" in r.json()["detail"]
-    r = await client.post("/api/auth/trocar-senha", headers=token, json={"senha_atual": "senha123", "nova_senha": "12"})
+    r = await client.post("/api/auth/trocar-senha", headers=token, json={"senha_atual": "senha123", "nova_senha": ""})
     assert r.status_code == 422
     r = await client.post("/api/auth/trocar-senha", headers=token, json={"senha_atual": "senha123", "nova_senha": "nova123"})
     assert r.status_code == 200
