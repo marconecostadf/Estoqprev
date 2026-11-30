@@ -40,3 +40,17 @@ test('sessão expirada volta ao login', async () => {
   renderizar('/', { logadoComo: ADMIN })
   expect(await screen.findByRole('button', { name: 'Entrar' })).toBeInTheDocument()
 })
+
+test('tela de entrada: mostrar a senha e ir para criar conta e esqueci a senha', async () => {
+  simularApi({ 'GET /auth/eu': () => [401, { detail: 'não logado' }] })
+  renderizar('/')
+  const senha = await screen.findByLabelText('Senha')
+  expect(senha).toHaveAttribute('type', 'password')
+  await userEvent.click(screen.getByRole('button', { name: 'Mostrar senha' }))
+  expect(senha).toHaveAttribute('type', 'text')
+  await userEvent.click(screen.getByRole('button', { name: 'Criar minha conta' }))
+  expect(screen.getByRole('heading', { name: 'Criar minha conta' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '← Voltar para entrar' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Esqueci a senha' }))
+  expect(screen.getByText('Passo 1 de 2: informe o e-mail da sua conta.')).toBeInTheDocument()
+})

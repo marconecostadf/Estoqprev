@@ -38,8 +38,8 @@ export default function Inicio() {
   return (
     <section>
       <h2>Olá, {usuario.nome}</h2>
-      <InstalarApp />
       <p className="sutil">Perfil: {usuario.perfil_nome}</p>
+      <InstalarApp />
 
       {d && Object.keys(d).length > 0 && (
         <div className="dashboard">

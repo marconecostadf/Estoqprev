@@ -17,9 +17,7 @@ input[type=checkbox] { width: 1.2rem; min-height: auto; margin: 0; }
 label { display: block; font-weight: 500; }
 label.linha { display: flex; gap: .5rem; align-items: center; font-weight: 400; padding: .3rem 0; }
 .cartao { background: #fff; border: 1px solid var(--borda); border-radius: 12px; padding: 1rem; }
-.tela-login { min-height: 100vh; display: grid; place-items: center; padding: 1rem; background: var(--preto); }
 .banner { width: 100%; height: auto; border-radius: 8px; display: block; }
-.tela-login form { width: 100%; max-width: 420px; display: grid; gap: .9rem; }
 .marca { color: #fff; font-weight: 800; font-size: 1.25rem; text-decoration: none; margin-right: auto; display: flex; align-items: center; gap: .5rem; font-style: italic; }
 .ouro { color: var(--ouro); }
 .cabecalho { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .75rem; }
@@ -149,9 +147,6 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .ligar-ponto { background: #fef3c7; border-radius: 8px; padding: .5rem; display: grid; gap: .3rem; }
 .erros { color: #b91c1c; margin: 0; padding-left: 1.1rem; }
 @media (max-width: 1100px) { .quadros-importacao { grid-template-columns: 1fr; } }
-.links-login { display: flex; justify-content: space-between; gap: .5rem; margin-top: .75rem; flex-wrap: wrap; }
-.tela-login h2 { margin: .5rem 0; }
-.tela-login form { display: grid; gap: .6rem; }
 /* Instalar o app (Início) */
 .instalar-app { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; border-left: 5px solid var(--ouro); margin: .75rem 0; }
 .instalar-app img { border-radius: 10px; }
@@ -164,3 +159,65 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .tabela-rolagem th, .tabela-rolagem td { padding: .35rem .4rem; border-bottom: 1px solid var(--borda); text-align: left; }
 .tabela-rolagem td.num-dir { text-align: right; white-space: nowrap; }
 .negativo { color: #991b1b; }
+/* Tela de entrada */
+.tela-login { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem;
+  background: radial-gradient(circle at 15% 10%, rgba(224,169,31,.22), transparent 45%),
+              radial-gradient(circle at 90% 95%, rgba(224,169,31,.16), transparent 40%), var(--preto); }
+.login-caixa { width: 100%; max-width: 1000px; display: grid; grid-template-columns: 1.15fr 1fr; background: #fff;
+  border-radius: 18px; overflow: hidden; box-shadow: 0 25px 60px rgba(0,0,0,.55); border: 1px solid rgba(224,169,31,.35); }
+.login-marca { background: #000; color: #f3f4f6; display: flex; flex-direction: column; justify-content: center; gap: 1.5rem;
+  padding: 2.5rem 2rem; border-right: 2px solid var(--ouro); }
+.login-marca .banner { border-radius: 10px; }
+.destaques { list-style: none; margin: 0; padding: 0 .5rem; display: grid; gap: .8rem; font-size: 1rem; }
+.destaques li { display: flex; gap: .6rem; align-items: flex-start; line-height: 1.35; }
+.destaques li::before { content: '✓'; color: #000; background: var(--ouro); border-radius: 50%; width: 1.4rem; height: 1.4rem;
+  flex: 0 0 1.4rem; display: grid; place-items: center; font-size: .8rem; font-weight: 800; }
+.login-painel { padding: 2.5rem 2.5rem 1.5rem; display: flex; flex-direction: column; min-height: 560px; }
+.login-conteudo { margin: auto 0; display: flex; flex-direction: column; gap: 1rem; }
+.titulo-login h1 { font-size: 1.6rem; margin: 0 0 .3rem; }
+.titulo-login p { margin: 0; color: var(--sutil); line-height: 1.4; }
+.form-login { display: grid; gap: 1rem; width: 100%; }
+.form-login label { font-size: .95rem; }
+.form-login input { margin-top: .35rem; padding: .7rem .8rem; border-color: #d1d5db; }
+.form-login input:focus { outline: 2px solid var(--ouro); outline-offset: 0; border-color: var(--ouro); }
+.campo-senha { position: relative; margin-top: .35rem; }
+.campo-senha input { margin-top: 0; padding-right: 5.5rem; }
+.ver-senha { position: absolute; right: .3rem; top: 50%; transform: translateY(-50%); min-height: 34px; padding: .2rem .6rem;
+  background: transparent; color: var(--cor); font-size: .85rem; font-weight: 600; }
+.ver-senha:hover { background: #fffbeb; }
+.esqueci-linha { display: flex; justify-content: flex-end; margin-top: .45rem; }
+.esqueci-linha button.link, button.voltar-login { font-size: .9rem; text-decoration: none; font-weight: 600; }
+.esqueci-linha button.link:hover, button.voltar-login:hover { text-decoration: underline; background: none; }
+.botao-principal { width: 100%; min-height: 48px; font-weight: 700; font-size: 1.05rem; border-radius: 10px; }
+.divisor { display: flex; align-items: center; gap: .75rem; color: var(--sutil); font-size: .9rem; margin-top: .25rem; }
+.divisor::before, .divisor::after { content: ''; flex: 1; height: 1px; background: var(--borda); }
+.voltar-login { align-self: flex-start; }
+.passos { display: flex; gap: .4rem; }
+.passos span { flex: 1; height: 4px; border-radius: 4px; background: var(--borda); }
+.passos span.feito { background: var(--ouro); }
+.conta-encontrada { margin: 0; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: .6rem .8rem; display: grid; gap: .15rem; font-size: .9rem; color: var(--sutil); }
+.conta-encontrada strong { color: var(--texto); font-size: 1.05rem; }
+.dois-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.rodape-login { margin: auto 0 0; padding-top: 1rem; text-align: center; color: var(--sutil); font-size: .8rem; }
+@media (max-width: 860px) {
+  .tela-login { padding: 0; place-items: stretch; background: var(--preto); }
+  .login-caixa { grid-template-columns: 1fr; border-radius: 0; border: 0; box-shadow: none; min-height: 100dvh; align-content: start; }
+  .login-marca { padding: 1.25rem 1rem 1rem; border-right: 0; border-bottom: 2px solid var(--ouro); }
+  .login-marca .banner { max-width: 420px; margin: 0 auto; width: 100%; }
+  .destaques { display: none; }
+  .login-painel { padding: 1.5rem 1.25rem 1.25rem; min-height: 0; max-width: 480px; width: 100%; margin: 0 auto; }
+  .login-conteudo { margin: 0; }
+  .titulo-login h1 { font-size: 1.4rem; }
+}
+@media (max-width: 480px) { .dois-campos { grid-template-columns: 1fr; } }
+/* Acabamento geral */
+body { -webkit-font-smoothing: antialiased; }
+.conteudo h2 { font-size: 1.5rem; font-weight: 800; letter-spacing: -.01em; }
+.conteudo > section > h2:first-child, .cabecalho h2 { margin-bottom: .25rem; }
+.cartao { box-shadow: 0 1px 2px rgba(16,24,40,.05); }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--ouro); outline-offset: 0; border-color: var(--ouro); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--ouro); outline-offset: 2px; }
+label { font-size: .95rem; }
+.linha-campos > div > button:only-child { width: 100%; }
+.atalho { border-left: 4px solid var(--ouro); transition: transform .1s ease, box-shadow .1s ease; }
+.atalho:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(16,24,40,.08); }
