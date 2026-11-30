@@ -20,6 +20,7 @@ PERMISSOES: dict[str, str] = {
     "recebimento": "Recebimento no mercadinho",
     "validade": "Validade e transferências",
     "conferencia": "Conferência física e trocas",
+    "acerto_estoque": "Acerto de estoque (estoque central)",
     "critica_perdas": "Crítica de quebra e divergência",
     "pessoas": "Pessoas e orçamento (quem levou sem pagar)",
     "cobranca": "Cobrança e pagamentos pendentes",

@@ -20,6 +20,7 @@ import Recebimento from './paginas/Recebimento'
 import AprovacaoAcesso from './paginas/AprovacaoAcesso'
 import ValidadeTransferencias from './paginas/ValidadeTransferencias'
 import Conferencia from './paginas/Conferencia'
+import AcertoEstoque from './paginas/AcertoEstoque'
 import CriticaPerdas from './paginas/CriticaPerdas'
 import Pessoas from './paginas/Pessoas'
 import Cobranca from './paginas/Cobranca'
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="/recebimento" element={<Protegida permissao="recebimento"><Recebimento /></Protegida>} />
         <Route path="/validade" element={<Protegida permissao="validade"><ValidadeTransferencias /></Protegida>} />
         <Route path="/conferencia" element={<Protegida permissao="conferencia"><Conferencia /></Protegida>} />
+        <Route path="/acerto-estoque" element={<Protegida permissao="acerto_estoque"><AcertoEstoque /></Protegida>} />
         <Route path="/critica-perdas" element={<Protegida permissao="critica_perdas"><CriticaPerdas /></Protegida>} />
         <Route path="/pessoas" element={<Protegida permissao={['pessoas', 'cobranca']}><Pessoas /></Protegida>} />
         <Route path="/cobranca" element={<Protegida permissao="cobranca"><Cobranca /></Protegida>} />

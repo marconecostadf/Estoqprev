@@ -18,6 +18,7 @@ App web/PWA de prevenção de perdas, validade, lista de compras e estoque centr
 | `docs/etapa-2.1.md` a `docs/etapa-2.4.md` | Lista de compra, compras, separação, recebimento, validade |
 | `docs/login-e-contas.md` | Login por e-mail, criar conta, aprovação |
 | `docs/fase-3.md` | Conferência física e crítica de perdas |
+| `docs/acerto-estoque.md` | Acerto de estoque do central, em lista |
 | `docs/fase-4.md` | Pessoas, orçamento, cobrança (WhatsApp e Asaas), síndico |
 | `docs/cameras.md` | Câmeras (SIM Next) e arrastar e soltar |
 | `docs/fase-5.md` | Perfis, limpeza dos dados de teste e publicação |
