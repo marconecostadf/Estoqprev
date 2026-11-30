@@ -140,3 +140,12 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .form-recebimento .campo { display: grid; gap: .2rem; min-width: 160px; flex: 1 1 160px; }
 .form-recebimento button { flex: 0 0 auto; }
 .form-recebimento .divergencia { flex-basis: 100%; margin: 0; }
+/* Importação TouchPay: 3 quadros lado a lado */
+.quadros-importacao { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.quadro-importacao { display: grid; gap: .45rem; border-top: 4px solid var(--ouro); }
+.quadro-importacao h3 { margin: 0; }
+.quadro-importacao .onde { margin: 0; background: #fffbeb; border-radius: 6px; padding: .35rem .5rem; font-size: .9rem; }
+.quadro-importacao input[type=file] { max-width: 100%; }
+.ligar-ponto { background: #fef3c7; border-radius: 8px; padding: .5rem; display: grid; gap: .3rem; }
+.erros { color: #b91c1c; margin: 0; padding-left: 1.1rem; }
+@media (max-width: 1100px) { .quadros-importacao { grid-template-columns: 1fr; } }

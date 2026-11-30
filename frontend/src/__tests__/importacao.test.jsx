@@ -2,111 +2,90 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
 
-const ADMIN_IMP = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'importacao'] }
-const CAMPOS = {
-  mercadinho: [
-    { chave: 'codigo', nome: 'Código', obrigatorio: true },
-    { chave: 'nome', nome: 'Nome', obrigatorio: true },
-    { chave: 'estoque_local', nome: 'Estoque local', obrigatorio: true },
-    { chave: 'validade', nome: 'Data de validade', obrigatorio: false },
-  ],
-  produtos: [{ chave: 'codigo', nome: 'Código', obrigatorio: true }],
-}
+const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'importacao'] }
+const MERCS = [{ id: 'm1', nome: 'Meridian', codigo_touchpay: null }, { id: 'm2', nome: 'Lago Sul', codigo_touchpay: '155555' }]
+const PONTO = { codigo: '144480', nome: 'MERIDIAN VALPARAISO 26069', produtos: 48 }
+const RESUMO_PICK = { produtos: 48, novos_no_cadastro: 3, unidades: 231, com_necessidade: 48, sairam: 0 }
+const arquivo = (nome) => new File(['x'], nome, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 
-function backend({ salvo = {}, previa, confirmar } = {}) {
+function backend(rotas = {}) {
   return simularApi({
-    'GET /auth/eu': () => [200, ADMIN_IMP],
-    'GET /importacao/campos': () => [200, CAMPOS],
-    'GET /importacao/mercadinhos': () => [200, [{ id: 'm1', nome: 'Mercadinho A', ultima_importacao_em: null }]],
-    'GET /importacao/historico': () => [200, []],
-    'POST /importacao/colunas': () => [200, {
-      colunas: ['Cód', 'Descrição', 'Saldo', 'Fornecedor', 'Validade'],
-      amostra: [['1', 'Coca', '5', 'X', '2027-01-31']], linha_cabecalho: 1, total_linhas: 1, mapeamento_salvo: salvo,
-    }],
-    'POST /importacao/previa': previa || (() => [200, {
-      ok: true, erros: [], total: 3,
-      resumo: { atualizados: 4, novos: 2, inativados: 1, reativados: 0, novos_no_cadastro: 2 },
-      exemplos: { inativados: [{ codigo: '9', nome: 'Pipoca' }], novos: [] },
-    }]),
-    'POST /importacao/confirmar': confirmar || (() => [200, { id: 'i1', resumo: { atualizados: 4, novos: 2, inativados: 1 } }]),
+    'GET /auth/eu': () => [200, U],
+    'GET /importacao/mercadinhos': () => [200, MERCS],
+    'GET /importacao/historico': () => [200, [{ id: 'h1', tipo: 'precos', mercadinho_nome: 'Lago Sul', data: '2026-11-29T23:00:00Z',
+      funcionario_nome: 'Admin Teste', arquivo: 'Tabela_de_Precos.xlsx', resumo: { produtos: 369, novos_no_cadastro: 0 } }]],
+    ...rotas,
   })
 }
 
-async function escolherArquivo() {
-  const arq = new File(['x'], 'lista.xlsx')
-  await userEvent.upload(screen.getByLabelText(/Arquivo Excel/), arq)
-}
-
-test('menu e tela de importação só para quem tem a permissão', async () => {
+test('sem permissão: acesso negado', async () => {
   simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
   renderizar('/importacao', { logadoComo: COMPRADOR })
   expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
-  expect(screen.getByRole('navigation', { name: 'Menu principal' })).not.toHaveTextContent('Importar planilha')
 })
 
-test('lê as colunas, permite mapear, mostra o resumo e confirma', async () => {
-  const chamadas = backend()
-  renderizar('/importacao', { logadoComo: ADMIN_IMP })
-  await screen.findByRole('option', { name: 'Mercadinho A' })
-  await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'm1')
-  await escolherArquivo()
-  const mapa = await screen.findByLabelText('Mapeamento de colunas')
-  await userEvent.selectOptions(within(mapa).getByLabelText('Código *'), 'Cód')
-  await userEvent.selectOptions(within(mapa).getByLabelText('Nome *'), 'Descrição')
-  await userEvent.selectOptions(within(mapa).getByLabelText('Estoque local *'), 'Saldo')
-  expect(within(mapa).getByText('Ex.: Coca')).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Conferir antes de importar' }))
-
-  expect(await screen.findByTestId('resumo-atualizados')).toHaveTextContent('4')
-  expect(screen.getByTestId('resumo-novos')).toHaveTextContent('2')
-  expect(screen.getByTestId('resumo-inativados')).toHaveTextContent('1')
-  const previa = chamadas.find((c) => c.caminho === '/importacao/previa')
-  expect(JSON.parse(previa.corpo.mapeamento)).toEqual({ codigo: 'Cód', nome: 'Descrição', estoque_local: 'Saldo' })
-  expect(previa.corpo.mercadinho_id).toBe('m1')
-  expect(chamadas.some((c) => c.caminho === '/importacao/confirmar')).toBe(false)
-
-  await userEvent.click(screen.getByRole('button', { name: 'Confirmar importação' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('4 atualizados, 2 novos, 1 inativados')
+test('três quadros lado a lado, cada um dizendo de onde extrair no TouchPay', async () => {
+  backend()
+  renderizar('/importacao', { logadoComo: U })
+  expect(await screen.findByTestId('quadro-picklist')).toHaveTextContent('No TouchPay: Estoque › Picklist')
+  expect(screen.getByTestId('quadro-precos')).toHaveTextContent('No TouchPay: Vendas › Tabela de preço')
+  expect(screen.getByTestId('quadro-validades')).toHaveTextContent('No TouchPay: Estoque › Relatórios operacionais › Produtos a vencer')
+  expect(await screen.findByText('Tabela de preços · Lago Sul')).toBeInTheDocument()
+  expect(screen.getByText('369 preços')).toBeInTheDocument()
 })
 
-test('mapeamento salvo vem preenchido no próximo envio', async () => {
-  backend({ salvo: { codigo: 'Cód', nome: 'Descrição', estoque_local: 'Saldo', validade: 'Validade' } })
-  renderizar('/importacao', { logadoComo: ADMIN_IMP })
-  await screen.findByLabelText('Mercadinho')
-  await escolherArquivo()
-  const mapa = await screen.findByLabelText('Mapeamento de colunas')
-  expect(within(mapa).getByLabelText('Código *')).toHaveValue('Cód')
-  expect(within(mapa).getByLabelText('Data de validade')).toHaveValue('Validade')
+test('picklist: na primeira vez pede para ligar o ponto do TouchPay ao mercadinho', async () => {
+  const chamadas = backend({
+    'POST /importacao/previa': (c) => (JSON.parse(c.vinculos)['144480']
+      ? [200, { ok: true, erros: [], pontos: [{ ...PONTO, mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RESUMO_PICK }] }]
+      : [200, { ok: false, erros: ['O ponto de venda 144480 ... não está ligado'], pontos: [{ ...PONTO, mercadinho_id: null }] }]),
+    'POST /importacao/confirmar': () => [200, { pontos: [{ ...PONTO, mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RESUMO_PICK }] }],
+  })
+  renderizar('/importacao', { logadoComo: U })
+  const q = await screen.findByTestId('quadro-picklist')
+  await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo('Picklist.xlsx'))
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  const pergunta = await within(q).findByLabelText('Ponto 144480 - MERIDIAN VALPARAISO 26069 é qual mercadinho?')
+  expect(within(pergunta).queryByText('Lago Sul')).not.toBeInTheDocument()  // já ligado a outro ponto
+  await userEvent.selectOptions(pergunta, 'm1')
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  expect(await within(q).findByTestId('resumo-picklist')).toHaveTextContent('Meridian: 48 produtos, 48 para repor (231 un), 3 novos no cadastro')
+  await userEvent.click(within(q).getByRole('button', { name: 'Confirmar importação' }))
+  expect(await within(q).findByRole('status')).toHaveTextContent('Importado: Meridian (48 produtos')
+  const conf = chamadas.find((c) => c.caminho === '/importacao/confirmar')
+  expect(conf.corpo.tipo).toBe('picklist')
+  expect(JSON.parse(conf.corpo.vinculos)).toEqual({ 144480: 'm1' })
 })
 
-test('coluna salva que não existe no arquivo aparece marcada', async () => {
-  backend({ salvo: { codigo: 'Código Antigo' } })
-  renderizar('/importacao', { logadoComo: ADMIN_IMP })
-  await screen.findByLabelText('Mercadinho')
-  await escolherArquivo()
-  const mapa = await screen.findByLabelText('Mapeamento de colunas')
-  expect(within(mapa).getByLabelText('Código *')).toHaveDisplayValue('Código Antigo (não existe neste arquivo)')
+test('tabela de preços exige escolher o mercadinho', async () => {
+  const chamadas = backend({
+    'POST /importacao/previa': () => [200, { ok: true, erros: [], pontos: [{ codigo: null, mercadinho_id: 'm2', mercadinho_nome: 'Lago Sul',
+      produtos: 369, resumo: { produtos: 369, novos_no_cadastro: 0 } }] }],
+  })
+  renderizar('/importacao', { logadoComo: U })
+  const q = await screen.findByTestId('quadro-precos')
+  await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo('Tabela_de_Precos.xlsx'))
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  expect(within(q).getByRole('alert')).toHaveTextContent('Escolha de qual mercadinho')
+  await userEvent.selectOptions(within(q).getByLabelText('Mercadinho desta tabela'), 'm2')
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  expect(await within(q).findByTestId('resumo-precos')).toHaveTextContent('Lago Sul: 369 preços')
+  expect(chamadas.find((c) => c.caminho === '/importacao/previa').corpo.mercadinho_id).toBe('m2')
 })
 
-test('exige escolher o mercadinho', async () => {
-  const chamadas = backend()
-  renderizar('/importacao', { logadoComo: ADMIN_IMP })
-  await screen.findByLabelText('Mercadinho')
-  await escolherArquivo()
-  await userEvent.click(await screen.findByRole('button', { name: 'Conferir antes de importar' }))
-  expect(screen.getByRole('alert')).toHaveTextContent('Escolha o mercadinho desta planilha.')
-  expect(chamadas.some((c) => c.caminho === '/importacao/previa')).toBe(false)
-})
-
-test('planilha com erro mostra a lista de erros e não deixa confirmar', async () => {
-  backend({ previa: () => [200, { ok: false, erros: ['Linha 3: valor inválido em "Preço" (Preço de venda): "abc".'] }] })
-  renderizar('/importacao', { logadoComo: ADMIN_IMP })
-  await screen.findByRole('option', { name: 'Mercadinho A' })
-  await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'm1')
-  await escolherArquivo()
-  await userEvent.click(await screen.findByRole('button', { name: 'Conferir antes de importar' }))
-  const erros = await screen.findByRole('alert', { name: 'Erros da planilha' })
-  expect(erros).toHaveTextContent('Nada foi importado')
-  expect(erros).toHaveTextContent('Linha 3: valor inválido em "Preço"')
-  expect(screen.queryByRole('button', { name: 'Confirmar importação' })).toBeNull()
+test('arquivo errado mostra o erro e as validades mostram vencidos', async () => {
+  let vez = 0
+  backend({
+    'POST /importacao/previa': () => (++vez === 1
+      ? [200, { ok: false, erros: ['Este arquivo não parece ser "Produtos a vencer" do TouchPay.'], pontos: [] }]
+      : [200, { ok: true, erros: [], pontos: [{ ...PONTO, mercadinho_id: 'm1', mercadinho_nome: 'Meridian',
+        resumo: { produtos: 216, novos_no_cadastro: 0, linhas: 216, vencidos: 3, vencendo: 20 } }] }]),
+  })
+  renderizar('/importacao', { logadoComo: U })
+  const q = await screen.findByTestId('quadro-validades')
+  await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo('Picklist.xlsx'))
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  expect(await within(q).findByRole('alert')).toHaveTextContent('não parece ser "Produtos a vencer"')
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  expect(await within(q).findByTestId('resumo-validades')).toHaveTextContent('216 registros de 216 produtos: 3 vencidos, 20 vencendo')
 })

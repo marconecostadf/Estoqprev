@@ -1,78 +1,53 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
+import { dataHora } from '../formatos'
 
-const TIPOS = { mercadinho: 'Lista de um mercadinho', produtos: 'Cadastro de produtos' }
-const ROTULOS_RESUMO = [
-  ['atualizados', 'Atualizados'],
-  ['novos', 'Novos'],
-  ['inativados', 'Inativados'],
+// Os 3 arquivos do TouchPay. As colunas são sempre as mesmas, então o app reconhece sozinho.
+export const ARQUIVOS = [
+  { tipo: 'picklist', nome: 'Picklist', onde: ['Estoque', 'Picklist'],
+    serve: 'O que cada mercadinho precisa: código de barras, descrição, categoria e quantidade a comprar.' },
+  { tipo: 'precos', nome: 'Tabela de preços', onde: ['Vendas', 'Tabela de preço'],
+    serve: 'Preço de venda do mercadinho. O preço de compra é calculado pelo percentual dos parâmetros (60%).' },
+  { tipo: 'validades', nome: 'Produtos a vencer', onde: ['Estoque', 'Relatórios operacionais', 'Produtos a vencer'],
+    serve: 'Validade e quantidade de cada produto, para planejar a compra e as transferências entre mercadinhos.' },
 ]
-const dataHora = (d) => (d ? new Date(d).toLocaleString('pt-BR') : '—')
+const NOME = Object.fromEntries(ARQUIVOS.map((a) => [a.tipo, a.nome]))
 
-export default function Importacao() {
-  const [campos, setCampos] = useState(null)
-  const [mercadinhos, setMercadinhos] = useState([])
-  const [historico, setHistorico] = useState([])
-  const [tipo, setTipo] = useState('mercadinho')
-  const [mercadinhoId, setMercadinhoId] = useState('')
+function textoResumo(tipo, r) {
+  if (!r) return ''
+  if (tipo === 'picklist') {
+    return `${r.produtos} produtos, ${r.com_necessidade} para repor (${r.unidades} un)` +
+      `${r.sairam ? `, ${r.sairam} saíram do picklist` : ''}${r.novos_no_cadastro ? `, ${r.novos_no_cadastro} novos no cadastro` : ''}`
+  }
+  if (tipo === 'precos') return `${r.produtos} preços${r.novos_no_cadastro ? `, ${r.novos_no_cadastro} novos no cadastro` : ''}`
+  return `${r.linhas} registros de ${r.produtos} produtos: ${r.vencidos} vencidos, ${r.vencendo} vencendo`
+}
+
+function Quadro({ arq, mercadinhos, aoImportar }) {
   const [arquivo, setArquivo] = useState(null)
-  const [linhaCab, setLinhaCab] = useState(1)
-  const [leitura, setLeitura] = useState(null) // { colunas, amostra, total_linhas }
-  const [mapa, setMapa] = useState({})
+  const [mercadinhoId, setMercadinhoId] = useState('')
+  const [vinculos, setVinculos] = useState({})
   const [previa, setPrevia] = useState(null)
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
   const [ocupado, setOcupado] = useState(false)
-
-  async function carregarHistorico() {
-    try { setHistorico(await api('/importacao/historico')) } catch { /* sem histórico */ }
-  }
-  useEffect(() => {
-    api('/importacao/campos').then(setCampos).catch((e) => setErro(e.message))
-    api('/importacao/mercadinhos').then(setMercadinhos).catch(() => {})
-    carregarHistorico()
-  }, [])
-
-  function recomecar() {
-    setArquivo(null); setLeitura(null); setMapa({}); setPrevia(null)
-  }
-
-  async function lerColunas(arq, t = tipo, linha) {
-    setErro(''); setOk(''); setPrevia(null)
-    if (!arq) return
-    const f = new FormData()
-    f.append('arquivo', arq)
-    f.append('tipo', t)
-    if (linha) f.append('linha_cabecalho', linha)
-    setOcupado(true)
-    try {
-      const r = await api('/importacao/colunas', { metodo: 'POST', formulario: f })
-      setLeitura(r)
-      setLinhaCab(r.linha_cabecalho)
-      const salvo = r.mapeamento_salvo || {}
-      const novo = {}
-      for (const c of campos?.[t] || []) {
-        if (salvo[c.chave] && r.colunas.includes(salvo[c.chave])) novo[c.chave] = salvo[c.chave]
-        else if (salvo[c.chave]) novo[c.chave] = salvo[c.chave] // mantém para acusar "coluna faltando"
-      }
-      setMapa(novo)
-    } catch (e) { setErro(e.message); setLeitura(null) } finally { setOcupado(false) }
-  }
+  const campoArquivo = useRef(null)
+  const id = `arq-${arq.tipo}`
 
   function formulario() {
     const f = new FormData()
     f.append('arquivo', arquivo)
-    f.append('tipo', tipo)
-    f.append('mapeamento', JSON.stringify(mapa))
-    f.append('linha_cabecalho', linhaCab)
-    if (tipo === 'mercadinho') f.append('mercadinho_id', mercadinhoId)
+    f.append('tipo', arq.tipo)
+    if (mercadinhoId) f.append('mercadinho_id', mercadinhoId)
+    f.append('vinculos', JSON.stringify(vinculos))
     return f
   }
 
   async function conferir() {
     setErro(''); setOk(''); setPrevia(null)
-    if (tipo === 'mercadinho' && !mercadinhoId) { setErro('Escolha o mercadinho desta planilha.'); return }
+    if (!arquivo) { setErro('Escolha o arquivo.'); return }
+    if (arq.tipo === 'precos' && !mercadinhoId) { setErro('Escolha de qual mercadinho é esta tabela de preços.'); return }
     setOcupado(true)
     try { setPrevia(await api('/importacao/previa', { metodo: 'POST', formulario: formulario() })) }
     catch (e) { setErro(e.message) } finally { setOcupado(false) }
@@ -82,124 +57,95 @@ export default function Importacao() {
     setErro(''); setOcupado(true)
     try {
       const r = await api('/importacao/confirmar', { metodo: 'POST', formulario: formulario() })
-      setOk(`Importação concluída: ${r.resumo.atualizados} atualizados, ${r.resumo.novos} novos, ${r.resumo.inativados} inativados.`)
-      recomecar()
-      carregarHistorico()
-      api('/importacao/mercadinhos').then(setMercadinhos).catch(() => {})
-    } catch (e) {
-      setErro(e.message)
-      if (e.erros?.length) setPrevia({ ok: false, erros: e.erros })
-    } finally { setOcupado(false) }
+      setOk(`Importado: ${r.pontos.map((p) => `${p.mercadinho_nome} (${textoResumo(arq.tipo, p.resumo)})`).join('; ')}.`)
+      setPrevia(null); setArquivo(null); setVinculos({})
+      if (campoArquivo.current) campoArquivo.current.value = ''
+      aoImportar()
+    } catch (e) { setErro(e.erros?.length ? `${e.message} ${e.erros.join(' ')}` : e.message) } finally { setOcupado(false) }
   }
 
-  const amostraDe = (col) => {
-    const i = leitura?.colunas.indexOf(col)
-    if (i == null || i < 0) return ''
-    return leitura.amostra.map((l) => l[i]).filter((v) => v != null && v !== '').slice(0, 2).join(' · ')
+  const semMercadinho = (previa?.pontos || []).filter((p) => p.codigo && !p.mercadinho_id)
+  return (
+    <div className="cartao quadro-importacao" data-testid={`quadro-${arq.tipo}`}>
+      <h3>{arq.nome}</h3>
+      <p className="onde">No TouchPay: <strong>{arq.onde.join(' › ')}</strong></p>
+      <p className="sutil">{arq.serve}</p>
+      {arq.tipo === 'precos' && (
+        <>
+          <label htmlFor={`merc-${arq.tipo}`}>Mercadinho desta tabela</label>
+          <select id={`merc-${arq.tipo}`} value={mercadinhoId} onChange={(e) => { setMercadinhoId(e.target.value); setPrevia(null) }}>
+            <option value="">Escolha…</option>
+            {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+        </>
+      )}
+      <label htmlFor={id}>Arquivo (.xlsx)</label>
+      <input id={id} ref={campoArquivo} type="file" accept=".xlsx,.xls"
+        onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setErro(''); setOk('') }} />
+      <Aviso erro={erro} ok={ok} />
+      {previa && semMercadinho.length > 0 && (
+        <div className="ligar-ponto">
+          {semMercadinho.map((p) => (
+            <div key={p.codigo}>
+              <label htmlFor={`ponto-${arq.tipo}-${p.codigo}`}>Ponto {p.codigo} - {p.nome} é qual mercadinho?</label>
+              <select id={`ponto-${arq.tipo}-${p.codigo}`} value={vinculos[p.codigo] || ''}
+                onChange={(e) => setVinculos({ ...vinculos, [p.codigo]: e.target.value })}>
+                <option value="">Escolha…</option>
+                {mercadinhos.filter((m) => !m.codigo_touchpay).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+              </select>
+            </div>
+          ))}
+          <p className="sutil">Só na primeira vez: depois o app reconhece o ponto sozinho.</p>
+        </div>
+      )}
+      {previa && !previa.ok && semMercadinho.length === 0 && (
+        <ul className="erros" role="alert">{previa.erros.map((x) => <li key={x}>{x}</li>)}</ul>
+      )}
+      {previa?.ok && (
+        <ul className="mini resumo-importacao" data-testid={`resumo-${arq.tipo}`}>
+          {previa.pontos.map((p) => (
+            <li key={p.codigo || p.mercadinho_id}><strong>{p.mercadinho_nome}</strong>: {textoResumo(arq.tipo, p.resumo)}</li>
+          ))}
+        </ul>
+      )}
+      <div className="acoes">
+        {previa?.ok
+          ? <>
+            <button onClick={confirmar} disabled={ocupado}>Confirmar importação</button>
+            <button className="secundario" onClick={() => setPrevia(null)}>Voltar</button>
+          </>
+          : <button onClick={conferir} disabled={ocupado || !arquivo}>{ocupado ? 'Lendo…' : 'Conferir arquivo'}</button>}
+      </div>
+    </div>
+  )
+}
+
+export default function Importacao() {
+  const [mercadinhos, setMercadinhos] = useState([])
+  const [historico, setHistorico] = useState([])
+
+  const carregar = () => {
+    api('/importacao/mercadinhos').then(setMercadinhos).catch(() => {})
+    api('/importacao/historico').then(setHistorico).catch(() => {})
   }
-  const merc = mercadinhos.find((m) => m.id === mercadinhoId)
+  useEffect(carregar, [])
 
   return (
     <section>
-      <h2>Importar planilha</h2>
-      <Aviso erro={erro} ok={ok} />
-
-      <div className="cartao formulario">
-        <label>Tipo de planilha
-          <select value={tipo} onChange={(e) => { setTipo(e.target.value); recomecar() }}>
-            {Object.entries(TIPOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </label>
-        {tipo === 'mercadinho' && (
-          <label>Mercadinho
-            <select value={mercadinhoId} onChange={(e) => { setMercadinhoId(e.target.value); setPrevia(null) }}>
-              <option value="">Escolha…</option>
-              {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
-            </select>
-          </label>
-        )}
-        {merc && <p className="sutil">Última importação deste mercadinho: {dataHora(merc.ultima_importacao_em)}</p>}
-        <label>Arquivo Excel (.xlsx ou .xls)
-          <input type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            onChange={(e) => { const a = e.target.files?.[0] || null; setArquivo(a); lerColunas(a) }} />
-        </label>
-        {leitura && (
-          <label>Linha do cabeçalho (onde estão os nomes das colunas)
-            <input type="number" min={1} value={linhaCab}
-              onChange={(e) => setLinhaCab(Number(e.target.value) || 1)}
-              onBlur={() => lerColunas(arquivo, tipo, linhaCab)} />
-          </label>
-        )}
+      <h2>Importar do TouchPay</h2>
+      <p className="sutil">Exporte cada arquivo no TouchPay e envie no quadro dele. Cada arquivo substitui o anterior daquele mercadinho.</p>
+      <div className="quadros-importacao">
+        {ARQUIVOS.map((a) => <Quadro key={a.tipo} arq={a} mercadinhos={mercadinhos} aoImportar={carregar} />)}
       </div>
-
-      {leitura && campos && (
-        <div className="cartao formulario" aria-label="Mapeamento de colunas">
-          <h3>Qual coluna corresponde a cada campo?</h3>
-          <p className="sutil">{leitura.colunas.length} colunas e {leitura.total_linhas} linhas no arquivo. As colunas que não forem escolhidas são ignoradas. A escolha fica salva para os próximos envios.</p>
-          {campos[tipo].map((c) => (
-            <div key={c.chave}>
-            <label htmlFor={`campo-${c.chave}`}>{c.nome}{c.obrigatorio ? ' *' : ''}</label>
-              <select id={`campo-${c.chave}`} value={mapa[c.chave] || ''} onChange={(e) => { setMapa({ ...mapa, [c.chave]: e.target.value || undefined }); setPrevia(null) }}>
-                <option value="">{c.obrigatorio ? 'Escolha a coluna…' : '(não usar)'}</option>
-                {mapa[c.chave] && !leitura.colunas.includes(mapa[c.chave]) && (
-                  <option value={mapa[c.chave]}>{mapa[c.chave]} (não existe neste arquivo)</option>
-                )}
-                {leitura.colunas.map((col, i) => <option key={i} value={col}>{col}</option>)}
-              </select>
-            {mapa[c.chave] && <span className="sutil">Ex.: {amostraDe(mapa[c.chave]) || '—'}</span>}
-            </div>
-          ))}
-          <button onClick={conferir} disabled={ocupado}>{ocupado ? 'Aguarde…' : 'Conferir antes de importar'}</button>
-        </div>
-      )}
-
-      {previa && !previa.ok && (
-        <div className="cartao" role="alert" aria-label="Erros da planilha">
-          <h3>A planilha tem erros. Nada foi importado.</h3>
-          <ul>{previa.erros.map((e, i) => <li key={i}>{e}</li>)}</ul>
-        </div>
-      )}
-
-      {previa?.ok && (
-        <div className="cartao formulario" aria-label="Resumo da importação">
-          <h3>Resumo ({previa.total} produtos no arquivo)</h3>
-          <div className="resumo">
-            {ROTULOS_RESUMO.map(([k, r]) => (
-              <div key={k} className="numero" data-testid={`resumo-${k}`}><strong>{previa.resumo[k]}</strong><span>{r}</span></div>
-            ))}
-          </div>
-          {tipo === 'mercadinho' && (
-            <p className="sutil">
-              {previa.resumo.reativados > 0 && `${previa.resumo.reativados} dos atualizados voltam a ficar ativos. `}
-              {previa.resumo.novos_no_cadastro > 0 && `${previa.resumo.novos_no_cadastro} produtos novos também entram no cadastro geral. `}
-              Inativados saem só deste mercadinho; nada é apagado.
-            </p>
-          )}
-          {previa.exemplos?.inativados?.length > 0 && (
-            <details><summary>Ver inativados</summary>
-              <ul>{previa.exemplos.inativados.map((p) => <li key={p.codigo}>{p.codigo} — {p.nome}</li>)}</ul>
-            </details>
-          )}
-          {previa.exemplos?.novos?.length > 0 && (
-            <details><summary>Ver novos</summary>
-              <ul>{previa.exemplos.novos.map((p) => <li key={p.codigo}>{p.codigo} — {p.nome}</li>)}</ul>
-            </details>
-          )}
-          <div className="acoes">
-            <button onClick={confirmar} disabled={ocupado}>Confirmar importação</button>
-            <button className="secundario" onClick={() => setPrevia(null)}>Voltar</button>
-          </div>
-        </div>
-      )}
 
       <h3 style={{ marginTop: '1.5rem' }}>Últimas importações</h3>
       {historico.length === 0 && <p className="sutil">Nenhuma importação ainda.</p>}
       <ul className="lista">
         {historico.map((h) => (
           <li key={h.id} className="cartao">
-            <strong>{h.tipo === 'produtos' ? 'Cadastro de produtos' : h.mercadinho_nome}</strong>
+            <strong>{NOME[h.tipo] || 'Planilha antiga'} · {h.mercadinho_nome}</strong>
             <div className="sutil">{dataHora(h.data)} · {h.funcionario_nome} · {h.arquivo}</div>
-            <div>{h.resumo.atualizados} atualizados, {h.resumo.novos} novos, {h.resumo.inativados} inativados</div>
+            {NOME[h.tipo] && <div>{textoResumo(h.tipo, h.resumo)}</div>}
           </li>
         ))}
       </ul>

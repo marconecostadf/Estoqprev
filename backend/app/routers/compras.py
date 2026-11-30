@@ -207,11 +207,13 @@ async def comprar_para_o_central(dados: ItemCentral, usuario: dict = Depends(pod
     if not prod:
         raise HTTPException(422, "Produto não encontrado no cadastro geral.")
     g = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
-    preco, _ = custo_de_compra(prod.get("preco_compra"), prod.get("preco_venda"), (await ler_parametros())["percentual_custo"])
+    vendas = [p["preco_venda"] async for p in db.precos_mercadinho.find({"produto_codigo": prod["codigo"]})]
+    venda = max(vendas) if vendas else prod.get("preco_venda")  # maior preço de venda entre as tabelas dos mercadinhos
+    preco, _ = custo_de_compra(None, venda, (await ler_parametros())["percentual_custo"])
     item = marca_teste({
         "_id": str(uuid.uuid4()), "geracao_id": g["_id"] if g else None, "ativa": True, "situacao": "a_comprar",
         "destino": "central", "produto_codigo": prod["codigo"], "produto_nome": prod["nome"],
-        "codigo_barras": prod.get("codigo_barras"), "preco_compra": preco, "preco_venda": prod.get("preco_venda"),
+        "codigo_barras": prod.get("codigo_barras"), "preco_compra": preco, "preco_venda": venda,
         "quantidade": dados.quantidade, "destinos": [], "criado_em": datetime.now(timezone.utc),
         "criado_por_nome": usuario["nome"],
     })

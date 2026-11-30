@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 
-const VAZIO = { id: null, nome: '', endereco: '', prioritario: false, ativo: true }
+const VAZIO = { id: null, nome: '', endereco: '', codigo_touchpay: '', prioritario: false, ativo: true }
 
 export default function Mercadinhos() {
   const [lista, setLista] = useState([])
@@ -18,7 +18,7 @@ export default function Mercadinhos() {
   async function salvar(e) {
     e.preventDefault()
     setErro(''); setOk('')
-    const corpo = { nome: form.nome, endereco: form.endereco, prioritario: form.prioritario, ativo: form.ativo }
+    const corpo = { nome: form.nome, endereco: form.endereco, codigo_touchpay: form.codigo_touchpay || '', prioritario: form.prioritario, ativo: form.ativo }
     try {
       if (form.id) await api(`/mercadinhos/${form.id}`, { metodo: 'PUT', corpo })
       else await api('/mercadinhos', { metodo: 'POST', corpo })
@@ -42,6 +42,8 @@ export default function Mercadinhos() {
           <h3>{form.id ? 'Editar mercadinho' : 'Novo mercadinho'}</h3>
           <label>Nome<input value={form.nome} onChange={campo('nome')} required /></label>
           <label>Endereço / condomínio<input value={form.endereco} onChange={campo('endereco')} /></label>
+          <label>Código do ponto de venda no TouchPay<input value={form.codigo_touchpay || ''} onChange={campo('codigo_touchpay')} inputMode="numeric" placeholder="ex.: 144480" /></label>
+          <p className="sutil">É o número antes do nome do ponto nos arquivos do TouchPay. Liga os arquivos importados a este mercadinho.</p>
           <label className="linha"><input type="checkbox" checked={form.prioritario} onChange={campo('prioritario')} /> Prioritário</label>
           <p className="sutil">Só um mercadinho pode ser prioritário. Ao marcar este, o anterior é desmarcado.</p>
           <label className="linha"><input type="checkbox" checked={form.ativo} onChange={campo('ativo')} /> Ativo</label>
@@ -59,6 +61,7 @@ export default function Mercadinhos() {
               {m.prioritario && <span className="etiqueta destaque">Prioritário</span>}{' '}
               {!m.ativo && <span className="etiqueta cinza">Inativo</span>}
               {m.endereco && <div className="sutil">{m.endereco}</div>}
+              <div className="sutil">TouchPay: {m.codigo_touchpay ? `${m.codigo_touchpay}${m.nome_touchpay ? ` - ${m.nome_touchpay}` : ''}` : 'não ligado'}</div>
             </div>
             <button className="secundario" onClick={() => { setOk(''); setErro(''); setForm({ ...VAZIO, ...m }) }}>Editar</button>
           </li>

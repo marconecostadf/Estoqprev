@@ -1,6 +1,7 @@
 """Leitura de planilhas Excel (.xlsx e .xls) e conversão dos valores das células."""
 import io
 import re
+import unicodedata
 from datetime import date, datetime
 
 import openpyxl
@@ -13,28 +14,34 @@ class ErroPlanilha(Exception):
 
 def ler_linhas(conteudo: bytes, nome_arquivo: str) -> list[list]:
     """Devolve todas as linhas da primeira aba, como listas de valores."""
+    return ler_abas(conteudo, nome_arquivo)[0][1]
+
+
+def ler_abas(conteudo: bytes, nome_arquivo: str) -> list[tuple[str, list[list]]]:
+    """Devolve [(nome da aba, linhas)] de todas as abas."""
     nome = (nome_arquivo or "").lower()
     try:
         if nome.endswith(".xls"):
             livro = xlrd.open_workbook(file_contents=conteudo)
-            aba = livro.sheet_by_index(0)
-            linhas = []
-            for r in range(aba.nrows):
-                linha = []
-                for c in range(aba.ncols):
-                    cel = aba.cell(r, c)
-                    if cel.ctype == xlrd.XL_CELL_DATE:
-                        linha.append(xlrd.xldate_as_datetime(cel.value, livro.datemode))
-                    elif cel.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
-                        linha.append(None)
-                    else:
-                        linha.append(cel.value)
-                linhas.append(linha)
-            return linhas
+            abas = []
+            for aba in livro.sheets():
+                linhas = []
+                for r in range(aba.nrows):
+                    linha = []
+                    for c in range(aba.ncols):
+                        cel = aba.cell(r, c)
+                        if cel.ctype == xlrd.XL_CELL_DATE:
+                            linha.append(xlrd.xldate_as_datetime(cel.value, livro.datemode))
+                        elif cel.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                            linha.append(None)
+                        else:
+                            linha.append(cel.value)
+                    linhas.append(linha)
+                abas.append((aba.name, linhas))
+            return abas
         if nome.endswith(".xlsx") or nome.endswith(".xlsm"):
             livro = openpyxl.load_workbook(io.BytesIO(conteudo), read_only=True, data_only=True)
-            aba = livro.worksheets[0]
-            return [list(l) for l in aba.iter_rows(values_only=True)]
+            return [(aba.title, [list(l) for l in aba.iter_rows(values_only=True)]) for aba in livro.worksheets]
     except Exception:
         raise ErroPlanilha("Não foi possível ler o arquivo. Confira se é uma planilha Excel válida (.xlsx ou .xls).")
     raise ErroPlanilha("Formato não aceito. Envie um arquivo Excel (.xlsx ou .xls).")
@@ -48,6 +55,12 @@ def cabecalho(linhas: list[list], linha_cabecalho: int) -> list[str]:
         n = texto(v) or ""
         nomes.append(n if n else f"(coluna {i + 1} sem nome)")
     return nomes
+
+
+def normal(v) -> str:
+    """Nome de coluna comparável: minúsculas, sem acento, sem pontuação e espaços extras."""
+    t = unicodedata.normalize("NFKD", texto(v) or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
 
 
 def vazio(v) -> bool:

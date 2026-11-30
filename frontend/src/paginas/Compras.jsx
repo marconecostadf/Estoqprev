@@ -96,7 +96,7 @@ function Item({ item, executar, ocupado }) {
         <strong>{item.produto_nome}</strong>
         <strong className="qtd">{item.quantidade} un</strong>
       </div>
-      <div className="sutil">Cód. {item.produto_codigo}{item.codigo_barras ? ` · Barras ${item.codigo_barras}` : ''}</div>
+      <div className="sutil">Cód. {item.produto_codigo}{item.codigo_barras ? ` · Barras ${item.codigo_barras}` : ''}{item.categoria ? ` · ${item.categoria}` : ''}</div>
       <div>Compra prevista {real(item.preco_compra)}{item.preco_venda ? ` · Venda ${real(item.preco_venda)}` : ''}</div>
       <div className="destinos">
         {item.destino === 'central'

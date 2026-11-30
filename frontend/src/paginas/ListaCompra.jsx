@@ -67,7 +67,7 @@ export default function ListaCompra() {
                       <strong>{i.produto_nome}</strong>
                       <strong className="qtd">{i.quantidade} un</strong>
                     </div>
-                    <div className="sutil">Cód. {i.produto_codigo}{i.codigo_barras ? ` · Barras ${i.codigo_barras}` : ''}</div>
+                    <div className="sutil">Cód. {i.produto_codigo}{i.codigo_barras ? ` · Barras ${i.codigo_barras}` : ''}{i.categoria ? ` · ${i.categoria}` : ''}</div>
                     <div>Compra {real(i.preco_compra)} · Venda {real(i.preco_venda)}</div>
                     <div className="destinos">
                       {i.destinos.map((d) => (

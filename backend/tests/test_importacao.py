@@ -1,276 +1,176 @@
-import io
+"""Importação dos 3 arquivos do TouchPay: Picklist, Tabela de preços e Produtos a vencer."""
 import json
-from datetime import datetime
+from datetime import date, timedelta
 
-import openpyxl
 import pytest
 
-CAB = ["Cód", "Descrição", "EAN", "Custo", "Preço", "Saldo", "Mínimo", "Validade", "Fornecedor", "NCM", "Grupo"]
-MAPA_MERC = {"codigo": "Cód", "nome": "Descrição", "codigo_barras": "EAN", "preco_compra": "Custo",
-             "preco_venda": "Preço", "estoque_local": "Saldo", "estoque_minimo": "Mínimo", "validade": "Validade"}
-MAPA_PROD = {"codigo": "Cód", "nome": "Descrição", "codigo_barras": "EAN", "preco_venda": "Preço", "preco_compra": "Custo"}
+from app.routers.central import hoje
 
+from . import touchpay
 
-def xlsx(linhas, cabecalho=CAB, titulo=None):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    if titulo:
-        ws.append([titulo])
-    ws.append(cabecalho)
-    for l in linhas:
-        ws.append(l)
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
-
-
-def linha(cod, nome, saldo=5, minimo=10, venda=15.99, custo=9.0, validade=datetime(2027, 1, 31), ean="789000"):
-    return [cod, nome, f"{ean}{cod}", custo, venda, saldo, minimo, validade, "Fornecedor X", "1234", "Bebidas"]
-
-
-async def enviar(client, headers, passo, conteudo, tipo="mercadinho", mapa=MAPA_MERC, mercadinho_id=None,
-                 nome="lista.xlsx", linha_cabecalho=1):
-    dados = {"tipo": tipo, "mapeamento": json.dumps(mapa), "linha_cabecalho": str(linha_cabecalho)}
-    if mercadinho_id:
-        dados["mercadinho_id"] = mercadinho_id
-    return await client.post(f"/api/importacao/{passo}", headers=headers, data=dados,
-                             files={"arquivo": (nome, conteudo, "application/octet-stream")})
+MERIDIAN = "144480 - TESTE MERIDIAN VALPARAISO"
+LAGO = "155555 - TESTE LAGO SUL"
+COCA = (4413, "7894900701517", "TESTE COCA ZERO 2L", "Bebidas")
+NUTELLA = (694, "7898024395232 ", "TESTE NUTELLA 140G", "Doces e Guloseimas")  # código com espaço no fim (vem assim)
 
 
 @pytest.fixture
-async def merc(client, admin):
-    r = await client.post("/api/mercadinhos", headers=admin, json={"nome": "Mercadinho Teste A"})
-    return r.json()["id"]
+async def mercs(client, admin):
+    ids = {}
+    for nome in ("TESTE Meridian", "TESTE Lago"):
+        r = await client.post("/api/mercadinhos", headers=admin, json={"nome": nome})
+        ids[nome] = r.json()["id"]
+    return ids
 
 
-async def importar(client, admin, merc, linhas, **kw):
-    r = await enviar(client, admin, "confirmar", xlsx(linhas), mercadinho_id=merc, **kw)
-    assert r.status_code == 200, r.text
-    return r.json()
+async def enviar(client, h, etapa, tipo, conteudo, nome="arquivo.xlsx", **form):
+    dados = {"tipo": tipo, **{k: (json.dumps(v) if isinstance(v, dict) else v) for k, v in form.items()}}
+    return await client.post(f"/api/importacao/{etapa}", headers=h, data=dados,
+                             files={"arquivo": (nome, conteudo, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
 
 
-async def test_colunas_lista_cabecalho_e_amostra(client, admin):
-    r = await client.post("/api/importacao/colunas", headers=admin, data={"tipo": "mercadinho"},
-                          files={"arquivo": ("a.xlsx", xlsx([linha("1", "Coca")]), "x")})
-    assert r.status_code == 200
-    c = r.json()
-    assert c["colunas"] == CAB
-    assert c["amostra"][0][:2] == ["1", "Coca"]
-    assert c["mapeamento_salvo"] == {}
+def pick(*itens, ponto=MERIDIAN):
+    return touchpay.picklist({ponto: list(itens)})
 
 
-async def test_colunas_extras_sao_ignoradas(client, admin, merc, db):
-    await importar(client, admin, merc, [linha("1", "Coca"), linha("2", "Pipoca")])
-    e = await db.estoque_mercadinho.find_one({"mercadinho_id": merc, "produto_codigo": "1"})
-    assert e["nome"] == "Coca" and e["estoque_local"] == 5 and e["estoque_minimo"] == 10
-    assert e["preco_venda"] == 15.99 and e["preco_compra"] == 9.0 and e["validade"] == "2027-01-31"
-    assert e["codigo_barras"] == "7890001"
-    assert "Fornecedor" not in json.dumps(e, default=str) and "NCM" not in e and "Grupo" not in e
-
-
-async def test_previa_mostra_resumo_sem_gravar(client, admin, merc, db):
-    r = await enviar(client, admin, "previa", xlsx([linha("1", "Coca"), linha("2", "Pipoca")]), mercadinho_id=merc)
-    assert r.status_code == 200
-    assert r.json()["resumo"] == {"atualizados": 0, "novos": 2, "inativados": 0, "reativados": 0, "novos_no_cadastro": 2}
-    assert await db.estoque_mercadinho.count_documents({}) == 0
-    assert await db.produtos.count_documents({}) == 0
-
-
-async def test_tres_regras_da_lista_do_mercadinho(client, admin, merc, db):
-    # 1ª importação: 1, 2 e 3
-    await importar(client, admin, merc, [linha("1", "Coca"), linha("2", "Pipoca"), linha("3", "Água")])
-    # 2ª: 1 continua (muda quantidade e preço), 2 some, 4 é novo
-    novo = [linha("1", "Coca", saldo=2, minimo=12, venda=16.49, custo=9.5), linha("3", "Água"), linha("4", "Suco")]
-    r = await enviar(client, admin, "previa", xlsx(novo), mercadinho_id=merc)
-    assert r.json()["resumo"] == {"atualizados": 2, "novos": 1, "inativados": 1, "reativados": 0, "novos_no_cadastro": 1}
-    res = await importar(client, admin, merc, novo)
-    assert res["resumo"]["inativados"] == 1
-
-    # regra 1: atualiza quantidades e preços
-    e1 = await db.estoque_mercadinho.find_one({"mercadinho_id": merc, "produto_codigo": "1"})
-    assert (e1["estoque_local"], e1["estoque_minimo"], e1["preco_venda"], e1["preco_compra"]) == (2, 12, 16.49, 9.5)
-    # regra 2: novo no mercadinho e no cadastro geral
-    assert await db.estoque_mercadinho.find_one({"mercadinho_id": merc, "produto_codigo": "4", "ativo": True})
-    assert await db.produtos.find_one({"codigo": "4", "nome": "Suco"})
-    # regra 3: inativado só no mercadinho, sem apagar
-    e2 = await db.estoque_mercadinho.find_one({"mercadinho_id": merc, "produto_codigo": "2"})
-    assert e2 is not None and e2["ativo"] is False
-    assert await db.produtos.find_one({"codigo": "2"}), "o cadastro geral não pode ser apagado"
-
-
-async def test_inativar_nao_afeta_outro_mercadinho(client, admin, merc, db):
-    outro = (await client.post("/api/mercadinhos", headers=admin, json={"nome": "Mercadinho Teste B"})).json()["id"]
-    await importar(client, admin, merc, [linha("1", "Coca"), linha("2", "Pipoca")])
-    await importar(client, admin, outro, [linha("1", "Coca"), linha("2", "Pipoca")])
-    await importar(client, admin, merc, [linha("1", "Coca")])
-    assert (await db.estoque_mercadinho.find_one({"mercadinho_id": merc, "produto_codigo": "2"}))["ativo"] is False
-    assert (await db.estoque_mercadinho.find_one({"mercadinho_id": outro, "produto_codigo": "2"}))["ativo"] is True
-
-
-async def test_produto_que_volta_e_reativado(client, admin, merc, db):
-    await importar(client, admin, merc, [linha("1", "Coca"), linha("2", "Pipoca")])
-    await importar(client, admin, merc, [linha("1", "Coca")])
-    r = await enviar(client, admin, "previa", xlsx([linha("1", "Coca"), linha("2", "Pipoca", saldo=7)]), mercadinho_id=merc)
-    assert r.json()["resumo"]["reativados"] == 1 and r.json()["resumo"]["atualizados"] == 2
-    await importar(client, admin, merc, [linha("1", "Coca"), linha("2", "Pipoca", saldo=7)])
-    e2 = await db.estoque_mercadinho.find_one({"mercadinho_id": merc, "produto_codigo": "2"})
-    assert e2["ativo"] is True and e2["estoque_local"] == 7
-    assert await db.estoque_mercadinho.count_documents({"mercadinho_id": merc, "produto_codigo": "2"}) == 1
-
-
-async def test_grava_data_e_hora_da_importacao_por_mercadinho(client, admin, merc, db):
-    res = await importar(client, admin, merc, [linha("1", "Coca")])
-    imp = await db.importacoes.find_one({"_id": res["id"]})
-    assert imp["mercadinho_id"] == merc and imp["data"] and imp["funcionario_nome"] == "Admin Teste"
-    assert imp["is_test"] is True
-    m = await db.mercadinhos.find_one({"_id": merc})
-    assert m["ultima_importacao_em"] == imp["data"]
-    h = (await client.get("/api/importacao/historico", headers=admin, params={"mercadinho_id": merc})).json()
-    assert len(h) == 1 and h[0]["resumo"]["novos"] == 1
-    assert await db.auditoria.find_one({"acao": "importacao_confirmada"})
-
-
-async def test_mapeamento_fica_salvo_para_o_proximo_upload(client, admin, merc):
-    await importar(client, admin, merc, [linha("1", "Coca")])
-    r = await client.post("/api/importacao/colunas", headers=admin, data={"tipo": "mercadinho"},
-                          files={"arquivo": ("a.xlsx", xlsx([linha("1", "Coca")]), "x")})
-    assert r.json()["mapeamento_salvo"] == MAPA_MERC
-    r = await client.post("/api/importacao/colunas", headers=admin, data={"tipo": "produtos"},
-                          files={"arquivo": ("a.xlsx", xlsx([linha("1", "Coca")]), "x")})
-    assert r.json()["mapeamento_salvo"] == {}, "cada tipo de planilha tem o seu mapeamento"
-
-
-async def test_cabecalho_em_outra_linha(client, admin, merc, db):
-    conteudo = xlsx([linha("1", "Coca")], titulo="Relatório de estoque")
-    r = await enviar(client, admin, "confirmar", conteudo, mercadinho_id=merc, linha_cabecalho=2)
-    assert r.status_code == 200, r.text
-    assert await db.estoque_mercadinho.count_documents({}) == 1
-
-
-async def test_coluna_faltando_mostra_mensagem_clara(client, admin, merc, db):
-    sem_minimo = [c for c in CAB if c != "Mínimo"]
-    conteudo = xlsx([["1", "Coca", "789", 9, 15.99, 5, None, "x", "y", "z"]], cabecalho=sem_minimo)
-    r = await enviar(client, admin, "previa", conteudo, mercadinho_id=merc)
-    assert r.json()["ok"] is False
-    assert r.json()["erros"] == ['Coluna faltando: "Mínimo" (usada para "Estoque mínimo") não existe neste arquivo.']
-    r = await enviar(client, admin, "confirmar", conteudo, mercadinho_id=merc)
-    assert r.status_code == 422
-    assert r.json()["detail"]["mensagem"] == "A planilha tem erros. Nada foi importado."
-    assert await db.estoque_mercadinho.count_documents({}) == 0
-
-
-async def test_campo_obrigatorio_sem_coluna(client, admin, merc):
-    mapa = {k: v for k, v in MAPA_MERC.items() if k != "preco_venda"}
-    r = await enviar(client, admin, "previa", xlsx([linha("1", "Coca")]), mercadinho_id=merc, mapa=mapa)
-    assert 'O campo "Preço de venda" é obrigatório: escolha a coluna correspondente.' in r.json()["erros"]
-
-
-async def test_valor_invalido_mostra_linha_e_coluna_e_nao_grava_nada(client, admin, merc, db):
-    linhas = [linha("1", "Coca"), linha("2", "Pipoca", venda="abc"), linha("3", "Água", saldo="muito"),
-              linha("4", "Suco", validade="31/02/2027"), linha("5", "", saldo=1)]
-    r = await enviar(client, admin, "previa", xlsx(linhas), mercadinho_id=merc)
-    erros = r.json()["erros"]
-    assert 'Linha 3: valor inválido em "Preço" (Preço de venda): "abc".' in erros
-    assert 'Linha 4: valor inválido em "Saldo" (Estoque local): "muito".' in erros
-    assert 'Linha 5: valor inválido em "Validade" (Data de validade): "31/02/2027".' in erros
-    assert 'Linha 6: "Descrição" (Nome) está vazio.' in erros
-    r = await enviar(client, admin, "confirmar", xlsx(linhas), mercadinho_id=merc)
-    assert r.status_code == 422
-    assert await db.estoque_mercadinho.count_documents({}) == 0 and await db.produtos.count_documents({}) == 0
-
-
-async def test_codigo_repetido_no_arquivo(client, admin, merc):
-    r = await enviar(client, admin, "previa", xlsx([linha("1", "Coca"), linha("1", "Coca 2")]), mercadinho_id=merc)
-    assert "Linha 3: código 1 repetido (já aparece na linha 2)." in r.json()["erros"]
-
-
-async def test_valores_em_formato_brasileiro_e_codigo_numerico(client, admin, merc, db):
-    await importar(client, admin, merc, [[123.0, "Coca", 7891234567895, "R$ 9,50", "1.015,99", "3", 10, "15/03/2027", "", "", ""]])
-    e = await db.estoque_mercadinho.find_one({"produto_codigo": "123"})
-    assert e["preco_compra"] == 9.5 and e["preco_venda"] == 1015.99 and e["estoque_local"] == 3
-    assert e["codigo_barras"] == "7891234567895" and e["validade"] == "2027-03-15"
-
-
-async def test_sem_mercadinho_e_arquivo_invalido(client, admin, merc):
-    r = await enviar(client, admin, "previa", xlsx([linha("1", "Coca")]))
-    assert r.status_code == 422 and r.json()["detail"] == "Escolha o mercadinho desta planilha."
-    r = await enviar(client, admin, "previa", b"isto nao e excel", mercadinho_id=merc)
-    assert r.status_code == 422 and "Não foi possível ler o arquivo" in r.json()["detail"]
-    r = await enviar(client, admin, "previa", b"a;b;c", mercadinho_id=merc, nome="lista.csv")
-    assert r.status_code == 422 and "Formato não aceito" in r.json()["detail"]
-
-
-async def test_importacao_do_cadastro_de_produtos(client, admin, db):
-    linhas = [linha("1", "Coca", custo=None), linha("2", "Pipoca")]
-    r = await enviar(client, admin, "previa", xlsx(linhas), tipo="produtos", mapa=MAPA_PROD)
-    assert r.json()["resumo"]["novos"] == 2
-    r = await enviar(client, admin, "confirmar", xlsx(linhas), tipo="produtos", mapa=MAPA_PROD)
-    assert r.status_code == 200, r.text
-    p1 = await db.produtos.find_one({"codigo": "1"})
-    assert p1["nome"] == "Coca" and p1["preco_venda"] == 15.99 and p1["preco_compra"] is None
-    assert p1["codigo_barras"] == "7890001" and p1["is_test"] is True
-    assert await db.estoque_mercadinho.count_documents({}) == 0, "cadastro de produtos não mexe nos mercadinhos"
-    # reimportação: atualiza o existente e acrescenta o novo, nada é apagado
-    r = await enviar(client, admin, "confirmar", xlsx([linha("1", "Coca Cola", venda=16.0), linha("3", "Água")]),
-                     tipo="produtos", mapa=MAPA_PROD)
-    assert r.json()["resumo"]["atualizados"] == 1 and r.json()["resumo"]["novos"] == 1
-    assert (await db.produtos.find_one({"codigo": "1"}))["nome"] == "Coca Cola"
-    assert await db.produtos.count_documents({}) == 3
-
-
-async def test_lista_do_mercadinho_nao_duplica_produto_do_cadastro(client, admin, merc, db):
-    await enviar(client, admin, "confirmar", xlsx([linha("1", "Coca")]), tipo="produtos", mapa=MAPA_PROD)
-    await importar(client, admin, merc, [linha("1", "Coca"), linha("9", "Novo")])
-    assert await db.produtos.count_documents({"codigo": "1"}) == 1
-    assert await db.produtos.find_one({"codigo": "9"})
-
-
-async def test_importacao_exige_permissao(client, criar_funcionario, merc):
-    _, token = await criar_funcionario("comprador")
-    r = await enviar(client, token, "previa", xlsx([linha("1", "Coca")]), mercadinho_id=merc)
-    assert r.status_code == 403
-    r = await client.get("/api/importacao/historico", headers=token)
+async def test_sem_permissao(client, criar_funcionario):
+    _, h = await criar_funcionario("comprador")
+    r = await enviar(client, h, "previa", "picklist", pick((*COCA, 0, 3)))
     assert r.status_code == 403
 
 
+async def test_tipos_dizem_de_onde_extrair(client, admin):
+    t = (await client.get("/api/importacao/tipos", headers=admin)).json()
+    assert t["picklist"]["onde"] == "TouchPay › Estoque › Picklist"
+    assert t["precos"]["onde"] == "TouchPay › Vendas › Tabela de preço"
+    assert t["validades"]["onde"] == "TouchPay › Estoque › Relatórios operacionais › Produtos a vencer"
 
 
-async def test_arquivo_xls_antigo(client, admin, merc, db):
-    xlwt = pytest.importorskip("xlwt")
-    wb = xlwt.Workbook()
-    ws = wb.add_sheet("Plan1")
-    estilo_data = xlwt.easyxf(num_format_str="DD/MM/YYYY")
-    for c, v in enumerate(CAB):
-        ws.write(0, c, v)
-    for c, v in enumerate(linha("1", "Coca")):
-        ws.write(1, c, v, estilo_data) if isinstance(v, datetime) else ws.write(1, c, v)
-    buf = io.BytesIO()
-    wb.save(buf)
-    r = await enviar(client, admin, "confirmar", buf.getvalue(), mercadinho_id=merc, nome="lista.xls")
+async def test_picklist_pede_para_ligar_o_ponto_e_depois_reconhece_sozinho(client, admin, mercs, db):
+    arq = pick((*COCA, 0, 3), (*NUTELLA, 2, 6))
+    r = (await enviar(client, admin, "previa", "picklist", arq)).json()
+    assert r["ok"] is False and "144480 - TESTE MERIDIAN VALPARAISO" in r["erros"][0]
+    assert r["pontos"] == [{"codigo": "144480", "nome": "TESTE MERIDIAN VALPARAISO", "mercadinho_id": None,
+                            "mercadinho_nome": None, "produtos": 2}]
+    vinc = {"144480": mercs["TESTE Meridian"]}
+    r = (await enviar(client, admin, "previa", "picklist", arq, vinculos=vinc)).json()
+    assert r["ok"] is True
+    assert r["pontos"][0]["resumo"] == {"produtos": 2, "novos_no_cadastro": 2, "unidades": 7, "com_necessidade": 2, "sairam": 0}
+    assert await db.estoque_mercadinho.count_documents({}) == 0  # prévia não grava
+    r = await enviar(client, admin, "confirmar", "picklist", arq, vinculos=vinc)
     assert r.status_code == 200, r.text
-    e = await db.estoque_mercadinho.find_one({"produto_codigo": "1"})
-    assert e["validade"] == "2027-01-31" and e["preco_venda"] == 15.99
+    m = await db.mercadinhos.find_one({"_id": mercs["TESTE Meridian"]})
+    assert m["codigo_touchpay"] == "144480" and m["ultima_importacao_em"] and m["data_picklist"]
+    e = await db.estoque_mercadinho.find_one({"produto_codigo": "7898024395232"})
+    assert e["quantidade_pedida"] == 4 and e["estoque_local"] == 2 and e["estoque_desejado"] == 6
+    assert e["categoria"] == "Doces e Guloseimas" and e["touchpay_id"] == "694" and e["is_test"] is True
+    p = await db.produtos.find_one({"codigo": "7894900701517"})
+    assert p["nome"] == "TESTE COCA ZERO 2L" and "preco_venda" not in p  # preço é de cada mercadinho
+    aud = await db.auditoria.find_one({"acao": "importacao_confirmada"})
+    assert aud["detalhes"]["tipo"] == "Picklist" and aud["detalhes"]["mercadinho"] == "TESTE Meridian"
+    # da segunda vez, o ponto já está ligado
+    r = (await enviar(client, admin, "previa", "picklist", pick((*COCA, 1, 3)))).json()
+    assert r["ok"] and r["pontos"][0]["mercadinho_nome"] == "TESTE Meridian" and r["pontos"][0]["resumo"]["sairam"] == 1
 
 
-async def test_lista_de_mercadinhos_para_quem_so_importa(client, admin, criar_funcionario, merc):
-    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["importacao"]})
-    _, token = await criar_funcionario("operador_mercadinho")
-    r = await client.get("/api/importacao/mercadinhos", headers=token)
-    assert r.status_code == 200 and [m["nome"] for m in r.json()] == ["Mercadinho Teste A"]
-    assert (await client.get("/api/mercadinhos", headers=token)).status_code == 403
+async def test_novo_picklist_substitui_o_anterior(client, admin, mercs, db):
+    vinc = {"144480": mercs["TESTE Meridian"]}
+    await enviar(client, admin, "confirmar", "picklist", pick((*COCA, 0, 3), (*NUTELLA, 2, 6)), vinculos=vinc)
+    await enviar(client, admin, "confirmar", "picklist", pick((*COCA, 1, 3)))
+    nut = await db.estoque_mercadinho.find_one({"produto_codigo": "7898024395232"})
+    assert nut["ativo"] is False and nut["quantidade_pedida"] == 0
+    assert (await db.estoque_mercadinho.find_one({"produto_codigo": "7894900701517"}))["quantidade_pedida"] == 2
 
 
-async def test_estoque_negativo_e_considerado_zerado(client, admin, merc, db):
-    await importar(client, admin, merc, [linha("1", "Coca", saldo=-3), linha("2", "Pipoca", saldo="-1,5")])
-    for cod in ("1", "2"):
-        e = await db.estoque_mercadinho.find_one({"produto_codigo": cod})
-        assert e["estoque_local"] == 0
+async def test_picklist_com_dois_pontos_ignora_o_consolidado(client, admin, mercs, db):
+    await client.put(f"/api/mercadinhos/{mercs['TESTE Meridian']}", headers=admin, json={"codigo_touchpay": "144480"})
+    await client.put(f"/api/mercadinhos/{mercs['TESTE Lago']}", headers=admin, json={"codigo_touchpay": "155555"})
+    arq = touchpay.picklist({MERIDIAN: [(*COCA, 0, 3)], LAGO: [(*COCA, 1, 6)]})
+    r = await enviar(client, admin, "confirmar", "picklist", arq)
+    assert [p["mercadinho_nome"] for p in r.json()["pontos"]] == ["TESTE Meridian", "TESTE Lago"]
+    q = {e["mercadinho_id"]: e["quantidade_pedida"] async for e in db.estoque_mercadinho.find()}
+    assert q == {mercs["TESTE Meridian"]: 3, mercs["TESTE Lago"]: 5}
+    assert await db.importacoes.count_documents({"tipo": "picklist"}) == 2
 
 
-async def test_lista_do_mercadinho_nao_altera_precos_do_cadastro_geral(client, admin, merc, db):
-    await enviar(client, admin, "confirmar", xlsx([linha("1", "Coca", venda=5.99, custo=3.0)]), tipo="produtos", mapa=MAPA_PROD)
-    await importar(client, admin, merc, [linha("1", "Coca", venda=7.49, custo=3.5)])
-    p = await db.produtos.find_one({"codigo": "1"})
-    assert (p["preco_venda"], p["preco_compra"]) == (5.99, 3.0)
-    e = await db.estoque_mercadinho.find_one({"mercadinho_id": merc, "produto_codigo": "1"})
-    assert (e["preco_venda"], e["preco_compra"]) == (7.49, 3.5)
+async def test_arquivo_errado_e_valor_invalido(client, admin, mercs):
+    r = (await enviar(client, admin, "previa", "precos", pick((*COCA, 0, 3)))).json()
+    assert r["ok"] is False and 'não parece ser "Tabela de preços"' in r["erros"][0] and "Preço" in r["erros"][0]
+    arq = touchpay.precos([("789", "TESTE X", "Bebidas", "abc")])
+    r = (await enviar(client, admin, "previa", "precos", arq, mercadinho_id=mercs["TESTE Lago"])).json()
+    assert r["ok"] is False and 'linha 2: valor inválido em "Preço"' in r["erros"][0]
+    r = await enviar(client, admin, "confirmar", "precos", arq, mercadinho_id=mercs["TESTE Lago"])
+    assert r.status_code == 422 and "Nada foi importado" in r.json()["detail"]["mensagem"]
+
+
+async def test_tabela_de_precos_e_de_cada_mercadinho(client, admin, mercs, db):
+    r = (await enviar(client, admin, "previa", "precos", touchpay.precos([("7894900701517", "TESTE COCA", "Bebidas", 12.0)]))).json()
+    assert r["ok"] is False and "Escolha de qual mercadinho" in r["erros"][0]
+    for nome, preco in (("TESTE Meridian", 12.0), ("TESTE Lago", 13.5)):
+        arq = touchpay.precos([("7894900701517", "TESTE COCA", "Bebidas", preco), ("7898024395232 ", "TESTE NUTELLA", "Doces", 25.9)])
+        r = await enviar(client, admin, "confirmar", "precos", arq, mercadinho_id=mercs[nome])
+        assert r.status_code == 200, r.text
+    precos = {(p["mercadinho_id"], p["produto_codigo"]): p["preco_venda"] async for p in db.precos_mercadinho.find()}
+    assert precos[(mercs["TESTE Meridian"], "7894900701517")] == 12.0
+    assert precos[(mercs["TESTE Lago"], "7894900701517")] == 13.5
+    assert (mercs["TESTE Lago"], "7898024395232") in precos  # espaço no fim do código é removido
+    # nova tabela substitui a anterior daquele mercadinho
+    await enviar(client, admin, "confirmar", "precos", touchpay.precos([("7894900701517", "TESTE COCA", "Bebidas", 14.0)]),
+                 mercadinho_id=mercs["TESTE Lago"])
+    assert await db.precos_mercadinho.count_documents({"mercadinho_id": mercs["TESTE Lago"]}) == 1
+    assert await db.precos_mercadinho.count_documents({"mercadinho_id": mercs["TESTE Meridian"]}) == 2
+    assert (await db.mercadinhos.find_one({"_id": mercs["TESTE Lago"]}))["ultima_tabela_precos_em"]
+
+
+async def test_produtos_a_vencer(client, admin, mercs, db):
+    await client.put(f"/api/mercadinhos/{mercs['TESTE Meridian']}", headers=admin, json={"codigo_touchpay": "144480"})
+    d = lambda n: hoje() + timedelta(days=n)  # noqa: E731
+    arq = touchpay.validades([(MERIDIAN, 4413, "7894900701517", "TESTE COCA", "Bebidas", 3, d(-2)),
+                              (MERIDIAN, 694, "7898024395232", "TESTE NUTELLA", "Doces", 6, d(10)),
+                              (MERIDIAN, 694, "7898024395232", "TESTE NUTELLA", "Doces", 2, d(200))])
+    r = (await enviar(client, admin, "previa", "validades", arq)).json()
+    assert r["ok"], r
+    assert r["pontos"][0]["resumo"] == {"produtos": 2, "novos_no_cadastro": 2, "linhas": 3, "vencidos": 1, "vencendo": 1}
+    await enviar(client, admin, "confirmar", "validades", arq)
+    vals = [v async for v in db.validades_mercadinho.find().sort("validade", 1)]
+    assert [v["quantidade"] for v in vals] == [3, 6, 2] and vals[0]["validade"] == d(-2).isoformat()
+    assert all(v["mercadinho_id"] == mercs["TESTE Meridian"] for v in vals)
+
+
+async def test_lista_de_compra_usa_picklist_e_tabela_de_precos(client, admin, mercs, db):
+    vinc = {"144480": mercs["TESTE Meridian"]}
+    await enviar(client, admin, "confirmar", "picklist", pick((*COCA, 0, 3), (*NUTELLA, 6, 6)), vinculos=vinc)
+    await enviar(client, admin, "confirmar", "precos", touchpay.precos([("7894900701517", "TESTE COCA", "Bebidas", 12.0)]),
+                 mercadinho_id=mercs["TESTE Meridian"])
+    res = (await client.post("/api/lista-compra/gerar", headers=admin)).json()
+    assert len(res["itens_compra"]) == 1  # Nutella: quantidade 0 no picklist
+    item = res["itens_compra"][0]
+    assert item["produto_codigo"] == "7894900701517" and item["quantidade"] == 3
+    assert item["preco_venda"] == 12.0 and item["preco_compra"] == 7.2  # 12 / 100 * 60
+
+
+async def test_codigo_touchpay_no_cadastro_de_mercadinho(client, admin, mercs):
+    r = await client.put(f"/api/mercadinhos/{mercs['TESTE Meridian']}", headers=admin, json={"codigo_touchpay": "144480"})
+    assert r.json()["codigo_touchpay"] == "144480"
+    r = await client.put(f"/api/mercadinhos/{mercs['TESTE Lago']}", headers=admin, json={"codigo_touchpay": "144480"})
+    assert r.status_code == 409
+    r = await client.put(f"/api/mercadinhos/{mercs['TESTE Lago']}", headers=admin, json={"codigo_touchpay": "abc"})
+    assert r.status_code == 422
+    r = await client.post("/api/importacao/previa", headers=admin, data={"tipo": "picklist", "vinculos": "{}"},
+                          files={"arquivo": ("x.xlsx", pick((*COCA, 0, 3), ponto=MERIDIAN), "application/octet-stream")})
+    assert r.json()["pontos"][0]["mercadinho_nome"] == "TESTE Meridian"
+    lista = (await client.get("/api/importacao/mercadinhos", headers=admin)).json()
+    assert {m["nome"]: m.get("codigo_touchpay") for m in lista}["TESTE Meridian"] == "144480"
+
+
+async def test_nao_liga_mercadinho_que_ja_tem_outro_ponto(client, admin, mercs):
+    await client.put(f"/api/mercadinhos/{mercs['TESTE Lago']}", headers=admin, json={"codigo_touchpay": "155555"})
+    r = (await enviar(client, admin, "previa", "picklist", pick((*COCA, 0, 3)), vinculos={"144480": mercs["TESTE Lago"]})).json()
+    assert r["ok"] is False and "já está ligado ao ponto 155555" in r["erros"][0]
+
+
+def test_ponto_de_venda():
+    from app.routers.importacao import ponto_de_venda
+    assert ponto_de_venda("144480 - MERIDIAN VALPARAISO 26069") == {"codigo": "144480", "nome": "MERIDIAN VALPARAISO 26069"}
+    assert ponto_de_venda(None) is None
+    assert date  # noqa
