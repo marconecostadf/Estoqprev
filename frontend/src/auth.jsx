@@ -25,7 +25,7 @@ export function AuthProvider({ children }) {
     setUsuario(r.usuario)
   }
 
-  const pode = (perm) => !!usuario && usuario.permissoes.includes(perm)
+  const pode = (perm) => !!usuario && (Array.isArray(perm) ? perm.some((x) => usuario.permissoes.includes(x)) : usuario.permissoes.includes(perm))
 
   return <Ctx.Provider value={{ usuario, carregando, entrar, sair, pode }}>{children}</Ctx.Provider>
 }

@@ -20,7 +20,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from .. import midias
+from .. import midias, rostos
 from ..auditoria import registrar
 from ..calculos import valor
 from ..db import get_db, marca_teste
@@ -118,6 +118,10 @@ async def preco_venda(mercadinho_id: str, codigo: str) -> tuple[float | None, st
     return ((pr or {}).get("preco_venda") or prod.get("preco_venda")), nome
 
 
+async def saldo_pendente(pessoa_id: str) -> float:
+    return round(sum([o.get("saldo", 0) async for o in get_db().orcamentos.find({"pessoa_id": pessoa_id, "situacao": "pendente"})]), 2)
+
+
 # ---------- pessoas ----------
 
 @router.get("/pessoas")
@@ -133,10 +137,32 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None, _: 
     pessoas = []
     async for p in db.pessoas.find(filtro).sort("criado_em", -1).limit(200):
         d = _pessoa_saida(p)
-        d["saldo_pendente"] = round(sum(o.get("saldo", 0) async for o in db.orcamentos.find({"pessoa_id": p["_id"], "situacao": "pendente"})), 2)
+        d["saldo_pendente"] = await saldo_pendente(p["_id"])
         pessoas.append(d)
     mercs = [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1)]
     return {"pessoas": pessoas, "mercadinhos": mercs}
+
+
+@router.post("/pessoas/comparar")
+async def comparar(mercadinho_id: str = Form(...), foto: UploadFile = File(...), _: dict = Depends(pode)):
+    """Antes de cadastrar: as pessoas do mercadinho para comparar lado a lado (quem deve primeiro) e, se houver
+    licença do reconhecimento automático, a semelhança de cada uma."""
+    db = get_db()
+    candidatos = []
+    async for p in db.pessoas.find({"mercadinho_id": mercadinho_id, "foto_id": {"$ne": None}}).sort("criado_em", -1).limit(60):
+        saldo = await saldo_pendente(p["_id"])
+        candidatos.append({**_pessoa_saida(p), "saldo_pendente": saldo, "semelhanca": None, "_foto": p["foto_id"]})
+    automatico = rostos.disponivel()
+    if automatico and candidatos:
+        nova = await foto.read(midias.LIMITES["foto"] + 1)
+        outras = [(c["id"], (await midias.ler(c["_foto"]))[0]) for c in candidatos]
+        sem = await rostos.comparar(nova, outras)
+        for c in candidatos:
+            c["semelhanca"] = sem.get(c["id"])
+    for c in candidatos:
+        c.pop("_foto")
+    candidatos.sort(key=lambda c: (-(c["semelhanca"] or 0), -c["saldo_pendente"]))
+    return {"automatico": automatico, "candidatos": candidatos}
 
 
 @router.post("/pessoas", status_code=201)

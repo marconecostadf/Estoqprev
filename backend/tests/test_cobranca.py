@@ -231,3 +231,35 @@ async def test_permissoes(client, admin, base, criar_funcionario, db):
     assert (await client.get("/api/pessoas", headers=h)).status_code == 200  # vê a foto para cobrar
     r = await client.post("/api/pessoas", headers=h, data={"mercadinho_id": "P"}, files={"foto": ("c.png", PNG, "image/png")})
     assert r.status_code == 403
+
+
+async def test_sindico_no_cadastro_do_mercadinho(client, admin, db):
+    r = await client.post("/api/mercadinhos", headers=admin, json={"nome": "TESTE Lago", "sindico_nome": "Ana", "sindico_telefone": "(61) 98888-7777"})
+    assert r.status_code == 201 and r.json()["sindico_telefone"] == "5561988887777"
+    r = await client.put(f"/api/mercadinhos/{r.json()['id']}", headers=admin, json={"sindico_telefone": "123"})
+    assert r.status_code == 422
+
+
+async def test_comparar_foto_lado_a_lado_e_automatico(client, admin, base, asaas_simulado, monkeypatch):
+    from app import rostos
+    devendo = await nova_pessoa(client, admin, nome="Devendo")
+    await orcamento_fechado(client, admin, devendo["id"], [{"produto_codigo": "2001", "quantidade": 1}])
+    outra = await nova_pessoa(client, admin, nome="Outra")
+    r = await client.post("/api/pessoas/comparar", headers=admin, data={"mercadinho_id": "P"}, files={"foto": ("n.png", PNG, "image/png")})
+    d = r.json()
+    assert d["automatico"] is False  # sem licença: só lado a lado
+    assert [c["nome"] for c in d["candidatos"]] == ["Devendo", "Outra"]  # quem deve primeiro
+    monkeypatch.setattr(rostos, "disponivel", lambda: True)
+
+    async def comparar(foto, outras):
+        return {pid: (91.5 if pid == outra["id"] else 12.0) for pid, _ in outras}
+    monkeypatch.setattr(rostos, "comparar", comparar)
+    d = (await client.post("/api/pessoas/comparar", headers=admin, data={"mercadinho_id": "P"}, files={"foto": ("n.png", PNG, "image/png")})).json()
+    assert d["automatico"] is True and d["candidatos"][0]["nome"] == "Outra" and d["candidatos"][0]["semelhanca"] == 91.5
+
+
+async def test_lista_de_pessoas_com_saldo(client, admin, base, asaas_simulado):
+    p = await nova_pessoa(client, admin, nome="Carlos", apartamento="B-203")
+    await orcamento_fechado(client, admin, p["id"], [{"produto_codigo": "2001", "quantidade": 2}])
+    d = (await client.get("/api/pessoas?busca=b-203", headers=admin)).json()
+    assert [(x["nome"], x["saldo_pendente"]) for x in d["pessoas"]] == [("Carlos", 11.0)]
