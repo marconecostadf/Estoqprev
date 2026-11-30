@@ -195,6 +195,89 @@ function Exclusoes({ produtos, aoMudar }) {
   )
 }
 
+function Validades({ mercadinhos }) {
+  const [arquivo, setArquivo] = useState(null)
+  const [vinculos, setVinculos] = useState({})
+  const [previa, setPrevia] = useState(null)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const campo = useRef(null)
+
+  function formulario() {
+    const f = new FormData()
+    f.append('arquivo', arquivo)
+    f.append('vinculos', JSON.stringify(vinculos))
+    return f
+  }
+  async function conferir() {
+    setErro(''); setOk(''); setPrevia(null)
+    setOcupado(true)
+    try { setPrevia(await api('/planograma/validade/previa', { metodo: 'POST', formulario: formulario() })) }
+    catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+  async function confirmar() {
+    setErro(''); setOcupado(true)
+    try {
+      const r = await api('/planograma/validade/confirmar', { metodo: 'POST', formulario: formulario() })
+      setOk(`Validades atualizadas: ${r.pontos.map((p) => `${p.mercadinho_nome} (${p.resumo.atualizados} produtos)`).join('; ')}.`)
+      setPrevia(null); setArquivo(null); setVinculos({})
+      if (campo.current) campo.current.value = ''
+    } catch (e) { setErro(e.erros?.length ? `${e.message} ${e.erros.join(' ')}` : e.message) } finally { setOcupado(false) }
+  }
+
+  const semMercadinho = (previa?.pontos || []).filter((p) => !p.mercadinho_id)
+  return (
+    <div className="cartao" data-testid="validades-planograma">
+      <h3>Datas de validade</h3>
+      <p className="onde">No TouchPay: <strong>Estoque › Relatórios operacionais › Produtos a vencer</strong></p>
+      <p className="sutil">Um arquivo só com todos os mercadinhos. O app separa pelo ponto de venda e troca a validade da lista
+        de cada mercadinho que veio no arquivo. Pode enviar quando quiser.</p>
+      <label htmlFor="val-arq">Arquivo de validade (.xlsx)</label>
+      <input id="val-arq" ref={campo} type="file" accept=".xlsx,.xls"
+        onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setErro(''); setOk('') }} />
+      <Aviso erro={erro} ok={ok} />
+      {previa && semMercadinho.length > 0 && (
+        <div className="ligar-ponto">
+          {semMercadinho.map((p) => (
+            <div key={p.codigo}>
+              <label htmlFor={`val-ponto-${p.codigo}`}>Ponto {p.codigo} - {p.nome} é qual mercadinho?</label>
+              <select id={`val-ponto-${p.codigo}`} value={vinculos[p.codigo] || ''}
+                onChange={(e) => setVinculos({ ...vinculos, [p.codigo]: e.target.value })}>
+                <option value="">Escolha…</option>
+                {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+              </select>
+            </div>
+          ))}
+          <p className="sutil">Só na primeira vez: depois o app reconhece o ponto sozinho.</p>
+        </div>
+      )}
+      {previa && !previa.ok && semMercadinho.length === 0 && (
+        <ul className="erros" role="alert">{previa.erros.map((x) => <li key={x}>{x}</li>)}</ul>
+      )}
+      {previa?.ok && (
+        <ul className="mini resumo-importacao" data-testid="previa-validades">
+          {previa.pontos.map((p) => (
+            <li key={p.codigo}>
+              <strong>{p.mercadinho_nome}</strong>: {p.resumo.atualizados} com validade, {p.resumo.sem_validade} ficam sem validade,
+              {' '}{p.resumo.vencidos} vencidos e {p.resumo.vencendo} vencendo.
+              <ListaProdutos titulo="Fora da lista do mercadinho (ignorados)" itens={p.resumo.fora_da_lista} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="acoes">
+        {previa?.ok
+          ? <>
+            <button onClick={confirmar} disabled={ocupado}>Confirmar validades</button>
+            <button className="secundario" onClick={() => setPrevia(null)}>Voltar</button>
+          </>
+          : <button onClick={conferir} disabled={ocupado || !arquivo}>{ocupado ? 'Lendo…' : 'Conferir validades'}</button>}
+      </div>
+    </div>
+  )
+}
+
 export default function Planograma() {
   const [rodada, setRodada] = useState(null)
   const [central, setCentral] = useState([])
@@ -214,6 +297,7 @@ export default function Planograma() {
         <Enviar rodada={rodada} aoEnviar={carregar} />
         <Rodada rodada={rodada} aoMudar={carregar} />
         <Exclusoes produtos={central} aoMudar={carregar} />
+        <Validades mercadinhos={rodada?.mercadinhos || []} />
       </div>
     </section>
   )

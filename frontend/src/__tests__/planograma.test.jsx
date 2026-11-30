@@ -78,3 +78,25 @@ test('exclusão no central só com confirmação, avisando quem tem saldo', asyn
   expect(await within(ex).findByRole('status')).toHaveTextContent('2 excluídos do estoque central. Retire do central o saldo de: TESTE COCA (4 un).')
   expect(chamadas.find((c) => c.caminho === '/planograma/central/excluir').corpo).toEqual({ codigos: ['1', '2'] })
 })
+
+test('validade: arquivo único, liga o ponto na primeira vez e mostra o resumo por mercadinho', async () => {
+  const RES = { atualizados: 200, sem_validade: 10, vencidos: 3, vencendo: 29, fora_da_lista: [{ codigo: '9', nome: 'TESTE PIPOCA' }] }
+  const chamadas = backend({
+    'POST /planograma/validade/previa': (c) => (JSON.parse(c.vinculos)['144480']
+      ? [200, { ok: true, erros: [], pontos: [{ codigo: '144480', nome: 'MERIDIAN', mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RES }] }]
+      : [200, { ok: false, erros: ['não está ligado'], pontos: [{ codigo: '144480', nome: 'MERIDIAN', mercadinho_id: null }] }]),
+    'POST /planograma/validade/confirmar': () => [200, { pontos: [{ codigo: '144480', mercadinho_nome: 'Meridian', resumo: { ...RES, fora_da_lista: 1 } }] }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  const q = await screen.findByTestId('validades-planograma')
+  expect(q).toHaveTextContent('No TouchPay: Estoque › Relatórios operacionais › Produtos a vencer')
+  await userEvent.upload(within(q).getByLabelText('Arquivo de validade (.xlsx)'), arquivo())
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
+  await userEvent.selectOptions(await within(q).findByLabelText('Ponto 144480 - MERIDIAN é qual mercadinho?'), 'm1')
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
+  expect(await within(q).findByTestId('previa-validades')).toHaveTextContent('Meridian: 200 com validade, 10 ficam sem validade, 3 vencidos e 29 vencendo.')
+  expect(q).toHaveTextContent('Fora da lista do mercadinho (ignorados) (1)')
+  await userEvent.click(within(q).getByRole('button', { name: 'Confirmar validades' }))
+  expect(await within(q).findByRole('status')).toHaveTextContent('Validades atualizadas: Meridian (200 produtos).')
+  expect(JSON.parse(chamadas.find((c) => c.caminho === '/planograma/validade/confirmar').corpo.vinculos)).toEqual({ 144480: 'm1' })
+})

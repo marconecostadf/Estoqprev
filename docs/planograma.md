@@ -22,6 +22,18 @@
 - Um mercadinho que já enviou aparece bloqueado na escolha até a rodada terminar.
 - A importação antiga dos 3 arquivos do TouchPay continua como está. Ela será reescrita ou retirada depois.
 
+## Datas de validade (mesma tela)
+- Quadro **Datas de validade**. O arquivo é o **Produtos a vencer** do TouchPay (**Estoque › Relatórios operacionais › Produtos a vencer**).
+- **Um arquivo só com todos os mercadinhos.** O app separa as linhas pela coluna "Estoque" (ponto de venda).
+- Na primeira vez, o app pergunta qual mercadinho é cada ponto. Depois ele reconhece sozinho, e é a mesma ligação usada em "Importar do TouchPay".
+- **Para cada mercadinho que veio no arquivo**, a validade da lista é trocada:
+  - o produto da lista que veio no arquivo recebe a data do arquivo;
+  - o produto da lista que não veio fica **sem validade**;
+  - o produto do arquivo que não está na lista é **ignorado** e aparece na prévia para você conferir.
+- Um mercadinho que não veio no arquivo não é alterado.
+- A prévia mostra, por mercadinho, quantos produtos ficam com validade e quantos ficam sem, além de quantos estão vencidos e vencendo pelo prazo dos parâmetros.
+- Pode enviar quando quiser, sem depender da rodada do central.
+
 ## Testes
 - **Backend:** 10 testes novos em `tests/test_planograma.py`:
   - permissão;
@@ -33,14 +45,18 @@
   - mercadinho inativo não conta;
   - marcar para exclusão, confirmar (inclusive com saldo, sem mexer nos lotes) e reativar quando o produto volta;
   - manter no central;
-  - cancelar a rodada.
-- **Frontend:** 4 testes novos em `planograma.test.jsx`:
+  - cancelar a rodada;
+  - validade em arquivo único separado por mercadinho, com ligação do ponto e substituição;
+  - validade com arquivo errado.
+- **Frontend:** 5 testes novos em `planograma.test.jsx`:
   - acesso negado;
   - quadro da rodada com mercadinho já enviado bloqueado;
   - prévia com o que entra e sai, depois a confirmação;
-  - exclusão com aviso de saldo.
-- **Regressão:** backend **168 passaram, 0 falharam**; frontend **80 passaram, 0 falharam**; build ok.
+  - exclusão com aviso de saldo;
+  - validade: ligar o ponto, prévia e confirmação.
+- **Regressão:** backend **170 passaram, 0 falharam**; frontend **81 passaram, 0 falharam**; build ok.
 - **Com o seu arquivo real** (`Relatorio_estoque.xlsx`): **369 produtos** lidos, sem erros.
+- **Com o seu Produtos a vencer real:** 216 produtos do ponto 144480 MERIDIAN lidos, sem erros.
 
 ## Roteiro de teste manual
 1. Em **Perfis e permissões**, confira a função "Importar planograma". O Administrador já tem.
@@ -57,7 +73,12 @@
    3. Se esses 2 produtos não estiverem em nenhum outro arquivo, eles aparecem em **Marcados para exclusão**.
    4. Selecione e toque em **Confirmar exclusão**.
 7. **Lista do mercadinho:** na prévia da rodada nova, os produtos apagados do arquivo aparecem em "Saem da lista".
-8. Toque em **Cancelar rodada** com uma rodada pela metade. Os quadros voltam para **Falta**.
+8. **Validade:**
+   1. Envie o arquivo Produtos a vencer, com todos os mercadinhos, no quadro **Datas de validade** e toque em **Conferir validades**.
+   2. Na primeira vez, responda de qual mercadinho é cada ponto.
+   3. Confira o resumo de cada mercadinho e toque em **Confirmar validades**.
+   4. Envie de novo: agora o app não pergunta o ponto.
+9. Toque em **Cancelar rodada** com uma rodada pela metade. Os quadros voltam para **Falta**.
 
 ## Regras confirmadas pelo Marcone (30/11)
 - Preço do central é só referencial: fica o preço do **último arquivo enviado** na rodada.

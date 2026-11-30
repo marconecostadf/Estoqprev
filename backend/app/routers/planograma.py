@@ -13,6 +13,11 @@ Um arquivo por mercadinho. O mesmo envio serve para duas bases:
    retira fisicamente); a tela avisa o saldo antes, e os lotes do central não são mexidos.
 
 A chave de comparação é o código de barras (único).
+
+3. Datas de validade (TouchPay › Estoque › Relatórios operacionais › Produtos a vencer): um arquivo único com
+   todos os mercadinhos; a coluna "Estoque" diz o ponto de venda, ligado ao mercadinho pelo código do TouchPay.
+   Para cada mercadinho do arquivo, a validade da lista é substituída: produto da lista que não veio fica sem
+   validade; produto do arquivo que não está na lista é ignorado (aparece na prévia). Não depende da rodada.
 """
 import uuid
 from datetime import datetime, timezone
@@ -23,7 +28,10 @@ from pydantic import BaseModel, Field
 from ..auditoria import registrar
 from ..db import get_db, marca_teste
 from ..security import exige
-from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de
+from .central import situacao_validade
+from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de, _resolver
+from .importacao import interpretar as interpretar_touchpay
+from .parametros import ler_parametros
 
 router = APIRouter(prefix="/planograma", tags=["planograma"])
 pode = exige("planograma")
@@ -326,3 +334,90 @@ async def manter_marcados(dados: Codigos, usuario: dict = Depends(pode)):
         {"$set": {"marcado_exclusao": False}, "$unset": {"marcado_em": ""}})
     await registrar("planograma_central_mantidos", usuario, "produtos_central", None, {"codigos": dados.codigos})
     return {"mantidos": r.modified_count}
+
+
+# ---------- Datas de validade (Produtos a vencer, todos os mercadinhos num arquivo só) ----------
+
+async def _preparar_validade(arquivo: UploadFile, vinculos: str | None) -> tuple[list[dict], list[str]]:
+    import json
+    try:
+        mapa = json.loads(vinculos or "{}")
+        assert isinstance(mapa, dict)
+    except Exception:
+        raise HTTPException(422, "Ligação de ponto de venda inválida.")
+    grupos, erros = interpretar_touchpay("validades", await _ler(arquivo))
+    if erros:
+        return grupos, erros
+    return grupos, await _resolver("validades", grupos, None, mapa)
+
+
+async def _resumo_validade(g: dict, prazo: int) -> dict:
+    db = get_db()
+    mid = g["mercadinho"]["_id"]
+    por_codigo: dict[str, str] = {}
+    nomes: dict[str, str] = {}
+    for r in g["registros"]:  # se o produto vier mais de uma vez, vale a validade mais antiga
+        c, v = r.get("codigo"), r.get("validade")
+        if c and v and (c not in por_codigo or v < por_codigo[c]):
+            por_codigo[c] = v
+            nomes[c] = r.get("nome")
+    na_lista = {d["produto_codigo"] async for d in db.produtos_mercadinho.find({"mercadinho_id": mid, "ativo": True},
+                                                                               {"produto_codigo": 1})}
+    validos = {c: v for c, v in por_codigo.items() if c in na_lista}
+    sits = [situacao_validade(v, prazo)[0] for v in validos.values()]
+    g["validades"] = validos
+    return {"no_arquivo": len(por_codigo), "atualizados": len(validos), "sem_validade": len(na_lista - set(validos)),
+            "vencidos": sits.count("vencido"), "vencendo": sits.count("alerta"),
+            "fora_da_lista": sorted(({"codigo": c, "nome": nomes.get(c)} for c in por_codigo if c not in na_lista),
+                                    key=lambda x: x["nome"] or "")}
+
+
+def _pontos_validade(grupos: list[dict]) -> list[dict]:
+    return [{"codigo": g["ponto"]["codigo"], "nome": g["ponto"]["nome"],
+             "mercadinho_id": g["mercadinho"]["_id"] if g.get("mercadinho") else None,
+             "mercadinho_nome": g["mercadinho"]["nome"] if g.get("mercadinho") else None,
+             "produtos": len(g["registros"])} for g in grupos]
+
+
+@router.post("/validade/previa")
+async def previa_validade(arquivo: UploadFile = File(...), vinculos: str | None = Form(None), _: dict = Depends(pode)):
+    grupos, erros = await _preparar_validade(arquivo, vinculos)
+    pontos = _pontos_validade(grupos) if grupos and all("mercadinho" in g for g in grupos) else []
+    if erros:
+        return {"ok": False, "erros": erros, "pontos": pontos}
+    prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
+    for p, g in zip(pontos, grupos):
+        p["resumo"] = await _resumo_validade(g, prazo)
+    return {"ok": True, "erros": [], "pontos": pontos}
+
+
+@router.post("/validade/confirmar")
+async def confirmar_validade(arquivo: UploadFile = File(...), vinculos: str | None = Form(None),
+                             usuario: dict = Depends(pode)):
+    grupos, erros = await _preparar_validade(arquivo, vinculos)
+    if erros:
+        raise HTTPException(422, {"mensagem": "O arquivo tem erros. Nada foi importado.", "erros": erros})
+    db = get_db()
+    agora = datetime.now(timezone.utc)
+    prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
+    pontos = _pontos_validade(grupos)
+    for p, g in zip(pontos, grupos):
+        resumo = await _resumo_validade(g, prazo)
+        p["resumo"] = {k: v for k, v in resumo.items() if k != "fora_da_lista"} | {"fora_da_lista": len(resumo["fora_da_lista"])}
+        merc = g["mercadinho"]
+        if g.get("vincular"):
+            await db.mercadinhos.update_one({"_id": merc["_id"]}, {"$set": {"codigo_touchpay": g["ponto"]["codigo"],
+                                                                             "nome_touchpay": g["ponto"]["nome"]}})
+        await db.produtos_mercadinho.update_many(
+            {"mercadinho_id": merc["_id"], "ativo": True, "produto_codigo": {"$nin": list(g["validades"])}},
+            {"$set": {"validade": None, "validade_em": agora}})
+        for cod, val in g["validades"].items():
+            await db.produtos_mercadinho.update_one({"mercadinho_id": merc["_id"], "produto_codigo": cod},
+                                                    {"$set": {"validade": val, "validade_em": agora}})
+        await db.mercadinhos.update_one({"_id": merc["_id"]}, {"$set": {"ultima_validade_planograma_em": agora}})
+        await db.importacoes.insert_one(marca_teste({
+            "_id": str(uuid.uuid4()), "tipo": "validade_planograma", "mercadinho_id": merc["_id"],
+            "mercadinho_nome": merc["nome"], "arquivo": arquivo.filename, "data": agora,
+            "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "resumo": p["resumo"]}))
+        await registrar("planograma_validade_importada", usuario, "mercadinho", merc["_id"], p["resumo"])
+    return {"pontos": pontos}
