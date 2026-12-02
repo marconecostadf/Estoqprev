@@ -62,11 +62,15 @@ function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
   return (
     <form className="form-comprado" onSubmit={enviar}>
       <div className="linha-campos">
-        <label htmlFor={`qtd-${id}`}>Quantidade comprada</label>
-        <input id={`qtd-${id}`} type="number" min="1" inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value)} required />
-        <label htmlFor={`valor-${id}`}>Valor pago por unidade (R$)</label>
-        <input id={`valor-${id}`} inputMode="decimal" placeholder={item.preco_compra ? `previsto ${real(item.preco_compra)}` : 'obrigatório'}
-          value={valor} onChange={(e) => setValor(e.target.value)} />
+        <div>
+          <label htmlFor={`qtd-${id}`}>Quantidade comprada</label>
+          <input id={`qtd-${id}`} type="number" min="1" inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+        </div>
+        <div>
+          <label htmlFor={`valor-${id}`}>Valor pago por unidade (R$)</label>
+          <input id={`valor-${id}`} inputMode="decimal" placeholder={item.preco_compra ? `previsto ${real(item.preco_compra)}` : 'obrigatório'}
+            value={valor} onChange={(e) => setValor(e.target.value)} />
+        </div>
       </div>
       {excedente > 0 && (
         <div className="excedente" data-testid="excedente">
@@ -218,11 +222,15 @@ export default function Compras() {
         <h3>Comprar para o estoque central</h3>
         <p className="sutil">Inclui na lista um produto que não foi pedido pelos mercadinhos. Tudo o que for comprado entra no estoque central.</p>
         <div className="linha-campos">
-          <label htmlFor="central-codigo">Código do produto</label>
-          <input id="central-codigo" value={novo.produto_codigo} onChange={(e) => setNovo({ ...novo, produto_codigo: e.target.value })} required />
-          <label htmlFor="central-qtd">Quantidade</label>
-          <input id="central-qtd" type="number" min="1" value={novo.quantidade} onChange={(e) => setNovo({ ...novo, quantidade: e.target.value })} required />
-          <button type="submit">Incluir na lista</button>
+          <div>
+            <label htmlFor="central-codigo">Código do produto</label>
+            <input id="central-codigo" value={novo.produto_codigo} onChange={(e) => setNovo({ ...novo, produto_codigo: e.target.value })} required />
+          </div>
+          <div>
+            <label htmlFor="central-qtd">Quantidade</label>
+            <input id="central-qtd" type="number" min="1" value={novo.quantidade} onChange={(e) => setNovo({ ...novo, quantidade: e.target.value })} required />
+          </div>
+          <div><button type="submit">Incluir na lista</button></div>
         </div>
       </form>
     </section>
