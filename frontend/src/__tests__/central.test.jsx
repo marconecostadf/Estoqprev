@@ -1,0 +1,154 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
+
+const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'estoque_central'] }
+const SALDO = {
+  prazo_alerta_dias: 30, total_unidades: 15, valor_total: 130,
+  produtos: [{
+    produto_codigo: '1001', produto_nome: 'TESTE Coca', quantidade: 15, valor_total: 130, situacao: 'vencido',
+    lotes: [
+      { id: 'l1', validade: '2026-11-27', quantidade: 1, custo_unitario: 8, situacao: 'vencido', dias_para_vencer: -2, valor_total: 8 },
+      { id: 'l2', validade: '2026-12-09', quantidade: 4, custo_unitario: 8, situacao: 'alerta', dias_para_vencer: 10, valor_total: 32 },
+      { id: 'l3', validade: '2027-02-27', quantidade: 10, custo_unitario: 9, situacao: 'ok', dias_para_vencer: 90, valor_total: 90 },
+    ],
+  }],
+}
+
+function backend(extra = {}) {
+  return simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /central/saldo': () => [200, SALDO],
+    'GET /central/produtos': () => [200, [{ codigo: '1001', nome: 'TESTE Coca', codigo_barras: '789', preco_venda: 15.99, custo_sugerido: 9.59, origem_custo: 'percentual' }]],
+    'POST /central/entradas': (c) => [201, { somou_em_lote_existente: false, lote: { quantidade: c.quantidade } }],
+    'POST /central/ajustes': () => [201, { lote: {}, movimentacao: {} }],
+    'GET /central/historico': () => [200, {
+      total: 1, tipos: { entrada_manual: 'Entrada manual', ajuste_saida: 'Ajuste para menos' },
+      itens: [{ id: 'm1', tipo: 'ajuste_saida', produto_codigo: '1001', produto_nome: 'TESTE Coca', validade: '2027-02-27', quantidade: 2,
+        custo_unitario: 9, valor_total: 18, origem: 'Estoque central', destino: 'Ajuste manual', motivo: 'Quebra',
+        funcionario_nome: 'Operador Central', data: '2026-11-29T13:00:00Z' }],
+    }],
+    ...extra,
+  })
+}
+
+test('sem permissão: acesso negado e fora do menu', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
+  renderizar('/estoque-central', { logadoComo: COMPRADOR })
+  expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
+  expect(screen.getByRole('navigation', { name: 'Menu principal' })).not.toHaveTextContent('Estoque central')
+})
+
+test('saldo por produto e por lote com destaque de validade', async () => {
+  backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  const produto = await screen.findByRole('button', { name: /TESTE Coca/ })
+  expect(produto).toHaveTextContent('15 un')
+  await userEvent.click(produto)
+  const linhas = screen.getAllByRole('row').slice(1)
+  expect(linhas).toHaveLength(3)
+  expect(linhas[0]).toHaveClass('vencido')
+  expect(linhas[0]).toHaveTextContent('27/11/2026 (venceu há 2 dias) Vencido')
+  expect(linhas[1]).toHaveClass('alerta')
+  expect(linhas[1]).toHaveTextContent('Vence em breve')
+  expect(linhas[2]).toHaveTextContent('No prazo')
+})
+
+test('ajuste para menos envia quantidade negativa com motivo', async () => {
+  const chamadas = backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  await userEvent.click(screen.getAllByRole('button', { name: 'Ajustar' })[2])
+  const form = screen.getByRole('form', { name: 'Ajuste de lote' })
+  await userEvent.type(within(form).getByLabelText('Quantidade'), '3')
+  await userEvent.type(within(form).getByLabelText('Motivo'), 'Quebra')
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Ajuste registrado: -3')
+  expect(chamadas.find((c) => c.caminho === '/central/ajustes').corpo).toEqual({ lote_id: 'l3', quantidade: -3, motivo: 'Quebra' })
+})
+
+test('nova entrada: busca o produto, sugere o custo e registra', async () => {
+  const chamadas = backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Nova entrada' }))
+  await userEvent.type(screen.getByLabelText('Produto'), 'coca')
+  await userEvent.click(screen.getByRole('button', { name: 'Procurar' }))
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  const form = screen.getByRole('form', { name: 'Nova entrada' })
+  expect(within(form).getByLabelText(/Custo de compra/)).toHaveValue('9,59')
+  expect(form).toHaveTextContent('Sugestão pelo percentual')
+  await userEvent.type(within(form).getByLabelText(/Quantidade/), '12')
+  await userEvent.type(within(form).getByLabelText('Validade'), '2027-03-10')
+  await userEvent.type(within(form).getByLabelText('Motivo'), 'Saldo inicial')
+  await userEvent.click(within(form).getByRole('button', { name: 'Registrar entrada' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('novo lote com 12 un')
+  expect(chamadas.find((c) => c.caminho === '/central/entradas').corpo).toEqual({
+    produto_codigo: '1001', quantidade: 12, custo_unitario: 9.59, motivo: 'Saldo inicial', validade: '2027-03-10' })
+})
+
+test('nova entrada exige validade ou "sem validade" e aceita produto sem validade', async () => {
+  const chamadas = backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Nova entrada' }))
+  await userEvent.type(screen.getByLabelText('Produto'), 'coca')
+  await userEvent.click(screen.getByRole('button', { name: 'Procurar' }))
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  const form = screen.getByRole('form', { name: 'Nova entrada' })
+  await userEvent.type(within(form).getByLabelText(/Quantidade/), '5')
+  await userEvent.type(within(form).getByLabelText('Motivo'), 'Saldo inicial')
+  await userEvent.click(within(form).getByRole('button', { name: 'Registrar entrada' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('Informe a validade')
+  expect(chamadas.some((c) => c.caminho === '/central/entradas')).toBe(false)
+  await userEvent.click(within(form).getByLabelText('Produto sem validade'))
+  await userEvent.click(within(form).getByRole('button', { name: 'Registrar entrada' }))
+  await screen.findByRole('status')
+  expect(chamadas.find((c) => c.caminho === '/central/entradas').corpo.validade).toBeNull()
+})
+
+test('histórico mostra tipo, quantidade, custo, origem, destino, motivo e funcionário', async () => {
+  backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Histórico' }))
+  const m = await screen.findByTestId('movimentacao')
+  expect(m).toHaveTextContent('Ajuste para menos')
+  expect(m).toHaveTextContent('-2 un · R$ 18,00')
+  expect(m).toHaveTextContent('Estoque central → Ajuste manual · Quebra')
+  expect(m).toHaveTextContent('Operador Central')
+})
+
+const ALERTAS = { prazo_alerta_dias: 30, vencidos: [{ lote_id: 'l1', produto_codigo: '1001' }], vencendo: [{ lote_id: 'l9' }, { lote_id: 'l8' }] }
+
+test('aviso de validade no início e no estoque central, com o prazo dos parâmetros', async () => {
+  backend({ 'GET /central/alertas': () => [200, ALERTAS] })
+  renderizar('/', { logadoComo: U })
+  const aviso = await screen.findByRole('alert', { name: 'Verificação de validade' })
+  expect(aviso).toHaveTextContent('1 produto(s) vencido(s) e 2 vencendo em até 30 dias')
+  expect(within(aviso).getByRole('link', { name: 'Ver produtos' })).toHaveAttribute('href', '/estoque-central?alerta=1')
+})
+
+test('sem vencidos nem vencendo não mostra aviso', async () => {
+  backend({ 'GET /central/alertas': () => [200, { prazo_alerta_dias: 30, vencidos: [], vencendo: [] }] })
+  renderizar('/', { logadoComo: U })
+  await screen.findByText('Olá, Admin Teste')
+  expect(screen.queryByRole('alert', { name: 'Verificação de validade' })).toBeNull()
+})
+
+test('alterar validade exige a conferência e envia a nova data', async () => {
+  const saldo = structuredClone(SALDO)
+  saldo.produtos[0].lotes = [{ ...SALDO.produtos[0].lotes[0], validades_posteriores: ['2027-02-27'] }]
+  const chamadas = backend({ 'GET /central/saldo': () => [200, saldo], 'PUT /central/lotes/l1/validade': () => [200, { lote: {} }] })
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  await userEvent.click(screen.getByRole('button', { name: 'Alterar validade' }))
+  const form = screen.getByRole('form', { name: 'Alterar validade' })
+  expect(form).toHaveTextContent('Validades que já entraram depois: 27/02/2027')
+  expect(within(form).getByLabelText('Nova validade')).toHaveValue('2027-02-27')
+  await userEvent.type(within(form).getByLabelText('Motivo'), 'Vencidos retirados')
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar validade' }))
+  expect(screen.getAllByRole('alert').at(-1)).toHaveTextContent('Confirme que conferiu')
+  expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(false)
+  await userEvent.click(within(form).getByLabelText(/Conferi o estoque central/))
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar validade' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('alterada para 27/02/2027')
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ validade: '2027-02-27', motivo: 'Vencidos retirados', conferido_sem_vencidos: true })
+})

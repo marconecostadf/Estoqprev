@@ -19,6 +19,7 @@ class Settings:
         self.admin_senha = os.getenv("ADMIN_SENHA", "")
         self.admin_nome = os.getenv("ADMIN_NOME", "Administrador")
         self.modo_teste = _bool(os.getenv("MODO_TESTE"))
+        self.fuso = os.getenv("FUSO_HORARIO", "America/Sao_Paulo")
 
 
 settings = Settings()
