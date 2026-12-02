@@ -93,3 +93,11 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
   .fundo-menu { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 25; }
   .conteudo { margin-left: 0; padding: 1rem; }
 }
+.aviso-confirmar { border-color: var(--ouro); background: #fffbeb; margin-bottom: .75rem; }
+.item-compra .qtd { font-size: 1.2rem; }
+.destinos { display: flex; gap: .3rem; flex-wrap: wrap; margin-top: .4rem; }
+.grupo-sep { margin-bottom: .75rem; }
+.sep { border-top: 1px solid var(--borda); padding: .5rem 0; }
+.sep.alerta { background: #fef3c7; padding: .5rem; border-radius: 6px; }
+.validade-sep { display: block; font-size: .95rem; }
+.validade-sep.alerta strong { color: #92400e; font-size: 1.05rem; }

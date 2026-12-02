@@ -1,0 +1,73 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
+
+const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'lista_compra'] }
+const RESULTADO = {
+  geracao: { id: 'g1', data: '2026-11-29T23:00:00Z', funcionario_nome: 'Admin Teste',
+    resumo: { itens_para_comprar: 1, unidades_para_comprar: 4, unidades_do_central: 10, vencidos_retidos: 0 } },
+  itens_compra: [{ id: 'i1', produto_codigo: '1001', produto_nome: 'TESTE Coca', codigo_barras: '789001', preco_compra: 9, preco_venda: 15.99,
+    quantidade: 4, destinos: [{ mercadinho_id: 'A', mercadinho_nome: 'Mercadinho A', quantidade: 4 }] }],
+  separacoes: [
+    { mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', prioritario: true, itens: [
+      { id: 's1', produto_codigo: '1001', produto_nome: 'TESTE Coca', quantidade: 8, validade: '2026-12-04', situacao_validade: 'alerta', dias_para_vencer: 5 }] },
+    { mercadinho_id: 'A', mercadinho_nome: 'Mercadinho A', prioritario: false, itens: [
+      { id: 's2', produto_codigo: '1001', produto_nome: 'TESTE Coca', quantidade: 2, validade: '2026-12-04', situacao_validade: 'alerta', dias_para_vencer: 5 }] },
+  ],
+}
+
+test('sem permissão: acesso negado', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
+  renderizar('/lista-compra', { logadoComo: COMPRADOR })
+  expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
+})
+
+test('gera a primeira lista e mostra os itens para comprar', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, { geracao: null, itens_compra: [], separacoes: [] }],
+    'POST /lista-compra/gerar': () => [201, RESULTADO],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  expect(await screen.findByText(/Nenhuma lista gerada ainda/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Gerar lista' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('1 produto(s) para comprar (4 un) e 10 un separadas')
+  const item = screen.getByTestId('item-compra')
+  expect(item).toHaveTextContent('TESTE Coca')
+  expect(item).toHaveTextContent('4 un')
+  expect(item).toHaveTextContent('Barras 789001')
+  expect(item).toHaveTextContent('Compra R$ 9,00 · Venda R$ 15,99')
+  expect(item).toHaveTextContent('Mercadinho A: 4')
+  expect(screen.getByText(/Gerada em .* por Admin Teste/)).toBeInTheDocument()
+  expect(chamadas.filter((c) => c.metodo === 'POST')).toHaveLength(1)
+})
+
+test('gerar de novo pede confirmação porque substitui a lista atual', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, RESULTADO],
+    'POST /lista-compra/gerar': () => [201, RESULTADO],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Gerar lista' }))
+  const dialogo = screen.getByRole('dialog', { name: 'Confirmar geração' })
+  expect(dialogo).toHaveTextContent('substitui a atual')
+  await userEvent.click(within(dialogo).getByRole('button', { name: 'Cancelar' }))
+  expect(chamadas.some((c) => c.metodo === 'POST')).toBe(false)
+  await userEvent.click(screen.getByRole('button', { name: 'Gerar lista' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Gerar nova lista' }))
+  await screen.findByRole('status')
+  expect(chamadas.filter((c) => c.metodo === 'POST')).toHaveLength(1)
+})
+
+test('separação do central por mercadinho, prioritário primeiro e validade em destaque', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /lista-compra/atual': () => [200, RESULTADO] })
+  renderizar('/lista-compra', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: /Separar do central/ }))
+  const grupos = screen.getAllByTestId('grupo-separacao')
+  expect(grupos[0]).toHaveTextContent('Mercadinho P')
+  expect(grupos[0]).toHaveTextContent('Prioritário')
+  expect(grupos[0]).toHaveTextContent('8 un')
+  expect(grupos[0]).toHaveTextContent('Validade: 04/12/2026 (5 dias) Vence em breve')
+  expect(grupos[1]).toHaveTextContent('2 un')
+})

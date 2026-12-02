@@ -12,6 +12,7 @@ PERMISSOES: dict[str, str] = {
     "auditoria": "Registro de auditoria",
     "importacao": "Importação de planilhas",
     "estoque_central": "Estoque central",
+    "lista_compra": "Lista de compra (gerar e consultar)",
 }
 
 PERFIL_ADMIN = "administrador"

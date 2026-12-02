@@ -7,6 +7,8 @@ export const ACOES = {
   login_falhou: 'Tentativa de login falhou',
   funcionario_criado: 'Funcionário cadastrado',
   funcionario_alterado: 'Funcionário alterado',
+  lista_compra_gerada: 'Lista de compra gerada',
+  central_validade_alterada: 'Validade alterada no central',
   central_entrada: 'Entrada no estoque central',
   central_ajuste: 'Ajuste no estoque central',
   importacao_confirmada: 'Planilha importada',
