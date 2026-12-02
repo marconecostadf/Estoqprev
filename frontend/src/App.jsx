@@ -18,6 +18,8 @@ import Separacao from './paginas/Separacao'
 import Recebimento from './paginas/Recebimento'
 import AprovacaoAcesso from './paginas/AprovacaoAcesso'
 import ValidadeTransferencias from './paginas/ValidadeTransferencias'
+import Conferencia from './paginas/Conferencia'
+import CriticaPerdas from './paginas/CriticaPerdas'
 
 export default function App() {
   const { usuario, carregando } = useAuth()
@@ -38,6 +40,8 @@ export default function App() {
         <Route path="/separacao" element={<Protegida permissao="separacao"><Separacao /></Protegida>} />
         <Route path="/recebimento" element={<Protegida permissao="recebimento"><Recebimento /></Protegida>} />
         <Route path="/validade" element={<Protegida permissao="validade"><ValidadeTransferencias /></Protegida>} />
+        <Route path="/conferencia" element={<Protegida permissao="conferencia"><Conferencia /></Protegida>} />
+        <Route path="/critica-perdas" element={<Protegida permissao="critica_perdas"><CriticaPerdas /></Protegida>} />
         <Route path="/estoque-central" element={<Protegida permissao="estoque_central"><EstoqueCentral /></Protegida>} />
         <Route path="/importacao" element={<Protegida permissao="importacao"><Importacao /></Protegida>} />
         <Route path="/minha-senha" element={<MinhaSenha />} />

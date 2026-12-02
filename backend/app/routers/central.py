@@ -39,6 +39,8 @@ TIPOS = {
     "saida_envio": "Envio para mercadinho",
     "transferencia_saida": "Transferência para mercadinho",
     "devolucao_mercadinho": "Devolução de mercadinho",
+    "conferencia_entrada": "Conferência: sobra",
+    "conferencia_saida": "Conferência: falta",
 }
 
 
