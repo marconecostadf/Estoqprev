@@ -61,7 +61,7 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
             ult = m.get("ultima_importacao_em")
             dias = (agora - ult).days if ult else None
             abaixo = await db.estoque_mercadinho.count_documents(
-                {"mercadinho_id": m["_id"], "ativo": True, "$expr": {"$lt": [{"$max": ["$estoque_local", 0]}, "$estoque_minimo"]}})
+                {"mercadinho_id": m["_id"], "ativo": True, "quantidade_pedida": {"$gt": 0}})  # no picklist do TouchPay
             mercs.append({"mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "prioritario": bool(m.get("prioritario")),
                           "ultima_importacao_em": ult, "dias_sem_importar": dias,
                           "alerta": ult is None or (agora - ult).total_seconds() > limite * 86400,

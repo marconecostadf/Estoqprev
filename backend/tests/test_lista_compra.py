@@ -22,11 +22,15 @@ async def cenario(db):
     ])
     await db.produtos.insert_one({"_id": "p1", "codigo": "1001", "nome": "TESTE Coca", "preco_venda": 15.99, "is_test": True})
 
-    async def estoque(merc, minimo, local, codigo="1001", ativo=True, preco_compra=9.0, preco_venda=15.99):
+    async def estoque(merc, minimo, local, codigo="1001", ativo=True, preco_compra=None, preco_venda=15.99):
+        """Simula o picklist do TouchPay (Quantidade = desejada − atual) e a tabela de preços do mercadinho."""
         await db.estoque_mercadinho.insert_one({
             "_id": f"{merc}-{codigo}", "mercadinho_id": merc, "produto_codigo": codigo, "nome": "TESTE Coca",
-            "codigo_barras": "789001", "preco_compra": preco_compra, "preco_venda": preco_venda,
-            "estoque_local": local, "estoque_minimo": minimo, "ativo": ativo, "is_test": True})
+            "codigo_barras": "789001", "quantidade_pedida": max(0, minimo - max(0, local)), "estoque_local": local,
+            "estoque_desejado": minimo, "ativo": ativo, "is_test": True})
+        if preco_venda is not None:
+            await db.precos_mercadinho.insert_one({"_id": f"preco-{merc}-{codigo}", "mercadinho_id": merc, "produto_codigo": codigo,
+                                                   "preco_venda": preco_venda, "is_test": True})
 
     async def central(qtd, validade=None, codigo="1001", custo=8.0):
         await db.lotes_central.insert_one({"_id": f"lote-{codigo}", "produto_codigo": codigo, "produto_nome": "TESTE Coca",
@@ -65,7 +69,7 @@ async def test_exemplo_da_especificacao_10_8_6(client, admin, cenario):
     assert compra_de(res, "P") == 0 and compra_de(res, "A") == 4
     item = res["itens_compra"][0]
     assert item["quantidade"] == 4 and item["codigo_barras"] == "789001" and item["produto_nome"] == "TESTE Coca"
-    assert item["preco_compra"] == 9.0 and item["preco_venda"] == 15.99
+    assert item["preco_compra"] == 9.59 and item["preco_venda"] == 15.99  # 60% da venda
     assert res["geracao"]["funcionario_nome"] == "Admin Teste" and res["geracao"]["data"]
 
 
@@ -184,7 +188,7 @@ async def test_preco_de_compra_pelo_percentual_e_o_maior(client, admin, cenario)
     res = await gerar(client, admin)
     item = res["itens_compra"][0]
     assert item["preco_compra"] == 9.59 and item["preco_venda"] == 15.99
-    assert {d["mercadinho_nome"]: d["preco_compra"] for d in item["destinos"]} == {"Mercadinho P": 9.59, "Mercadinho A": 9.2}
+    assert {d["mercadinho_nome"]: d["preco_compra"] for d in item["destinos"]} == {"Mercadinho P": 9.59, "Mercadinho A": 8.99}
 
 
 async def test_necessidade_fracionada_arredonda_para_cima(client, admin, cenario):

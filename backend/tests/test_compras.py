@@ -109,7 +109,7 @@ async def test_sem_valor_pago_usa_preco_de_compra_calculado(client, admin, cenar
     item = await preparar(client, admin, cenario)
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
     r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
-    assert r.status_code == 200 and r.json()["custo_real_unitario"] == 9.0
+    assert r.status_code == 200 and r.json()["custo_real_unitario"] == 9.59
 
 
 async def test_excedente_vai_para_o_central_e_exige_validade(client, admin, cenario, db):  # noqa: F811

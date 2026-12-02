@@ -1,7 +1,7 @@
 """Etapa 2.1 — Rotina de geração da lista de compra.
 
 Regras (especificação + respostas do Marcone, 29/11/2026, "pode seguir" nas recomendações):
-- necessidade = estoque mínimo − estoque local − enviado ao mercadinho depois do último Excel
+- necessidade = "Quantidade" do picklist do TouchPay (desejada − atual) − enviado ao mercadinho depois do picklist
   − separações ainda não enviadas para ele (para não reservar em dobro); arredondada para cima, só > 0;
 - disponível no central = saldo do lote do produto − reservas ativas; lote vencido não é enviado;
 - o central atende primeiro o prioritário, depois os demais pela maior necessidade;
@@ -86,15 +86,20 @@ async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
     async for s in db.separacoes.find({"situacao": {"$in": list(RESERVA_ATIVA)}}):
         k = (s["mercadinho_id"], s["produto_codigo"])
         pendentes[k] = pendentes.get(k, 0) + s["quantidade"]
+    precos = {(p["mercadinho_id"], p["produto_codigo"]): p["preco_venda"]
+              async for p in db.precos_mercadinho.find({"mercadinho_id": {"$in": list(mercadinhos)}})}
     async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}}):
         m = mercadinhos[e["mercadinho_id"]]
-        minimo, local = e.get("estoque_minimo") or 0, max(0, e.get("estoque_local") or 0)
-        enviado = await enviado_apos_excel(m["_id"], e["produto_codigo"], m.get("ultima_importacao_em"))
+        # necessidade = "Quantidade" do picklist do TouchPay (desejada − atual), menos o que já foi mandado depois dele
+        pedida = e.get("quantidade_pedida") or 0
+        enviado = await enviado_apos_excel(m["_id"], e["produto_codigo"], m.get("data_picklist") or m.get("ultima_importacao_em"))
         pend = pendentes.get((m["_id"], e["produto_codigo"]), 0)
-        nec = math.ceil(minimo - local - enviado - pend - 1e-9)
+        nec = math.ceil(pedida - enviado - pend - 1e-9)
         if nec <= 0:
             continue
-        preco_compra, _ = custo_de_compra(e.get("preco_compra"), e.get("preco_venda"), params["percentual_custo"])
+        # preço de venda: tabela de preços do mercadinho; compra = venda x percentual dos parâmetros
+        e["preco_venda"] = precos.get((m["_id"], e["produto_codigo"]))
+        preco_compra, _ = custo_de_compra(None, e["preco_venda"], params["percentual_custo"])
         necessidades.setdefault(e["produto_codigo"], []).append({
             "mercadinho": m, "necessidade": nec, "estoque": e, "preco_compra": preco_compra,
             "enviado_apos_excel": enviado, "pendente": pend,
@@ -146,7 +151,7 @@ async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
             itens.append(marca_teste({
                 "_id": str(uuid.uuid4()), "geracao_id": geracao_id, "ativa": True, "situacao": "a_comprar",
                 "produto_codigo": codigo, "produto_nome": ref.get("nome"), "codigo_barras": ref.get("codigo_barras"),
-                "preco_compra": max(precos_c) if precos_c else None, "preco_venda": max(precos_v) if precos_v else None,
+                "categoria": ref.get("categoria"), "preco_compra": max(precos_c) if precos_c else None, "preco_venda": max(precos_v) if precos_v else None,
                 "quantidade": sum(d["quantidade"] for d in destinos_compra), "destinos": destinos_compra,
                 "criado_em": agora,
             }))

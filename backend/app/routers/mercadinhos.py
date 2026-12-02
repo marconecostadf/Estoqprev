@@ -18,6 +18,7 @@ class MercadinhoNovo(BaseModel):
     endereco: str = ""
     prioritario: bool = False
     ativo: bool = True
+    codigo_touchpay: str = ""
 
 
 class MercadinhoEdicao(BaseModel):
@@ -25,6 +26,15 @@ class MercadinhoEdicao(BaseModel):
     endereco: str | None = None
     prioritario: bool | None = None
     ativo: bool | None = None
+    codigo_touchpay: str | None = None
+
+
+async def _codigo_livre(codigo: str, merc_id: str | None) -> None:
+    """O código do ponto de venda no TouchPay liga os arquivos importados ao mercadinho: não pode repetir."""
+    if codigo and not codigo.isdigit():
+        raise HTTPException(422, "O código do TouchPay tem só números (ex.: 144480).")
+    if codigo and await get_db().mercadinhos.find_one({"codigo_touchpay": codigo, "_id": {"$ne": merc_id}}):
+        raise HTTPException(409, f"O código {codigo} do TouchPay já está em outro mercadinho.")
 
 
 async def _desmarca_outros_prioritarios(merc_id: str) -> list[str]:
@@ -49,8 +59,10 @@ async def criar(dados: MercadinhoNovo, usuario: dict = Depends(pode)):
     db = get_db()
     if await db.mercadinhos.find_one({"nome": nome}):
         raise HTTPException(409, "Já existe um mercadinho com este nome.")
+    cod = dados.codigo_touchpay.strip()
+    await _codigo_livre(cod, None)
     doc = marca_teste({
-        "_id": str(uuid.uuid4()), "nome": nome, "endereco": dados.endereco.strip(),
+        "_id": str(uuid.uuid4()), "nome": nome, "endereco": dados.endereco.strip(), "codigo_touchpay": cod or None,
         "prioritario": dados.prioritario, "ativo": dados.ativo, "criado_em": datetime.now(timezone.utc),
     })
     await db.mercadinhos.insert_one(doc)
@@ -73,6 +85,9 @@ async def editar(merc_id: str, dados: MercadinhoEdicao, usuario: dict = Depends(
             raise HTTPException(422, "O nome do mercadinho é obrigatório.")
         if await db.mercadinhos.find_one({"nome": mud["nome"], "_id": {"$ne": merc_id}}):
             raise HTTPException(409, "Já existe um mercadinho com este nome.")
+    if "codigo_touchpay" in mud:
+        await _codigo_livre(mud["codigo_touchpay"], merc_id)
+        mud["codigo_touchpay"] = mud["codigo_touchpay"] or None
     if mud:
         await db.mercadinhos.update_one({"_id": merc_id}, {"$set": mud})
         antes = {k: atual.get(k) for k in mud}

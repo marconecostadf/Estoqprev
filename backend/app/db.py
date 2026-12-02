@@ -19,6 +19,8 @@ async def conectar(mongo_url: str | None = None, db_name: str | None = None) -> 
     await _db.separacoes.create_index([("situacao", 1), ("mercadinho_id", 1), ("produto_codigo", 1)])
     await _db.itens_compra.create_index([("geracao_id", 1)])
     await _db.importacoes.create_index([("mercadinho_id", 1), ("data", -1)])
+    await _db.precos_mercadinho.create_index([("mercadinho_id", 1), ("produto_codigo", 1)])
+    await _db.validades_mercadinho.create_index([("mercadinho_id", 1), ("validade", 1)])
     return _db
 
 
