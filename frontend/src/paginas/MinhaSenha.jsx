@@ -25,8 +25,8 @@ export default function MinhaSenha() {
       <Aviso erro={erro} ok={ok} />
       <form className="cartao formulario" onSubmit={salvar} aria-label="Trocar senha">
         <label>Senha atual<input type="password" value={f.atual} onChange={campo('atual')} autoComplete="current-password" required /></label>
-        <label>Nova senha<input type="password" value={f.nova} onChange={campo('nova')} autoComplete="new-password" minLength={6} required /></label>
-        <label>Confirme a nova senha<input type="password" value={f.confirma} onChange={campo('confirma')} autoComplete="new-password" minLength={6} required /></label>
+        <label>Nova senha<input type="password" value={f.nova} onChange={campo('nova')} autoComplete="new-password" required /></label>
+        <label>Confirme a nova senha<input type="password" value={f.confirma} onChange={campo('confirma')} autoComplete="new-password" required /></label>
         <button type="submit">Trocar senha</button>
       </form>
     </section>

@@ -11,6 +11,7 @@ async def conectar(mongo_url: str | None = None, db_name: str | None = None) -> 
     _client = AsyncIOMotorClient(mongo_url or settings.mongo_url, tz_aware=True)
     _db = _client[db_name or settings.db_name]
     await _db.funcionarios.create_index("login", unique=True)
+    await _db.funcionarios.create_index("email", unique=True, partialFilterExpression={"email": {"$type": "string"}})
     await _db.auditoria.create_index([("data", -1)])
     await _db.produtos.create_index("codigo", unique=True)
     await _db.estoque_mercadinho.create_index([("mercadinho_id", 1), ("produto_codigo", 1)], unique=True)

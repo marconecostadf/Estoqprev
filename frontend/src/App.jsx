@@ -16,6 +16,7 @@ import ListaCompra from './paginas/ListaCompra'
 import Compras from './paginas/Compras'
 import Separacao from './paginas/Separacao'
 import Recebimento from './paginas/Recebimento'
+import AprovacaoAcesso from './paginas/AprovacaoAcesso'
 
 export default function App() {
   const { usuario, carregando } = useAuth()
@@ -26,6 +27,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Inicio />} />
         <Route path="/funcionarios" element={<Protegida permissao="funcionarios"><Funcionarios /></Protegida>} />
+        <Route path="/aprovacao-acesso" element={<Protegida permissao="acessos"><AprovacaoAcesso /></Protegida>} />
         <Route path="/perfis" element={<Protegida permissao="perfis"><Perfis /></Protegida>} />
         <Route path="/mercadinhos" element={<Protegida permissao="mercadinhos"><Mercadinhos /></Protegida>} />
         <Route path="/parametros" element={<Protegida permissao="parametros"><Parametros /></Protegida>} />

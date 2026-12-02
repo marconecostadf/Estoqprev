@@ -18,7 +18,7 @@ async def test_login_nao_diferencia_maiusculas_no_usuario(client):
 async def test_login_senha_errada(client):
     r = await client.post("/api/auth/login", json={"login": ADMIN["login"], "senha": "errada"})
     assert r.status_code == 401
-    assert r.json()["detail"] == "Usuário ou senha incorretos."
+    assert r.json()["detail"] == "E-mail ou senha incorretos."
 
 
 async def test_login_usuario_inexistente(client):

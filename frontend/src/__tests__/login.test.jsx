@@ -3,24 +3,24 @@ import userEvent from '@testing-library/user-event'
 import { ADMIN, renderizar, simularApi } from './apoio'
 
 test('login com senha errada mostra mensagem clara', async () => {
-  simularApi({ 'POST /auth/login': () => [401, { detail: 'Usuário ou senha incorretos.' }] })
+  simularApi({ 'POST /auth/login': () => [401, { detail: 'E-mail ou senha incorretos.' }] })
   renderizar('/')
-  await userEvent.type(screen.getByLabelText('Usuário'), 'admin')
+  await userEvent.type(screen.getByLabelText('E-mail'), 'admin@teste.com')
   await userEvent.type(screen.getByLabelText('Senha'), 'errada')
   await userEvent.click(screen.getByRole('button', { name: 'Entrar' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('Usuário ou senha incorretos.')
+  expect(await screen.findByRole('alert')).toHaveTextContent('E-mail ou senha incorretos.')
   expect(localStorage.getItem('estoqprev_token')).toBeNull()
 })
 
 test('login correto guarda o token e mostra o início com o menu do perfil', async () => {
   const chamadas = simularApi({ 'POST /auth/login': () => [200, { token: 'abc', usuario: ADMIN }] })
   renderizar('/')
-  await userEvent.type(screen.getByLabelText('Usuário'), 'admin')
+  await userEvent.type(screen.getByLabelText('E-mail'), 'admin@teste.com')
   await userEvent.type(screen.getByLabelText('Senha'), 'senha-admin')
   await userEvent.click(screen.getByRole('button', { name: 'Entrar' }))
   expect(await screen.findByText('Olá, Admin Teste')).toBeInTheDocument()
   expect(localStorage.getItem('estoqprev_token')).toBe('abc')
-  expect(chamadas[0].corpo).toEqual({ login: 'admin', senha: 'senha-admin' })
+  expect(chamadas[0].corpo).toEqual({ login: 'admin@teste.com', senha: 'senha-admin' })
   const menu = screen.getByRole('navigation', { name: 'Menu principal' })
   for (const nome of ['Funcionários', 'Perfis e permissões', 'Mercadinhos', 'Parâmetros', 'Auditoria']) {
     expect(menu).toHaveTextContent(nome)

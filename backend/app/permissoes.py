@@ -6,6 +6,7 @@ chaves aqui. O perfil Administrador sempre tem todas as permissões.
 
 PERMISSOES: dict[str, str] = {
     "funcionarios": "Cadastro de funcionários",
+    "acessos": "Aprovar acesso de contas novas",
     "perfis": "Perfis e permissões",
     "mercadinhos": "Cadastro de mercadinhos",
     "parametros": "Parâmetros",

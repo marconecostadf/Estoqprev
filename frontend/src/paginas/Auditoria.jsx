@@ -5,6 +5,11 @@ import Aviso from '../componentes/Aviso'
 export const ACOES = {
   login: 'Entrou no sistema',
   login_falhou: 'Tentativa de login falhou',
+  conta_criada: 'Conta criada pela pessoa (aguardando aprovação)',
+  acesso_aprovado: 'Acesso aprovado',
+  acesso_recusado: 'Acesso recusado',
+  senha_redefinida: 'Senha nova criada em "Esqueci a senha"',
+  redefinir_senha_falhou: 'Esqueci a senha: data de nascimento não conferiu',
   funcionario_criado: 'Funcionário cadastrado',
   funcionario_alterado: 'Funcionário alterado',
   lista_compra_gerada: 'Lista de compra gerada',
