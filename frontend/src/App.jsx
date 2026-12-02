@@ -17,6 +17,7 @@ import Compras from './paginas/Compras'
 import Separacao from './paginas/Separacao'
 import Recebimento from './paginas/Recebimento'
 import AprovacaoAcesso from './paginas/AprovacaoAcesso'
+import ValidadeTransferencias from './paginas/ValidadeTransferencias'
 
 export default function App() {
   const { usuario, carregando } = useAuth()
@@ -36,6 +37,7 @@ export default function App() {
         <Route path="/compras" element={<Protegida permissao="compras"><Compras /></Protegida>} />
         <Route path="/separacao" element={<Protegida permissao="separacao"><Separacao /></Protegida>} />
         <Route path="/recebimento" element={<Protegida permissao="recebimento"><Recebimento /></Protegida>} />
+        <Route path="/validade" element={<Protegida permissao="validade"><ValidadeTransferencias /></Protegida>} />
         <Route path="/estoque-central" element={<Protegida permissao="estoque_central"><EstoqueCentral /></Protegida>} />
         <Route path="/importacao" element={<Protegida permissao="importacao"><Importacao /></Protegida>} />
         <Route path="/minha-senha" element={<MinhaSenha />} />

@@ -1,3 +1,4 @@
+import InstalarApp from '../componentes/InstalarApp'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
@@ -35,6 +36,7 @@ export default function Inicio() {
   return (
     <section>
       <h2>Olá, {usuario.nome}</h2>
+      <InstalarApp />
       <p className="sutil">Perfil: {usuario.perfil_nome}</p>
 
       {d && Object.keys(d).length > 0 && (
@@ -46,6 +48,16 @@ export default function Inicio() {
                 <Numero valor={d.validade.vencidos.length} rotulo="vencidos" />
                 <Numero valor={d.validade.vencendo.length} rotulo={`vencendo em até ${d.validade.prazo_alerta_dias} dias`} />
               </div>
+            </Cartao>
+          )}
+          {d.validade_mercadinhos && (
+            <Cartao titulo="Validade nos mercadinhos" link="/validade" testid="card-validade-mercadinhos"
+              alerta={d.validade_mercadinhos.vencidos ? 'grave' : d.validade_mercadinhos.vencendo ? 'leve' : null}>
+              <div className="nums">
+                <Numero valor={d.validade_mercadinhos.vencidos} rotulo="vencidos" />
+                <Numero valor={d.validade_mercadinhos.vencendo} rotulo={`vencendo em até ${d.validade_mercadinhos.prazo_alerta_dias} dias`} />
+              </div>
+              <p className="sutil">Pelo último arquivo "Produtos a vencer" do TouchPay.</p>
             </Cartao>
           )}
           {d.central && (

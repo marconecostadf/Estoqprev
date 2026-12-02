@@ -17,6 +17,7 @@ export const ACOES = {
   separacao_desfeita: 'Separação desfeita',
   separacao_enviada: 'Item enviado ao mercadinho',
   separacao_recebida: 'Item recebido no mercadinho',
+  transferencia: 'Transferência de produto',
   compra_registrada: 'Compra registrada (comprado)',
   compra_voltou: 'Compra voltou um passo',
   compra_quantidade_ajustada: 'Quantidade da compra ajustada',
