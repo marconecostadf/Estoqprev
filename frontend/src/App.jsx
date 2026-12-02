@@ -11,6 +11,7 @@ import Parametros from './paginas/Parametros'
 import Auditoria from './paginas/Auditoria'
 import MinhaSenha from './paginas/MinhaSenha'
 import Importacao from './paginas/Importacao'
+import Planograma from './paginas/Planograma'
 import EstoqueCentral from './paginas/EstoqueCentral'
 import ListaCompra from './paginas/ListaCompra'
 import Compras from './paginas/Compras'
@@ -48,6 +49,7 @@ export default function App() {
         <Route path="/cobranca" element={<Protegida permissao="cobranca"><Cobranca /></Protegida>} />
         <Route path="/estoque-central" element={<Protegida permissao="estoque_central"><EstoqueCentral /></Protegida>} />
         <Route path="/importacao" element={<Protegida permissao="importacao"><Importacao /></Protegida>} />
+        <Route path="/planograma" element={<Protegida permissao="planograma"><Planograma /></Protegida>} />
         <Route path="/minha-senha" element={<MinhaSenha />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

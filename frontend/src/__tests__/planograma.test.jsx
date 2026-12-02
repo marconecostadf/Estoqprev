@@ -1,0 +1,102 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
+
+const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'planograma'] }
+const RODADA = {
+  id: 'r1', aberta_em: '2026-11-30T17:00:00Z', faltam: ['Lago Sul'], marcados_exclusao: 0, ultima_concluida: null,
+  mercadinhos: [
+    { id: 'm1', nome: 'Meridian', enviado: true, enviado_em: '2026-11-30T17:00:00Z', enviado_por: 'Admin Teste', produtos: 369 },
+    { id: 'm2', nome: 'Lago Sul', enviado: false },
+  ],
+}
+const arquivo = () => new File(['x'], 'Relatorio_estoque.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+
+function backend(rotas = {}) {
+  return simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /planograma/rodada': () => [200, RODADA],
+    'GET /planograma/central': () => [200, []],
+    ...rotas,
+  })
+}
+
+test('sem permissão: acesso negado', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
+  renderizar('/planograma', { logadoComo: COMPRADOR })
+  expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
+})
+
+test('mostra a rodada do central e não deixa escolher mercadinho que já enviou', async () => {
+  backend()
+  renderizar('/planograma', { logadoComo: U })
+  const r = await screen.findByTestId('rodada-central')
+  expect(r).toHaveTextContent('1 de 2 mercadinhos enviaram')
+  expect(within(r).getByText('Falta')).toBeInTheDocument()
+  expect(screen.getByTestId('enviar-planograma')).toHaveTextContent('No TouchPay: Vendas › Planograma geral')
+  expect(await screen.findByRole('option', { name: 'Meridian (já enviado nesta rodada)' })).toBeDisabled()
+})
+
+test('confere, mostra o que entra e sai da lista e confirma', async () => {
+  const chamadas = backend({
+    'POST /planograma/previa': () => [200, { ok: true, mercadinho: { id: 'm2', nome: 'Lago Sul' }, central: { ja_enviou_nesta_rodada: false },
+      lista_mercadinho: { produtos: 369, ficam: 360, entram: [{ codigo: '789', nome: 'TESTE COCA' }], saem: [{ codigo: '788', nome: 'TESTE AGUA' }] } }],
+    'POST /planograma/confirmar': () => [200, { mercadinho: { id: 'm2', nome: 'Lago Sul' }, lista_mercadinho: { produtos: 369, entraram: 1, sairam: 1 },
+      rodada: { ...RODADA, faltam: [] }, central_concluido: { incluidos: 5, reativados: 0, atualizados: 364, marcados_exclusao: 2 } }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  const q = await screen.findByTestId('enviar-planograma')
+  await screen.findByRole('option', { name: 'Lago Sul' })
+  await userEvent.selectOptions(within(q).getByLabelText('Mercadinho deste arquivo'), 'm2')
+  await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo())
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  const p = await within(q).findByTestId('previa-planograma')
+  expect(p).toHaveTextContent('369 produtos no arquivo. 1 entram, 1 saem e 360 continuam.')
+  expect(p).toHaveTextContent('TESTE COCA')
+  await userEvent.click(within(q).getByRole('button', { name: 'Confirmar importação' }))
+  expect(await within(q).findByRole('status')).toHaveTextContent('estoque central atualizado (5 incluídos, 2 marcados para exclusão)')
+  expect(chamadas.find((c) => c.caminho === '/planograma/confirmar').corpo.mercadinho_id).toBe('m2')
+})
+
+test('exclusão no central só com confirmação, avisando quem tem saldo', async () => {
+  const chamadas = backend({
+    'GET /planograma/central': () => [200, [
+      { codigo: '1', nome: 'TESTE PIPOCA', preco_venda: 4, saldo: 0, marcado_exclusao: true },
+      { codigo: '2', nome: 'TESTE COCA', preco_venda: 12, saldo: 4, marcado_exclusao: true },
+      { codigo: '3', nome: 'TESTE AGUA', preco_venda: 2.5, saldo: 0, marcado_exclusao: false },
+    ]],
+    'POST /planograma/central/excluir': () => [200, { excluidos: 2, com_saldo: [{ codigo: '2', nome: 'TESTE COCA', saldo: 4 }], nao_marcados: [] }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  const ex = await screen.findByTestId('exclusoes-central')
+  expect(await within(ex).findByText('Saldo 4 un')).toBeInTheDocument()
+  expect(within(ex).queryByText(/TESTE AGUA/)).not.toBeInTheDocument()
+  expect(within(ex).getByRole('button', { name: 'Confirmar exclusão (0)' })).toBeDisabled()
+  await userEvent.click(within(ex).getByLabelText('Selecionar todos'))
+  expect(within(ex).getByRole('alert')).toHaveTextContent('1 selecionado(s) ainda têm saldo no central (TESTE COCA: 4 un)')
+  await userEvent.click(within(ex).getByRole('button', { name: 'Confirmar exclusão (2)' }))
+  expect(await within(ex).findByRole('status')).toHaveTextContent('2 excluídos do estoque central. Retire do central o saldo de: TESTE COCA (4 un).')
+  expect(chamadas.find((c) => c.caminho === '/planograma/central/excluir').corpo).toEqual({ codigos: ['1', '2'] })
+})
+
+test('validade: arquivo único, liga o ponto na primeira vez e mostra o resumo por mercadinho', async () => {
+  const RES = { atualizados: 200, sem_validade: 10, vencidos: 3, vencendo: 29, fora_da_lista: [{ codigo: '9', nome: 'TESTE PIPOCA' }] }
+  const chamadas = backend({
+    'POST /planograma/validade/previa': (c) => (JSON.parse(c.vinculos)['144480']
+      ? [200, { ok: true, erros: [], pontos: [{ codigo: '144480', nome: 'MERIDIAN', mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RES }] }]
+      : [200, { ok: false, erros: ['não está ligado'], pontos: [{ codigo: '144480', nome: 'MERIDIAN', mercadinho_id: null }] }]),
+    'POST /planograma/validade/confirmar': () => [200, { pontos: [{ codigo: '144480', mercadinho_nome: 'Meridian', resumo: { ...RES, fora_da_lista: 1 } }] }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  const q = await screen.findByTestId('validades-planograma')
+  expect(q).toHaveTextContent('No TouchPay: Estoque › Relatórios operacionais › Produtos a vencer')
+  await userEvent.upload(within(q).getByLabelText('Arquivo de validade (.xlsx)'), arquivo())
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
+  await userEvent.selectOptions(await within(q).findByLabelText('Ponto 144480 - MERIDIAN é qual mercadinho?'), 'm1')
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
+  expect(await within(q).findByTestId('previa-validades')).toHaveTextContent('Meridian: 200 com validade, 10 ficam sem validade, 3 vencidos e 29 vencendo.')
+  expect(q).toHaveTextContent('Fora da lista do mercadinho (ignorados) (1)')
+  await userEvent.click(within(q).getByRole('button', { name: 'Confirmar validades' }))
+  expect(await within(q).findByRole('status')).toHaveTextContent('Validades atualizadas: Meridian (200 produtos).')
+  expect(JSON.parse(chamadas.find((c) => c.caminho === '/planograma/validade/confirmar').corpo.vinculos)).toEqual({ 144480: 'm1' })
+})
