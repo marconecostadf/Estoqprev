@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -19,6 +20,8 @@ class MercadinhoNovo(BaseModel):
     prioritario: bool = False
     ativo: bool = True
     codigo_touchpay: str = ""
+    sindico_nome: str = ""
+    sindico_telefone: str = ""
 
 
 class MercadinhoEdicao(BaseModel):
@@ -27,6 +30,20 @@ class MercadinhoEdicao(BaseModel):
     prioritario: bool | None = None
     ativo: bool | None = None
     codigo_touchpay: str | None = None
+    sindico_nome: str | None = None
+    sindico_telefone: str | None = None
+
+
+def telefone_br(t: str | None) -> str | None:
+    """Só números, com DDI 55 (WhatsApp). Aceita (61) 99999-9999, 61999999999 ou +55 61 99999-9999."""
+    d = re.sub(r"\D", "", t or "")
+    if not d:
+        return None
+    if not d.startswith("55") or len(d) <= 11:
+        d = "55" + d
+    if len(d) not in (12, 13):
+        raise HTTPException(422, "Telefone inválido: use DDD + número, ex.: (61) 99999-9999.")
+    return d
 
 
 async def _codigo_livre(codigo: str, merc_id: str | None) -> None:
@@ -64,6 +81,7 @@ async def criar(dados: MercadinhoNovo, usuario: dict = Depends(pode)):
     doc = marca_teste({
         "_id": str(uuid.uuid4()), "nome": nome, "endereco": dados.endereco.strip(), "codigo_touchpay": cod or None,
         "prioritario": dados.prioritario, "ativo": dados.ativo, "criado_em": datetime.now(timezone.utc),
+        "sindico_nome": dados.sindico_nome.strip() or None, "sindico_telefone": telefone_br(dados.sindico_telefone),
     })
     await db.mercadinhos.insert_one(doc)
     detalhes = {"nome": nome, "prioritario": dados.prioritario}
@@ -88,6 +106,10 @@ async def editar(merc_id: str, dados: MercadinhoEdicao, usuario: dict = Depends(
     if "codigo_touchpay" in mud:
         await _codigo_livre(mud["codigo_touchpay"], merc_id)
         mud["codigo_touchpay"] = mud["codigo_touchpay"] or None
+    if "sindico_telefone" in mud:
+        mud["sindico_telefone"] = telefone_br(mud["sindico_telefone"])
+    if "sindico_nome" in mud:
+        mud["sindico_nome"] = mud["sindico_nome"] or None
     if mud:
         await db.mercadinhos.update_one({"_id": merc_id}, {"$set": mud})
         antes = {k: atual.get(k) for k in mud}

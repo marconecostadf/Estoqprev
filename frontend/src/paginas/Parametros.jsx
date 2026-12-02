@@ -26,7 +26,7 @@ export default function Parametros() {
     try {
       const salvo = await api('/parametros', {
         metodo: 'PUT',
-        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao) },
+        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia) },
       })
       setForm(salvo)
       setOk('Parâmetros salvos.')
@@ -51,6 +51,12 @@ export default function Parametros() {
         </label>
         <label>Avisar quando um mercadinho ficar sem importar planilha por mais de (dias)
           <input type="number" min={1} max={60} value={form.dias_alerta_importacao ?? 2} onChange={(e) => setForm({ ...form, dias_alerta_importacao: e.target.value })} />
+        </label>
+        <label>Acréscimo na cobrança de quem levou sem pagar (% sobre o total)
+          <input inputMode="decimal" value={form.percentual_acrescimo_cobranca ?? 10} onChange={(e) => setForm({ ...form, percentual_acrescimo_cobranca: e.target.value })} />
+        </label>
+        <label>Apagar foto e vídeo da pessoa depois do pagamento (dias)
+          <input type="number" min={1} max={3650} value={form.dias_apagar_midia ?? 90} onChange={(e) => setForm({ ...form, dias_apagar_midia: e.target.value })} />
         </label>
         <p className="sutil">O mercadinho prioritário é marcado no cadastro de cada mercadinho, na tela Mercadinhos.</p>
         <button type="submit">Salvar parâmetros</button>

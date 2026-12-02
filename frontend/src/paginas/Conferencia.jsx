@@ -150,6 +150,36 @@ function Contagem({ dados, recarregar, setErro, setOk }) {
   )
 }
 
+function AtribuirPessoa({ i, pessoas, acao, c }) {
+  const atribuidas = (i.atribuicoes || []).reduce((t, a) => t + a.quantidade, 0)
+  const resta = i.quantidade_perda - atribuidas
+  const [pessoa, setPessoa] = useState('')
+  const [qtd, setQtd] = useState(String(resta))
+  return (
+    <div className="atribuir" data-testid="atribuir-pessoa">
+      {(i.atribuicoes || []).map((a) => (
+        <div key={a.orcamento_id} className="item">
+          <span>{a.quantidade} un com <strong>{a.pessoa_nome || 'pessoa não identificada'}</strong> (furto/pendente)</span>
+          <button type="button" className="pequeno secundario" onClick={() => acao(`/conferencias/${c.id}/itens/${i.id}/pessoa/${a.orcamento_id}`, 'DELETE', undefined, 'Atribuição desfeita.')}>Desfazer</button>
+        </div>
+      ))}
+      {resta > 0 && (
+        <div className="acoes">
+          <label htmlFor={`pes-${i.id}`}>Quem levou?</label>
+          <select id={`pes-${i.id}`} value={pessoa} onChange={(e) => setPessoa(e.target.value)}>
+            <option value="">Escolha a pessoa</option>
+            {pessoas.map((p) => <option key={p.id} value={p.id}>{p.nome || 'Não identificada'}{p.apartamento ? ` · ${p.apartamento}` : ''} · {dataHora(p.criado_em)}</option>)}
+          </select>
+          <input aria-label="Quantidade da pessoa" type="number" min="1" max={resta} value={qtd} onChange={(e) => setQtd(e.target.value)} style={{ maxWidth: '5rem' }} />
+          <button type="button" className="pequeno" disabled={!pessoa}
+            onClick={() => acao(`/conferencias/${c.id}/itens/${i.id}/pessoa`, 'POST', { pessoa_id: pessoa, quantidade: parseInt(qtd, 10) }, 'Furto atribuído: vai para o orçamento da pessoa.')}>Atribuir</button>
+        </div>
+      )}
+      {pessoas.length === 0 && <span className="sutil">Cadastre a pessoa em "Pessoas e orçamento" para atribuir o furto.</span>}
+    </div>
+  )
+}
+
 function Revisao({ dados, setDados, setErro, setOk }) {
   const c = dados.conferencia
   const r = dados.resumo
@@ -160,6 +190,10 @@ function Revisao({ dados, setDados, setErro, setOk }) {
   const faltasAbertas = faltas.filter((i) => i.quantidade_perda > 0)
   const sobrasAbertas = sobras.filter((i) => i.quantidade_sobra > 0)
   const [troca, setTroca] = useState({ falta: '', sobra: '' })
+  const [pessoas, setPessoas] = useState([])
+  useEffect(() => {
+    if (c.local === 'mercadinho') api(`/conferencias/${c.id}/pessoas`).then(setPessoas).catch(() => {})
+  }, [c.id, c.local])
   const revisando = c.situacao === 'revisao'
 
   async function acao(caminho, metodo, corpo, msg) {
@@ -186,6 +220,9 @@ function Revisao({ dados, setDados, setErro, setOk }) {
             {Object.entries(MOTIVOS).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
           </select>
         </div>
+      )}
+      {i.motivo === 'furto' && c.local === 'mercadinho' && (
+        <AtribuirPessoa i={i} pessoas={pessoas} acao={acao} c={c} />
       )}
       {i.diferenca > 0 && i.quantidade_sobra > 0 && <span className="etiqueta destaque">Sobra: {i.quantidade_sobra} un</span>}
     </li>

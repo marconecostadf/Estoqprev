@@ -24,7 +24,7 @@ pode = exige("critica_perdas")
 @router.get("")
 async def critica(local: Literal["todos", "central", "mercadinhos"] = "todos", mercadinho_id: str | None = None,
                   de: date | None = None, ate: date | None = None,
-                  motivo: Literal["quebra", "furto", "perda", "sobra", "troca"] | None = None,
+                  motivo: Literal["quebra", "furto", "furto_pendente", "recuperado", "perda", "sobra", "troca"] | None = None,
                   direcao: Literal["falta", "sobra"] | None = None,
                   funcionario_id: str | None = None, _: dict = Depends(pode)):
     db = get_db()
@@ -60,7 +60,15 @@ async def critica(local: Literal["todos", "central", "mercadinhos"] = "todos", m
         base["local_nome"] = "Estoque central" if i["local"] == "central" else i.get("mercadinho_nome")
         partes = []
         if i.get("quantidade_perda"):
-            partes.append((i.get("motivo") or "perda", i["quantidade_perda"], -1))
+            atrib = {"furto_pendente": 0, "recuperado": 0}
+            for a in i.get("atribuicoes", []):
+                o = await db.orcamentos.find_one({"_id": a["orcamento_id"]}, {"situacao": 1})
+                if o and o["situacao"] != "cancelado":
+                    atrib["recuperado" if o["situacao"] == "pago" else "furto_pendente"] += a["quantidade"]
+            resto = i["quantidade_perda"] - sum(atrib.values())
+            if resto > 0:
+                partes.append((i.get("motivo") or "perda", resto, -1))
+            partes += [(k, q, -1) for k, q in atrib.items() if q]
         if i.get("quantidade_sobra"):
             partes.append(("sobra", i["quantidade_sobra"], 1))
         if i.get("quantidade_troca"):
@@ -73,12 +81,12 @@ async def critica(local: Literal["todos", "central", "mercadinhos"] = "todos", m
                            "valor": valor(qtd, custo) * sinal,
                            "valor_venda": valor(qtd, i["preco_venda"]) * sinal if i.get("preco_venda") else None})
 
-    totais = {m: {"unidades": 0, "valor": 0.0} for m in ("quebra", "furto", "perda", "sobra", "troca")}
+    totais = {m: {"unidades": 0, "valor": 0.0} for m in ("quebra", "furto", "furto_pendente", "recuperado", "perda", "sobra", "troca")}
     for l in linhas:
         t = totais[l["motivo"]]
         t["unidades"] += abs(l["quantidade"])
         t["valor"] = round(t["valor"] + abs(l["valor"]), 2)
-    perdas = [l for l in linhas if l["motivo"] in ("quebra", "furto", "perda")]
+    perdas = [l for l in linhas if l["motivo"] in ("quebra", "furto", "furto_pendente", "perda")]
 
     conf_ids = list({l["conferencia_id"] for l in linhas})
     trocas = [saida(t) async for t in db.trocas.find({"conferencia_id": {"$in": conf_ids}}).sort("criado_em", -1)] \

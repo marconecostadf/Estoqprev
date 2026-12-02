@@ -77,3 +77,12 @@ def exige(permissao: str):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Seu perfil não tem acesso a esta tela.")
         return usuario
     return _dep
+
+
+def exige_alguma(*permissoes: str):
+    """Dependência: libera quem tem pelo menos uma das permissões."""
+    async def _dep(usuario: dict = Depends(usuario_atual)) -> dict:
+        if not set(permissoes) & set(usuario["permissoes"]):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Seu perfil não tem acesso a esta tela.")
+        return usuario
+    return _dep

@@ -36,7 +36,7 @@ router = APIRouter(prefix="/conferencias", tags=["conferência"])
 pode = exige("conferencia")
 
 MOTIVOS_FALTA = {"quebra": "Quebra", "furto": "Furto", "perda": "Perda"}
-MOTIVOS = {**MOTIVOS_FALTA, "sobra": "Sobra"}
+MOTIVOS = {**MOTIVOS_FALTA, "sobra": "Sobra", "furto_pendente": "Furto/pendente", "recuperado": "Recuperado"}
 ABERTAS = ("contando", "revisao")
 
 
@@ -286,6 +286,8 @@ async def marcar_motivo(cid: str, item_id: str, dados: Motivo, usuario: dict = D
         raise HTTPException(404, "Item não encontrado.")
     if not item.get("diferenca") or item["diferenca"] > 0:
         raise HTTPException(422, "Só o que faltou leva motivo (quebra, furto ou perda). O que sobrou fica como sobra.")
+    if item.get("atribuicoes") and dados.motivo != "furto":
+        raise HTTPException(422, "Este furto já está atribuído a uma pessoa. Desfaça a atribuição antes de trocar o motivo.")
     await db.conferencia_itens.update_one({"_id": item_id}, {"$set": {"motivo": dados.motivo, "motivo_por_nome": usuario["nome"]}})
     return await montar(await _conferencia(cid))
 
@@ -409,3 +411,66 @@ async def cancelar(cid: str, usuario: dict = Depends(pode)):
     await db.trocas.delete_many({"conferencia_id": cid})
     await registrar("conferencia_cancelada", usuario, "conferencia", cid, {"local": _nome_local(c)})
     return {"ok": True}
+
+
+# ---------- Fase 4: furto atribuído a uma pessoa vira "furto/pendente" no orçamento dela ----------
+
+class Atribuicao(BaseModel):
+    pessoa_id: str
+    quantidade: int = Field(gt=0)
+
+
+@router.post("/{cid}/itens/{item_id}/pessoa", status_code=201)
+async def atribuir_pessoa(cid: str, item_id: str, dados: Atribuicao, usuario: dict = Depends(pode)):
+    from .pessoas import orcamento_aberto, recalcula
+    c = await _conferencia(cid, ("revisao", "finalizada"))
+    db = get_db()
+    if c["local"] != "mercadinho":
+        raise HTTPException(422, "Só a conferência de mercadinho atribui furto a uma pessoa.")
+    item = await db.conferencia_itens.find_one({"_id": item_id, "conferencia_id": cid})
+    if not item:
+        raise HTTPException(404, "Item não encontrado.")
+    if item.get("motivo") != "furto" or not item.get("quantidade_perda"):
+        raise HTTPException(422, "Marque o motivo como furto antes de escolher a pessoa.")
+    ja = sum(a["quantidade"] for a in item.get("atribuicoes", []))
+    if ja + dados.quantidade > item["quantidade_perda"]:
+        raise HTTPException(422, f"Só restam {item['quantidade_perda'] - ja} unidade(s) de furto para atribuir.")
+    pessoa = await db.pessoas.find_one({"_id": dados.pessoa_id})
+    if not pessoa or pessoa["mercadinho_id"] != c["mercadinho_id"]:
+        raise HTTPException(422, "Escolha uma pessoa cadastrada neste mercadinho.")
+    o = await orcamento_aberto(pessoa, usuario)
+    o["itens"].append({"produto_codigo": item["produto_codigo"], "produto_nome": item["produto_nome"],
+                       "quantidade": dados.quantidade, "preco_venda": item.get("preco_venda") or 0,
+                       "origem": "conferencia", "conferencia_id": cid, "conferencia_item_id": item_id})
+    recalcula(o)
+    await db.orcamentos.replace_one({"_id": o["_id"]}, o)
+    await db.conferencia_itens.update_one({"_id": item_id}, {"$push": {"atribuicoes": {
+        "pessoa_id": pessoa["_id"], "pessoa_nome": pessoa.get("nome"), "quantidade": dados.quantidade, "orcamento_id": o["_id"]}}})
+    await registrar("furto_atribuido", usuario, "conferencia", cid,
+                    {"produto": item["produto_codigo"], "quantidade": dados.quantidade, "pessoa_id": pessoa["_id"]})
+    return await montar(await _conferencia(cid))
+
+
+@router.delete("/{cid}/itens/{item_id}/pessoa/{orcamento_id}")
+async def desfazer_atribuicao(cid: str, item_id: str, orcamento_id: str, usuario: dict = Depends(pode)):
+    from .pessoas import recalcula
+    await _conferencia(cid, ("revisao", "finalizada"))
+    db = get_db()
+    o = await db.orcamentos.find_one({"_id": orcamento_id})
+    if o and o["situacao"] != "aberto":
+        raise HTTPException(409, "O orçamento desta pessoa já foi fechado. Cancele-o na tela de pessoas para desfazer.")
+    if o:
+        o["itens"] = [i for i in o["itens"] if i.get("conferencia_item_id") != item_id]
+        recalcula(o)
+        await db.orcamentos.replace_one({"_id": orcamento_id}, o)
+    await db.conferencia_itens.update_one({"_id": item_id}, {"$pull": {"atribuicoes": {"orcamento_id": orcamento_id}}})
+    await registrar("furto_atribuicao_desfeita", usuario, "conferencia", cid, {"item": item_id})
+    return await montar(await _conferencia(cid))
+
+
+@router.get("/{cid}/pessoas")
+async def pessoas_do_mercadinho(cid: str, _: dict = Depends(pode)):
+    c = await _conferencia(cid)
+    return [{"id": p["_id"], "nome": p.get("nome"), "apartamento": p.get("apartamento"), "criado_em": p["criado_em"]}
+            async for p in get_db().pessoas.find({"mercadinho_id": c["mercadinho_id"]}).sort("criado_em", -1)] \
+        if c["local"] == "mercadinho" else []

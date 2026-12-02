@@ -42,3 +42,11 @@ export async function api(caminho, { metodo = 'GET', corpo, formulario } = {}) {
   }
   return dados
 }
+
+// Baixa um arquivo protegido (foto/vídeo da pessoa) e devolve um Blob.
+export async function apiArquivo(caminho) {
+  const t = token.ler()
+  const resp = await fetch(BASE + caminho, { headers: t ? { Authorization: `Bearer ${t}` } : {} })
+  if (!resp.ok) throw new ErroApi(resp.status, resp.status === 404 ? 'Arquivo não encontrado.' : 'Não foi possível abrir o arquivo.')
+  return resp.blob()
+}

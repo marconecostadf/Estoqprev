@@ -1,0 +1,101 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
+
+const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'pessoas', 'cobranca'] }
+const MERCS = [{ id: 'P', nome: 'Meridian' }]
+const PESSOA = { id: 'p1', nome: null, mercadinho_id: 'P', mercadinho_nome: 'Meridian', apartamento: null, telefone: null,
+  tem_foto: true, tem_video: false, criado_em: '2026-11-30T10:00:00Z', criado_por_nome: 'Admin Teste' }
+const ORC = { id: 'o1', situacao: 'aberto', itens: [], subtotal: 0, unidades: 0, pago: 0, total: 0, saldo: 0 }
+const PRODUTOS = [{ produto_codigo: '1001', produto_nome: 'Coca-Cola 350ml', preco_venda: 6 }, { produto_codigo: '2001', produto_nome: 'Pipoca Bacon', preco_venda: 5 }]
+
+test('sem permissão: acesso negado', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
+  renderizar('/cobranca', { logadoComo: COMPRADOR })
+  expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
+})
+
+test('nova pessoa: foto obrigatória, compara lado a lado e "É esta pessoa" abre o cadastro dela', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /pessoas': () => [200, { pessoas: [], mercadinhos: MERCS }],
+    'POST /pessoas/comparar': () => [200, { automatico: false, candidatos: [{ ...PESSOA, id: 'p9', nome: 'Carlos', saldo_pendente: 11 }] }],
+    'GET /pessoas/p9': () => [200, { pessoa: { ...PESSOA, id: 'p9', nome: 'Carlos' }, orcamentos: [], envios_sindico: [], sindico: { nome: null, telefone: null } }],
+    'GET /pessoas/p9/orcamento': () => [200, ORC],
+    'GET /pessoas/p9/midia/foto': () => [200, {}],
+    'GET /orcamentos/o1/produtos': () => [200, PRODUTOS],
+  })
+  renderizar('/pessoas', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Nova pessoa' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Cadastrar' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('A foto é obrigatória.')
+  const arquivo = new File(['x'], 'camera.png', { type: 'image/png' })
+  await userEvent.upload(screen.getByLabelText('Foto (das câmeras do mercado)'), arquivo)
+  const cand = await screen.findByTestId('candidato')
+  expect(cand).toHaveTextContent('Carlos')
+  expect(cand).toHaveTextContent('deve R$ 11,00')
+  expect(chamadas.find((c) => c.caminho === '/pessoas/comparar').corpo.mercadinho_id).toBe('P')
+  await userEvent.click(within(cand).getByRole('button', { name: 'É esta pessoa' }))
+  expect(await screen.findByRole('heading', { name: 'Carlos' })).toBeInTheDocument()
+})
+
+test('orçamento: tocar em + soma na caixa pelo preço de venda e fechar envia para a cobrança', async () => {
+  let orc = ORC
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /pessoas': () => [200, { pessoas: [{ ...PESSOA, saldo_pendente: 0 }], mercadinhos: MERCS }],
+    'GET /pessoas/p1': () => [200, { pessoa: PESSOA, orcamentos: [], envios_sindico: [], sindico: { nome: 'Sr. João', telefone: '5561988887777' } }],
+    'GET /pessoas/p1/orcamento': () => [200, orc],
+    'GET /pessoas/p1/midia/foto': () => [200, {}],
+    'GET /orcamentos/o1/produtos': () => [200, PRODUTOS],
+    'PUT /orcamentos/o1/itens': (c) => {
+      const itens = c.itens.map((i) => ({ ...i, origem: 'manual', produto_nome: PRODUTOS.find((p) => p.produto_codigo === i.produto_codigo).produto_nome, preco_venda: PRODUTOS.find((p) => p.produto_codigo === i.produto_codigo).preco_venda }))
+      orc = { ...orc, itens, unidades: itens.reduce((t, i) => t + i.quantidade, 0), subtotal: itens.reduce((t, i) => t + i.quantidade * i.preco_venda, 0) }
+      return [200, orc]
+    },
+    'POST /orcamentos/o1/fechar': () => [200, { ...orc, situacao: 'pendente' }],
+  })
+  renderizar('/pessoas', { logadoComo: U })
+  await userEvent.click(await screen.findByTestId('pessoa'))
+  await userEvent.click(await screen.findByRole('button', { name: 'Adicionar Coca-Cola 350ml' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Mais um Coca-Cola 350ml' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Adicionar Pipoca Bacon' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo).toEqual({ itens: [{ produto_codigo: '1001', quantidade: 2 }, { produto_codigo: '2001', quantidade: 1 }] })
+  expect(await screen.findByTestId('total-orcamento')).toHaveTextContent('3 unR$ 17,00')
+  await userEvent.click(screen.getByRole('button', { name: 'Fechar orçamento' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar e enviar para cobrança' }))
+  expect(chamadas.some((c) => c.caminho === '/orcamentos/o1/fechar')).toBe(true)
+})
+
+const PEND = {
+  id: 'o1', pessoa_id: 'p1', pessoa_nome: 'Carlos', pessoa_telefone: '5561999991234', mercadinho_nome: 'Meridian', situacao: 'pendente',
+  fechado_em: '2026-11-30T10:00:00Z', tem_foto: true, itens: [{ quantidade: 2, produto_nome: 'Coca-Cola 350ml' }],
+  subtotal: 12, percentual_acrescimo: 10, acrescimo: 1.2, total: 13.2, pago: 0, saldo: 13.2, links: [], pagamentos: [], link_ativo: null,
+  whatsapp_texto: 'Olá, Carlos!', whatsapp_url: 'https://wa.me/5561999991234?text=Ol%C3%A1',
+}
+
+test('cobrança: WhatsApp, link parcial, pagamento à mão e indicadores', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /cobranca/pendencias': () => [200, { pendencias: [PEND], total_pendente: 13.2, mercadinhos: MERCS }],
+    'GET /cobranca/indicadores': () => [200, { recuperado: 20, pendente: 13.2, por_mercadinho: [{ mercadinho_id: 'P', mercadinho_nome: 'Meridian', recuperado: 20, pendente: 13.2, pessoas_pendentes: 1 }] }],
+    'GET /pessoas/p1/midia/foto': () => [200, {}],
+    'POST /cobranca/orcamentos/o1/link': (c) => [201, { ...PEND, link_ativo: { url: 'https://sandbox.asaas.com/c/x', valor: c.valor, vence_em: '2026-12-07T10:00:00Z' } }],
+    'POST /cobranca/orcamentos/o1/pagamentos': (c) => [201, { ...PEND, pago: c.valor, saldo: 13.2 - c.valor }],
+  })
+  renderizar('/cobranca', { logadoComo: U })
+  const p = await screen.findByTestId('pendencia')
+  expect(p).toHaveTextContent('2x Coca-Cola 350ml')
+  expect(p).toHaveTextContent('acréscimo de 10% (R$ 1,20) = R$ 13,20')
+  expect(within(p).getByRole('link', { name: 'Enviar no WhatsApp' })).toHaveAttribute('href', PEND.whatsapp_url)
+  expect(screen.getByTestId('indicadores')).toHaveTextContent('R$ 20,00recuperado no período')
+  await userEvent.type(within(p).getByLabelText('Valor do link'), '5,00')
+  await userEvent.click(within(p).getByRole('button', { name: 'Gerar link de pagamento' }))
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ valor: 5 })
+  expect(await within(p).findByText(/Link ativo/)).toHaveTextContent('R$ 5,00')
+  await userEvent.click(within(p).getByRole('button', { name: 'Registrar pagamento' }))
+  await userEvent.type(within(p).getByLabelText('Valor recebido'), '3,20')
+  await userEvent.click(within(p).getByRole('button', { name: 'Confirmar' }))
+  expect(chamadas.at(-1).corpo).toEqual({ valor: 3.2, forma: 'dinheiro', observacao: null })
+  expect(await within(p).findByText('Pagamento registrado.')).toBeInTheDocument()
+})
