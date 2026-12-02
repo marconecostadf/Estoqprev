@@ -10,6 +10,11 @@ Regras combinadas com o Marcone (30/11/2026):
   ao fechar, entra o percentual de acréscimo dos Parâmetros (sempre, desde a 1ª cobrança) e os itens viram
   "furto/pendente"; quando o saldo zera, viram "recuperado";
 - síndico: recebe só a foto, sem a lista de produtos, pedindo a identificação; cada envio fica registrado.
+
+Reincidentes (02/12/2026): cada pessoa ganha um número ("Pessoa #12") enquanto não tem nome, e uma ou mais
+assinaturas do rosto (coleção `rostos`), usadas para sugerir quem é numa ocorrência nova (só no mesmo mercadinho).
+Quem nunca foi identificado (sem nome) tem fotos, vídeos e assinaturas apagados depois de N dias (Parâmetros,
+padrão 180) sem ocorrência nova; o histórico de valores fica.
 """
 import asyncio
 import re
@@ -31,7 +36,8 @@ from .parametros import ler_parametros
 
 router = APIRouter(tags=["pessoas e orçamento"])
 pode = exige("pessoas")
-pode_ver = exige_alguma("pessoas", "cobranca")
+pode_ver = exige_alguma("pessoas", "cobranca", "ocorrencias")
+pode_orcar = exige_alguma("pessoas", "ocorrencias")
 
 SITUACOES = {"aberto": "Em montagem", "pendente": "Furto/pendente", "pago": "Recuperado", "cancelado": "Cancelado"}
 
@@ -72,13 +78,76 @@ async def _pessoa(pid: str) -> dict:
     return p
 
 
+def rotulo(p: dict) -> str:
+    """Nome, ou "Pessoa #12" enquanto ninguém sabe quem é."""
+    return p.get("nome") or (f"Pessoa #{p['numero']}" if p.get("numero") else "Pessoa não identificada")
+
+
 def _pessoa_saida(p: dict) -> dict:
     d = saida(dict(p))
+    d["rotulo"] = rotulo(p)
     d["tem_foto"] = bool(p.get("foto_id"))
     d["tem_video"] = bool(p.get("video_id"))
-    d.pop("foto_id", None)
-    d.pop("video_id", None)
+    for k in ("foto_id", "video_id", "assinatura_verificada"):
+        d.pop(k, None)
     return d
+
+
+async def proximo_numero(colecao: str) -> int:
+    ult = await get_db()[colecao].find_one({"numero": {"$type": "int"}}, sort=[("numero", -1)], projection={"numero": 1})
+    return (ult or {}).get("numero", 0) + 1
+
+
+async def inserir_numerado(colecao: str, doc: dict) -> dict:
+    """Insere com o próximo número livre (índice único em `numero`; tenta de novo se dois salvarem juntos)."""
+    from pymongo.errors import DuplicateKeyError
+    for _ in range(20):
+        doc["numero"] = await proximo_numero(colecao)
+        try:
+            await get_db()[colecao].insert_one(doc)
+            return doc
+        except DuplicateKeyError:
+            continue
+    raise HTTPException(409, "Tente de novo.")
+
+
+async def numerar_pessoas_antigas() -> None:
+    """Quem foi cadastrado antes dos números ganha um, pela ordem de cadastro."""
+    db = get_db()
+    async for p in db.pessoas.find({"numero": {"$exists": False}}).sort("criado_em", 1):
+        n = await proximo_numero("pessoas")
+        await db.pessoas.update_one({"_id": p["_id"], "numero": {"$exists": False}}, {"$set": {"numero": n}})
+
+
+# ---------- assinaturas do rosto ----------
+
+async def guardar_assinaturas(pessoa: dict, vetores: list, origem: str, ocorrencia_id: str | None = None) -> None:
+    if not vetores:
+        return
+    agora = datetime.now(timezone.utc)
+    await get_db().rostos.insert_many([marca_teste({
+        "_id": str(uuid.uuid4()), "pessoa_id": pessoa["_id"], "mercadinho_id": pessoa["mercadinho_id"], "vetor": v,
+        "origem": origem, "ocorrencia_id": ocorrencia_id, "criado_em": agora}) for v in vetores])
+
+
+async def assinaturas_do_mercadinho(mercadinho_id: str) -> dict[str, list]:
+    """{pessoa_id: [vetores]} das pessoas do mercadinho. Quem ainda não tem assinatura (cadastro antigo) ganha uma,
+    tirada da foto do cadastro, na primeira vez."""
+    db = get_db()
+    async for p in db.pessoas.find({"mercadinho_id": mercadinho_id, "foto_id": {"$ne": None},
+                                    "assinatura_verificada": {"$ne": True}}):
+        if not await db.rostos.count_documents({"pessoa_id": p["_id"]}, limit=1):
+            try:
+                v = await rostos.assinatura_da_foto((await midias.ler(p["foto_id"]))[0])
+            except HTTPException:
+                v = None
+            if v:
+                await guardar_assinaturas(p, [v], "cadastro")
+        await db.pessoas.update_one({"_id": p["_id"]}, {"$set": {"assinatura_verificada": True}})
+    por_pessoa: dict[str, list] = {}
+    async for r in db.rostos.find({"mercadinho_id": mercadinho_id}, {"pessoa_id": 1, "vetor": 1}):
+        por_pessoa.setdefault(r["pessoa_id"], []).append(r["vetor"])
+    return por_pessoa
 
 
 def recalcula(o: dict) -> dict:
@@ -95,7 +164,7 @@ def recalcula(o: dict) -> dict:
 async def orcamento_aberto(pessoa: dict, usuario: dict) -> dict:
     """O orçamento em montagem da pessoa (cria um se não houver)."""
     db = get_db()
-    o = await db.orcamentos.find_one({"pessoa_id": pessoa["_id"], "situacao": "aberto"})
+    o = await db.orcamentos.find_one({"pessoa_id": pessoa["_id"], "situacao": "aberto", "ocorrencia_id": None})
     if o:
         return o
     o = marca_teste({"_id": str(uuid.uuid4()), "pessoa_id": pessoa["_id"], "pessoa_nome": pessoa.get("nome"),
@@ -134,6 +203,9 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None, _: 
         t = re.escape(busca.strip())
         filtro["$or"] = [{"nome": {"$regex": t, "$options": "i"}}, {"telefone": {"$regex": t}},
                          {"apartamento": {"$regex": t, "$options": "i"}}]
+        num = re.fullmatch(r"(?:pessoa\s*)?#?\s*(\d+)", busca.strip(), re.I)
+        if num:
+            filtro["$or"].append({"numero": int(num.group(1))})
     pessoas = []
     async for p in db.pessoas.find(filtro).sort("criado_em", -1).limit(200):
         d = _pessoa_saida(p)
@@ -145,24 +217,20 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None, _: 
 
 @router.post("/pessoas/comparar")
 async def comparar(mercadinho_id: str = Form(...), foto: UploadFile = File(...), _: dict = Depends(pode)):
-    """Antes de cadastrar: as pessoas do mercadinho para comparar lado a lado (quem deve primeiro) e, se houver
-    licença do reconhecimento automático, a semelhança de cada uma."""
+    """Antes de cadastrar: as pessoas do mercadinho para comparar lado a lado e, com o reconhecimento ligado,
+    a semelhança de cada uma (só sugestão; quem decide é o usuário)."""
     db = get_db()
+    automatico = rostos.disponivel()
+    vetor = await rostos.assinatura_da_foto(await foto.read(midias.LIMITES["foto"] + 1)) if automatico else None
+    assinaturas = await assinaturas_do_mercadinho(mercadinho_id) if vetor else {}
     candidatos = []
     async for p in db.pessoas.find({"mercadinho_id": mercadinho_id, "foto_id": {"$ne": None}}).sort("criado_em", -1).limit(60):
         saldo = await saldo_pendente(p["_id"])
-        candidatos.append({**_pessoa_saida(p), "saldo_pendente": saldo, "semelhanca": None, "_foto": p["foto_id"]})
-    automatico = rostos.disponivel()
-    if automatico and candidatos:
-        nova = await foto.read(midias.LIMITES["foto"] + 1)
-        outras = [(c["id"], (await midias.ler(c["_foto"]))[0]) for c in candidatos]
-        sem = await rostos.comparar(nova, outras)
-        for c in candidatos:
-            c["semelhanca"] = sem.get(c["id"])
-    for c in candidatos:
-        c.pop("_foto")
+        sem = rostos.comparar(vetor, assinaturas[p["_id"]]) if vetor and assinaturas.get(p["_id"]) else None
+        candidatos.append({**_pessoa_saida(p), "saldo_pendente": saldo, "semelhanca": sem})
     candidatos.sort(key=lambda c: (-(c["semelhanca"] or 0), -c["saldo_pendente"]))
-    return {"automatico": automatico, "candidatos": candidatos}
+    minima = (await ler_parametros())["semelhanca_minima"]
+    return {"automatico": automatico, "rosto_encontrado": bool(vetor), "semelhanca_minima": minima, "candidatos": candidatos}
 
 
 @router.post("/pessoas", status_code=201)
@@ -174,13 +242,17 @@ async def criar(mercadinho_id: str = Form(...), nome: str = Form(""), telefone: 
         raise HTTPException(422, "Escolha o mercadinho.")
     pid = str(uuid.uuid4())
     tel = telefone_br(telefone)
-    foto_id = await midias.salvar(foto, "foto", pid)
+    dados, ctype = await midias.ler_upload(foto, "foto")
+    foto_id = await midias.guardar(dados, foto.filename or "foto", ctype, "foto", pessoa_id=pid)
     p = marca_teste({"_id": pid, "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "nome": nome.strip() or None,
                      "telefone": tel, "apartamento": apartamento.strip() or None, "observacao": observacao.strip() or None,
                      "foto_id": foto_id, "video_id": None, "criado_em": datetime.now(timezone.utc),
-                     "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"]})
-    await db.pessoas.insert_one(p)
-    await registrar("pessoa_cadastrada", usuario, "pessoa", pid, {"mercadinho": m["nome"], "nome": p["nome"]})
+                     "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"], "assinatura_verificada": True})
+    await inserir_numerado("pessoas", p)
+    v = await rostos.assinatura_da_foto(dados)
+    if v:
+        await guardar_assinaturas(p, [v], "cadastro")
+    await registrar("pessoa_cadastrada", usuario, "pessoa", pid, {"mercadinho": m["nome"], "nome": rotulo(p)})
     return _pessoa_saida(p)
 
 
@@ -191,7 +263,12 @@ async def detalhe(pid: str, _: dict = Depends(pode_ver)):
     orcs = [saida(o) async for o in db.orcamentos.find({"pessoa_id": pid}).sort("criado_em", -1)]
     envios = [saida(e) async for e in db.envios_sindico.find({"pessoa_id": pid}).sort("data", -1)]
     m = await db.mercadinhos.find_one({"_id": p["mercadinho_id"]}) or {}
-    return {"pessoa": _pessoa_saida(p), "orcamentos": orcs, "envios_sindico": envios,
+    ocorrencias = [{"id": o["_id"], "numero": o.get("numero"), "data_hora": o.get("data_hora"), "situacao": o.get("situacao"),
+                    "fotos": sum(1 for x in o.get("midias", []) if x["tipo"] == "foto"),
+                    "videos": sum(1 for x in o.get("midias", []) if x["tipo"] == "video"),
+                    "midias_apagadas": bool(o.get("midias_apagadas_em"))}
+                   async for o in db.ocorrencias.find({"pessoa_id": pid, "situacao": "concluida"}).sort("data_hora", -1)]
+    return {"pessoa": _pessoa_saida(p), "orcamentos": orcs, "envios_sindico": envios, "ocorrencias": ocorrencias,
             "sindico": {"nome": m.get("sindico_nome"), "telefone": m.get("sindico_telefone")}}
 
 
@@ -207,6 +284,7 @@ async def editar(pid: str, dados: PessoaEdicao, usuario: dict = Depends(pode)):
         await db.pessoas.update_one({"_id": pid}, {"$set": mud})
         if "nome" in mud:
             await db.orcamentos.update_many({"pessoa_id": pid}, {"$set": {"pessoa_nome": mud["nome"]}})
+            await db.ocorrencias.update_many({"pessoa_id": pid}, {"$set": {"pessoa_rotulo": rotulo({**p, **mud})}})
         await registrar("pessoa_alterada", usuario, "pessoa", pid, {"antes": {k: p.get(k) for k in mud}, "depois": mud})
     return _pessoa_saida(await _pessoa(pid))
 
@@ -219,6 +297,10 @@ async def trocar_midia(pid: str, tipo: str, arquivo: UploadFile = File(...), usu
     novo = await midias.salvar(arquivo, tipo, pid)
     await midias.apagar(p.get(f"{tipo}_id"))
     await get_db().pessoas.update_one({"_id": pid}, {"$set": {f"{tipo}_id": novo, f"{tipo}_apagado_em": None}})
+    if tipo == "foto":  # a foto nova também vira assinatura (as antigas ficam: ajudam a reconhecer)
+        v = await rostos.assinatura_da_foto((await midias.ler(novo))[0])
+        if v:
+            await guardar_assinaturas(p, [v], "cadastro")
     await registrar(f"pessoa_{tipo}_enviado", usuario, "pessoa", pid, {"arquivo": arquivo.filename})
     return _pessoa_saida(await _pessoa(pid))
 
@@ -278,7 +360,7 @@ async def _orcamento(oid: str, situacoes: tuple[str, ...] | None = None) -> dict
 
 
 @router.get("/orcamentos/{oid}/produtos")
-async def produtos_orcamento(oid: str, busca: str | None = None, _: dict = Depends(pode)):
+async def produtos_orcamento(oid: str, busca: str | None = None, _: dict = Depends(pode_orcar)):
     """Produtos da tabela de preços do mercadinho da pessoa, com o preço de venda."""
     o = await _orcamento(oid)
     db = get_db()
@@ -303,7 +385,7 @@ async def produtos_orcamento(oid: str, busca: str | None = None, _: dict = Depen
 
 
 @router.put("/orcamentos/{oid}/itens")
-async def definir_itens(oid: str, dados: ItensOrcamento, usuario: dict = Depends(pode)):
+async def definir_itens(oid: str, dados: ItensOrcamento, usuario: dict = Depends(pode_orcar)):
     """Troca os itens lançados à mão (os que vieram da conferência ficam)."""
     o = await _orcamento(oid, ("aberto",))
     juntos: dict[str, int] = {}
@@ -323,22 +405,29 @@ async def definir_itens(oid: str, dados: ItensOrcamento, usuario: dict = Depends
     return saida(o)
 
 
-@router.post("/orcamentos/{oid}/fechar")
-async def fechar(oid: str, usuario: dict = Depends(pode)):
-    """Fecha o orçamento: entra o acréscimo dos Parâmetros e a dívida vai para os pagamentos pendentes."""
-    o = await _orcamento(oid, ("aberto",))
+async def fechar_orcamento(o: dict, usuario: dict) -> dict:
+    """Entra o acréscimo dos Parâmetros e a dívida vai para os pagamentos pendentes."""
     if not o["itens"]:
         raise HTTPException(422, "Adicione pelo menos um produto.")
     pct = (await ler_parametros())["percentual_acrescimo_cobranca"]
     o.update(situacao="pendente", percentual_acrescimo=pct, fechado_em=datetime.now(timezone.utc),
              fechado_por_id=usuario["_id"], fechado_por_nome=usuario["nome"])
     recalcula(o)
-    r = await get_db().orcamentos.replace_one({"_id": oid, "situacao": "aberto"}, o)
+    r = await get_db().orcamentos.replace_one({"_id": o["_id"], "situacao": "aberto"}, o)
     if not r.modified_count:
         raise HTTPException(409, "O orçamento mudou. Atualize a tela.")
-    await registrar("orcamento_fechado", usuario, "orcamento", oid,
+    await registrar("orcamento_fechado", usuario, "orcamento", o["_id"],
                     {"pessoa": o.get("pessoa_nome"), "total": o["total"], "acrescimo_pct": pct})
-    return saida(o)
+    return o
+
+
+@router.post("/orcamentos/{oid}/fechar")
+async def fechar(oid: str, usuario: dict = Depends(pode)):
+    """Fecha o orçamento: entra o acréscimo dos Parâmetros e a dívida vai para os pagamentos pendentes."""
+    o = await _orcamento(oid, ("aberto",))
+    if o.get("ocorrencia_id"):
+        raise HTTPException(409, "Este orçamento é de uma ocorrência: conclua pela tela de Ocorrências.")
+    return saida(await fechar_orcamento(o, usuario))
 
 
 @router.post("/orcamentos/{oid}/cancelar")
@@ -373,17 +462,55 @@ async def apagar_midias_vencidas(agora: datetime | None = None) -> int:
             continue
         await midias.apagar(p.get("foto_id"))
         await midias.apagar(p.get("video_id"))
+        async for o in db.ocorrencias.find({"pessoa_id": p["_id"], "midias_apagadas_em": None}):
+            await apagar_midias_ocorrencia(o)
+            await db.ocorrencias.update_one({"_id": o["_id"]}, {"$set": {"midias_apagadas_em": agora}})
         await db.pessoas.update_one({"_id": p["_id"]}, {"$set": {"foto_id": None, "video_id": None, "midia_apagada_em": agora}})
         await registrar("midia_apagada_prazo", None, "pessoa", p["_id"], {"dias": dias})
         apagadas += 1
     return apagadas
 
 
+async def apagar_nao_identificados(agora: datetime | None = None) -> int:
+    """Quem nunca foi identificado (sem nome) e está há mais de N dias sem ocorrência nova perde fotos, vídeos e
+    assinaturas do rosto (as da pessoa e as das ocorrências dela). Valores e histórico ficam."""
+    db = get_db()
+    agora = agora or datetime.now(timezone.utc)
+    dias = (await ler_parametros())["dias_apagar_nao_identificado"]
+    limite = agora - timedelta(days=dias)
+    apagadas = 0
+    async for p in db.pessoas.find({"nome": None, "midias_nao_identificado_apagadas_em": None}):
+        ultima = p.get("ultima_ocorrencia_em") or p.get("criado_em")
+        if ultima and ultima > limite:
+            continue
+        await midias.apagar(p.get("foto_id"))
+        await midias.apagar(p.get("video_id"))
+        await db.rostos.delete_many({"pessoa_id": p["_id"]})
+        async for o in db.ocorrencias.find({"pessoa_id": p["_id"], "midias_apagadas_em": None}):
+            await apagar_midias_ocorrencia(o)
+            await db.ocorrencias.update_one({"_id": o["_id"]}, {"$set": {"midias_apagadas_em": agora}})
+        await db.pessoas.update_one({"_id": p["_id"]}, {"$set": {"foto_id": None, "video_id": None, "midia_apagada_em": agora,
+                                                                "midias_nao_identificado_apagadas_em": agora}})
+        await registrar("nao_identificado_apagado_prazo", None, "pessoa", p["_id"], {"dias": dias, "pessoa": rotulo(p)})
+        apagadas += 1
+    return apagadas
+
+
+async def apagar_midias_ocorrencia(o: dict) -> None:
+    """Fotos, vídeos e recortes de rosto de uma ocorrência (o registro e os valores ficam)."""
+    for m in o.get("midias", []):
+        await midias.apagar(m["id"])
+    for r in o.get("rostos", []):
+        await midias.apagar(r.get("recorte_id"))
+    await get_db().ocorrencias.update_one({"_id": o["_id"]}, {"$set": {"rostos.$[].vetores": []}})
+
+
 async def rotina_midias() -> None:
     """Roda na subida do app e a cada 12 horas."""
     while True:
-        try:
-            await apagar_midias_vencidas()
-        except Exception:
-            pass
+        for tarefa in (apagar_midias_vencidas, apagar_nao_identificados):
+            try:
+                await tarefa()
+            except Exception:
+                pass
         await asyncio.sleep(12 * 3600)

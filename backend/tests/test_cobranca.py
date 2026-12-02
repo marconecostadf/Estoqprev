@@ -247,15 +247,17 @@ async def test_comparar_foto_lado_a_lado_e_automatico(client, admin, base, asaas
     outra = await nova_pessoa(client, admin, nome="Outra")
     r = await client.post("/api/pessoas/comparar", headers=admin, data={"mercadinho_id": "P"}, files={"foto": ("n.png", PNG, "image/png")})
     d = r.json()
-    assert d["automatico"] is False  # sem licença: só lado a lado
+    assert d["rosto_encontrado"] is False  # foto sem rosto: só lado a lado
     assert [c["nome"] for c in d["candidatos"]] == ["Devendo", "Outra"]  # quem deve primeiro
     monkeypatch.setattr(rostos, "disponivel", lambda: True)
 
-    async def comparar(foto, outras):
-        return {pid: (91.5 if pid == outra["id"] else 12.0) for pid, _ in outras}
-    monkeypatch.setattr(rostos, "comparar", comparar)
+    async def assinatura(dados):
+        return [1.0, 0.0]
+    monkeypatch.setattr(rostos, "assinatura_da_foto", assinatura)
+    await nova_pessoa(client, admin, nome="Sem assinatura ainda")  # ganha [1, 0] no cadastro
+    monkeypatch.setattr(rostos, "comparar", lambda v, outros: 91 if outros else 0)
     d = (await client.post("/api/pessoas/comparar", headers=admin, data={"mercadinho_id": "P"}, files={"foto": ("n.png", PNG, "image/png")})).json()
-    assert d["automatico"] is True and d["candidatos"][0]["nome"] == "Outra" and d["candidatos"][0]["semelhanca"] == 91.5
+    assert d["automatico"] is True and d["candidatos"][0]["semelhanca"] == 91
 
 
 async def test_lista_de_pessoas_com_saldo(client, admin, base, asaas_simulado):

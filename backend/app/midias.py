@@ -17,7 +17,8 @@ def _bucket() -> AsyncIOMotorGridFSBucket:
     return AsyncIOMotorGridFSBucket(get_db(), bucket_name="midias")
 
 
-async def salvar(arquivo: UploadFile, tipo: str, pessoa_id: str) -> str:
+async def ler_upload(arquivo: UploadFile, tipo: str) -> tuple[bytes, str]:
+    """Confere o tipo e o tamanho e devolve (conteúdo, content-type)."""
     conteudo_tipo = (arquivo.content_type or "").lower()
     if not conteudo_tipo.startswith(TIPOS[tipo]):
         raise HTTPException(422, "Envie uma imagem (foto)." if tipo == "foto" else "Envie um arquivo de vídeo.")
@@ -26,10 +27,20 @@ async def salvar(arquivo: UploadFile, tipo: str, pessoa_id: str) -> str:
         raise HTTPException(422, "O arquivo está vazio.")
     if len(dados) > LIMITES[tipo]:
         raise HTTPException(413, f"O arquivo passa de {LIMITES[tipo] // (1024 * 1024)} MB.")
+    return dados, conteudo_tipo
+
+
+async def guardar(dados: bytes, nome: str, conteudo_tipo: str, tipo: str, **dono) -> str:
+    """Grava no GridFS. `dono` vai para os metadados (pessoa_id ou ocorrencia_id)."""
     fid = await _bucket().upload_from_stream(
-        arquivo.filename or tipo, dados,
-        metadata={"pessoa_id": pessoa_id, "tipo": tipo, "content_type": conteudo_tipo, "is_test": bool(settings.modo_teste)})
+        nome or tipo, dados,
+        metadata={**dono, "tipo": tipo, "content_type": conteudo_tipo, "is_test": bool(settings.modo_teste)})
     return str(fid)
+
+
+async def salvar(arquivo: UploadFile, tipo: str, pessoa_id: str) -> str:
+    dados, conteudo_tipo = await ler_upload(arquivo, tipo)
+    return await guardar(dados, arquivo.filename or tipo, conteudo_tipo, tipo, pessoa_id=pessoa_id)
 
 
 async def ler(fid: str) -> tuple[bytes, str]:
