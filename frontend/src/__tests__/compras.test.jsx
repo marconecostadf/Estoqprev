@@ -1,0 +1,122 @@
+import { act, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, vi } from 'vitest'
+import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
+
+const U = { ...ADMIN, nome: 'Ana Teste', permissoes: [...ADMIN.permissoes, 'compras'] }
+const ITEM = { id: 'i1', situacao: 'a_comprar', produto_codigo: '1001', produto_nome: 'TESTE Coca', codigo_barras: '789001',
+  preco_compra: 9, preco_venda: 15.99, quantidade: 14,
+  destinos: [{ mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', prioritario: true, quantidade: 8 },
+    { mercadinho_id: 'A', mercadinho_nome: 'Mercadinho A', quantidade: 6 }] }
+const LISTA = { geracao: { id: 'g1', data: '2026-11-29T12:00:00Z', funcionario_nome: 'Admin Teste' }, itens: [ITEM] }
+
+class WsFalso {
+  static ultimo = null
+  constructor(url) { this.url = url; WsFalso.ultimo = this; setTimeout(() => this.onopen && this.onopen(), 0) }
+  close() {}
+  receber(msg) { this.onmessage({ data: JSON.stringify(msg) }) }
+}
+
+beforeEach(() => { global.WebSocket = WsFalso })
+afterEach(() => { delete global.WebSocket })
+
+test('sem permissão: acesso negado', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
+  renderizar('/compras', { logadoComo: COMPRADOR })
+  expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
+})
+
+test('mostra a lista, conecta ao vivo e marca "Vou buscar" enviando o estado visto', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, LISTA],
+    'POST /compras/itens/i1/avancar': () => [200, { ...ITEM, situacao: 'indo_buscar', indo_buscar_por_nome: 'Ana Teste' }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  const item = await screen.findByTestId('item-compra')
+  expect(item).toHaveTextContent('TESTE Coca')
+  expect(item).toHaveTextContent('14 un')
+  expect(item).toHaveTextContent('Mercadinho P ★: 8')
+  expect(item).toHaveTextContent('A comprar')
+  expect(await screen.findByTestId('ao-vivo')).toHaveTextContent('Ao vivo')
+  expect(WsFalso.ultimo.url).toContain('/api/ws/compras?token=tok')
+  await userEvent.click(within(item).getByRole('button', { name: 'Vou buscar' }))
+  expect(await screen.findByText('Indo buscar')).toBeInTheDocument()
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('Indo buscar por Ana Teste')
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ de: 'a_comprar' })
+})
+
+test('atualiza na hora quando outra pessoa marca um item', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /compras/lista': () => [200, LISTA] })
+  renderizar('/compras', { logadoComo: U })
+  await screen.findByTestId('item-compra')
+  await act(async () => WsFalso.ultimo.receber({ tipo: 'item', item: { ...ITEM, situacao: 'indo_buscar', indo_buscar_por_nome: 'Bia Teste' } }))
+  const item = screen.getByTestId('item-compra')
+  expect(item).toHaveTextContent('Indo buscar por Bia Teste')
+  expect(within(item).getByRole('button', { name: 'Comprado' })).toBeInTheDocument()
+})
+
+test('comprado com excedente pede validade e envia valor real', async () => {
+  const indo = { ...ITEM, situacao: 'indo_buscar', indo_buscar_por_nome: 'Ana Teste' }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, { ...LISTA, itens: [indo] }],
+    'POST /compras/itens/i1/avancar': () => [200, { ...indo, situacao: 'comprado', comprado_por_nome: 'Ana Teste',
+      quantidade_comprada: 20, custo_real_unitario: 8.5, excedente_central: 6 }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Comprado' }))
+  expect(screen.queryByTestId('excedente')).not.toBeInTheDocument()
+  const qtd = screen.getByLabelText('Quantidade comprada')
+  await userEvent.clear(qtd)
+  await userEvent.type(qtd, '20')
+  expect(screen.getByTestId('excedente')).toHaveTextContent('6 un vão para o estoque central')
+  await userEvent.type(screen.getByLabelText('Valor pago por unidade (R$)'), '8,50')
+  await userEvent.type(screen.getByLabelText('Validade'), '2027-01-30')
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar comprado' }))
+  expect(await screen.findByText(/20 un a R\$ 8,50 · 6 un para o central/)).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({
+    quantidade_comprada: 20, valor_real_unitario: 8.5, validade: '2027-01-30', sem_validade: false, de: 'indo_buscar' })
+})
+
+test('conflito (duas pessoas ao mesmo tempo) mostra o aviso e recarrega a lista', async () => {
+  let leituras = 0
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => { leituras += 1; return [200, LISTA] },
+    'POST /compras/itens/i1/avancar': () => [409, { detail: 'Este item acabou de ser atualizado por Bia Teste. A lista foi atualizada.' }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Vou buscar' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('atualizado por Bia Teste')
+  expect(leituras).toBe(2)
+})
+
+test('voltar, ajustar quantidade, compra direta para o central e imprimir', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, LISTA],
+    'PUT /compras/itens/i1/quantidade': (c) => [200, { ...ITEM, quantidade: c.quantidade }],
+    'POST /compras/itens-central': () => [201, { id: 'i2', situacao: 'a_comprar', destino: 'central', produto_codigo: '2002',
+      produto_nome: 'TESTE Água', quantidade: 12, destinos: [] }],
+  })
+  window.print = vi.fn()
+  renderizar('/compras', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Ajustar quantidade' }))
+  const campo = screen.getByLabelText('Nova quantidade')
+  await userEvent.clear(campo)
+  await userEvent.type(campo, '20')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+  expect(await screen.findByText('20 un')).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ quantidade: 20 })
+
+  const form = screen.getByRole('form', { name: 'Comprar para o estoque central' })
+  await userEvent.type(within(form).getByLabelText('Código do produto'), '2002')
+  await userEvent.type(within(form).getByLabelText('Quantidade'), '12')
+  await userEvent.click(within(form).getByRole('button', { name: 'Incluir na lista' }))
+  expect(await screen.findByText('Direto para o estoque central')).toBeInTheDocument()
+  expect(screen.getAllByTestId('item-compra')).toHaveLength(2)
+
+  await userEvent.click(screen.getByRole('button', { name: 'Imprimir' }))
+  expect(window.print).toHaveBeenCalled()
+})

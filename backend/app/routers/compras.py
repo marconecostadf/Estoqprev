@@ -1,0 +1,237 @@
+"""Etapa 2.2 — Lista de compra compartilhada (uso no mercado), com atualização em tempo real.
+
+Estados do item: a_comprar -> indo_buscar (mostra quem foi buscar) -> comprado. Dá para voltar um passo.
+Ao marcar comprado:
+- a parte que atende a necessidade vai para os mercadinhos (prioritário primeiro) como entrega "enviada",
+  que o mercadinho confere na Etapa 2.3 (recebimento) e que desconta a necessidade da próxima lista;
+- o excedente entra no estoque central (lote do produto: soma, validade mais antiga, custo médio) com o custo real;
+- item "direto para o central": tudo entra no central.
+O custo real (valor pago ou, sem ele, o preço de compra calculado) fica sempre gravado.
+"""
+import uuid
+from datetime import date, datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+
+from ..auditoria import registrar
+from ..calculos import custo_de_compra
+from ..db import get_db, marca_teste
+from ..security import exige, usuario_do_token
+from ..tempo_real import canais
+from ..util import saida
+from .central import entrar_no_central, sair_do_central
+from .parametros import ler_parametros
+
+router = APIRouter(prefix="/compras", tags=["compras"])
+pode = exige("compras")
+CANAL = "compras"
+ORDEM = {"a_comprar": 0, "indo_buscar": 1, "comprado": 2}
+
+
+class Compra(BaseModel):
+    quantidade_comprada: int | None = Field(default=None, gt=0)
+    valor_real_unitario: float | None = Field(default=None, gt=0)
+    validade: date | None = None
+    sem_validade: bool = False
+    de: str | None = None  # estado que a pessoa estava vendo; se mudou, 409 (evita pular dois passos)
+
+
+class NovaQuantidade(BaseModel):
+    quantidade: int = Field(gt=0)
+
+
+class ItemCentral(BaseModel):
+    produto_codigo: str
+    quantidade: int = Field(gt=0)
+
+
+async def _avisar(item: dict) -> None:
+    await canais.avisar(CANAL, {"tipo": "item", "item": saida(dict(item))})
+
+
+async def _item(item_id: str) -> dict:
+    item = await get_db().itens_compra.find_one({"_id": item_id, "ativa": True})
+    if not item:
+        raise HTTPException(404, "Item não está na lista atual (a lista pode ter sido gerada de novo).")
+    return item
+
+
+async def _trocar(item: dict, de: str, mudancas: dict) -> dict:
+    """Muda o estado só se ninguém mudou antes (duas pessoas clicando ao mesmo tempo)."""
+    db = get_db()
+    r = await db.itens_compra.update_one({"_id": item["_id"], "situacao": de}, mudancas)
+    if r.modified_count == 0:
+        atual = await db.itens_compra.find_one({"_id": item["_id"]})
+        quem = atual.get("indo_buscar_por_nome") or atual.get("comprado_por_nome") or "outra pessoa"
+        raise HTTPException(409, f"Este item acabou de ser atualizado por {quem}. A lista foi atualizada.")
+    novo = await db.itens_compra.find_one({"_id": item["_id"]})
+    await _avisar(novo)
+    return novo
+
+
+@router.get("/lista")
+async def lista(_: dict = Depends(pode)):
+    db = get_db()
+    g = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
+    itens = [saida(i) async for i in db.itens_compra.find({"ativa": True})]
+    itens.sort(key=lambda i: (ORDEM.get(i["situacao"], 9), i["produto_nome"] or ""))
+    return {"geracao": saida(g) if g else None, "itens": itens}
+
+
+@router.post("/itens/{item_id}/avancar")
+async def avancar(item_id: str, dados: Compra | None = None, usuario: dict = Depends(pode)):
+    item = await _item(item_id)
+    agora = datetime.now(timezone.utc)
+    dados = dados or Compra()
+    if dados.de and dados.de != item["situacao"]:
+        quem = item.get("indo_buscar_por_nome") or item.get("comprado_por_nome") or "outra pessoa"
+        raise HTTPException(409, f"Este item acabou de ser atualizado por {quem}. A lista foi atualizada.")
+    if item["situacao"] == "a_comprar":
+        return saida(await _trocar(item, "a_comprar", {"$set": {
+            "situacao": "indo_buscar", "indo_buscar_por_id": usuario["_id"], "indo_buscar_por_nome": usuario["nome"],
+            "indo_buscar_em": agora}}))
+    if item["situacao"] != "indo_buscar":
+        raise HTTPException(422, "Este item já está comprado.")
+    return saida(await _comprar(item, dados, usuario))
+
+
+async def _comprar(item: dict, dados: Compra, usuario: dict) -> dict:
+    db = get_db()
+    agora = datetime.now(timezone.utc)
+    qtd = dados.quantidade_comprada or item["quantidade"]
+    custo_calc = item.get("preco_compra")
+    if not custo_calc:
+        prod = await db.produtos.find_one({"codigo": item["produto_codigo"]}) or {}
+        custo_calc, _ = custo_de_compra(prod.get("preco_compra"), prod.get("preco_venda") or item.get("preco_venda"),
+                                        (await ler_parametros())["percentual_custo"])
+    custo_real = dados.valor_real_unitario or custo_calc
+    if not custo_real:
+        raise HTTPException(422, "Informe o valor pago por unidade.")
+    destinos = [] if item.get("destino") == "central" else \
+        sorted(item.get("destinos", []), key=lambda d: (not d.get("prioritario"), -d["quantidade"]))
+    restante, entregas = qtd, []
+    for d in destinos:
+        q = min(d["quantidade"], restante)
+        restante -= q
+        if q > 0:
+            entregas.append((d, q))
+    excedente = restante
+    validade = None if dados.sem_validade else (dados.validade.isoformat() if dados.validade else None)
+    if excedente > 0 and not validade and not dados.sem_validade:
+        alvo = "o estoque central" if item.get("destino") == "central" else f"o excedente de {excedente} un (vai para o estoque central)"
+        raise HTTPException(422, f"Informe a validade para {alvo}, ou marque 'sem validade'.")
+
+    # 1) muda o estado primeiro (trava contra clique duplo); 2) gera entregas e entrada no central
+    novo = await _trocar(item, "indo_buscar", {"$set": {
+        "situacao": "comprado", "comprado_por_id": usuario["_id"], "comprado_por_nome": usuario["nome"],
+        "comprado_em": agora, "quantidade_comprada": qtd, "valor_real_unitario": dados.valor_real_unitario,
+        "custo_real_unitario": round(custo_real, 4), "validade_compra": validade, "excedente_central": excedente}})
+    ids_entregas = []
+    for d, q in entregas:
+        doc = marca_teste({
+            "_id": str(uuid.uuid4()), "origem": "compra", "item_compra_id": item["_id"], "geracao_id": item.get("geracao_id"),
+            "situacao": "enviada", "mercadinho_id": d["mercadinho_id"], "mercadinho_nome": d["mercadinho_nome"],
+            "prioritario": bool(d.get("prioritario")), "produto_codigo": item["produto_codigo"],
+            "produto_nome": item["produto_nome"], "codigo_barras": item.get("codigo_barras"), "lote_id": None,
+            "validade": validade, "quantidade": q, "custo_unitario": round(custo_real, 4), "criado_em": agora,
+            "enviado_em": agora, "enviado_por_id": usuario["_id"], "enviado_por_nome": usuario["nome"],
+        })
+        await db.separacoes.insert_one(doc)
+        ids_entregas.append(doc["_id"])
+    lote_id = mov_id = None
+    if excedente > 0:
+        produto = await db.produtos.find_one({"codigo": item["produto_codigo"]}) or \
+            {"codigo": item["produto_codigo"], "nome": item["produto_nome"]}
+        origem = "Compra direta para o central" if item.get("destino") == "central" else "Compra (excedente)"
+        lote, mov, _ = await entrar_no_central(usuario, produto, excedente, validade, custo_real,
+                                               f"Lista de compra — comprado por {usuario['nome']}", "entrada_compra",
+                                               origem, {"item_compra_id": item["_id"]})
+        lote_id, mov_id = lote["_id"], mov["_id"]
+    await db.itens_compra.update_one({"_id": item["_id"]}, {"$set": {
+        "entregas_ids": ids_entregas, "lote_central_id": lote_id, "movimentacao_central_id": mov_id}})
+    await registrar("compra_registrada", usuario, "item_compra", item["_id"], {
+        "produto": item["produto_codigo"], "quantidade": qtd, "custo_real": custo_real, "excedente_central": excedente,
+        "entregas": [{"mercadinho": d["mercadinho_nome"], "quantidade": q} for d, q in entregas]})
+    novo = await db.itens_compra.find_one({"_id": item["_id"]})
+    await _avisar(novo)
+    return novo
+
+
+@router.post("/itens/{item_id}/voltar")
+async def voltar(item_id: str, usuario: dict = Depends(pode)):
+    db = get_db()
+    item = await _item(item_id)
+    if item["situacao"] == "indo_buscar":
+        novo = await _trocar(item, "indo_buscar", {"$set": {"situacao": "a_comprar"},
+                                                   "$unset": {"indo_buscar_por_id": "", "indo_buscar_por_nome": "", "indo_buscar_em": ""}})
+        await registrar("compra_voltou", usuario, "item_compra", item_id, {"para": "a_comprar"})
+        return saida(novo)
+    if item["situacao"] != "comprado":
+        raise HTTPException(422, "O item já está em \"A comprar\".")
+    ids = item.get("entregas_ids", [])
+    if ids and await db.separacoes.count_documents({"_id": {"$in": ids}, "situacao": {"$ne": "enviada"}}):
+        raise HTTPException(422, "Não dá para voltar: o mercadinho já conferiu o recebimento desta compra.")
+    if item.get("lote_central_id") and item.get("excedente_central"):
+        lote = await db.lotes_central.find_one({"_id": item["lote_central_id"]})
+        if not lote or lote["quantidade"] < item["excedente_central"]:
+            raise HTTPException(422, "Não dá para voltar: o excedente desta compra já saiu do estoque central.")
+    novo = await _trocar(item, "comprado", {"$set": {"situacao": "indo_buscar"}, "$unset": {
+        "comprado_por_id": "", "comprado_por_nome": "", "comprado_em": "", "quantidade_comprada": "",
+        "valor_real_unitario": "", "custo_real_unitario": "", "validade_compra": "", "entregas_ids": "",
+        "lote_central_id": "", "movimentacao_central_id": "", "excedente_central": ""}})
+    if ids:
+        await db.separacoes.delete_many({"_id": {"$in": ids}, "situacao": "enviada"})
+    if item.get("lote_central_id") and item.get("excedente_central"):
+        await sair_do_central(usuario, item["lote_central_id"], item["excedente_central"], "estorno_compra",
+                              "Compra desfeita na lista de compra", "Estorno de compra", {"item_compra_id": item_id})
+    await registrar("compra_voltou", usuario, "item_compra", item_id, {"para": "indo_buscar", "desfez": item.get("quantidade_comprada")})
+    return saida(novo)
+
+
+@router.put("/itens/{item_id}/quantidade")
+async def ajustar_quantidade(item_id: str, dados: NovaQuantidade, usuario: dict = Depends(pode)):
+    item = await _item(item_id)
+    if item["situacao"] == "comprado":
+        raise HTTPException(422, "Volte o item antes de ajustar a quantidade.")
+    novo = await _trocar(item, item["situacao"], {"$set": {"quantidade": dados.quantidade}})
+    await registrar("compra_quantidade_ajustada", usuario, "item_compra", item_id,
+                    {"antes": item["quantidade"], "depois": dados.quantidade})
+    return saida(novo)
+
+
+@router.post("/itens-central", status_code=201)
+async def comprar_para_o_central(dados: ItemCentral, usuario: dict = Depends(pode)):
+    db = get_db()
+    prod = await db.produtos.find_one({"codigo": dados.produto_codigo})
+    if not prod:
+        raise HTTPException(422, "Produto não encontrado no cadastro geral.")
+    g = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
+    preco, _ = custo_de_compra(prod.get("preco_compra"), prod.get("preco_venda"), (await ler_parametros())["percentual_custo"])
+    item = marca_teste({
+        "_id": str(uuid.uuid4()), "geracao_id": g["_id"] if g else None, "ativa": True, "situacao": "a_comprar",
+        "destino": "central", "produto_codigo": prod["codigo"], "produto_nome": prod["nome"],
+        "codigo_barras": prod.get("codigo_barras"), "preco_compra": preco, "preco_venda": prod.get("preco_venda"),
+        "quantidade": dados.quantidade, "destinos": [], "criado_em": datetime.now(timezone.utc),
+        "criado_por_nome": usuario["nome"],
+    })
+    await db.itens_compra.insert_one(item)
+    await registrar("compra_central_incluida", usuario, "item_compra", item["_id"],
+                    {"produto": prod["codigo"], "quantidade": dados.quantidade})
+    await _avisar(item)
+    return saida(item)
+
+
+async def tempo_real(ws: WebSocket, token: str = Query(...)):
+    usuario = await usuario_do_token(token)
+    if not usuario or "compras" not in usuario["permissoes"]:
+        await ws.close(code=4401)
+        return
+    await canais.entrar(CANAL, ws)
+    try:
+        while True:
+            await ws.receive_text()  # mantém a conexão; o app só escuta
+    except WebSocketDisconnect:
+        pass
+    finally:
+        canais.sair(CANAL, ws)

@@ -101,3 +101,42 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .sep.alerta { background: #fef3c7; padding: .5rem; border-radius: 6px; }
 .validade-sep { display: block; font-size: .95rem; }
 .validade-sep.alerta strong { color: #92400e; font-size: 1.05rem; }
+/* Dashboard */
+.dashboard { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.painel { border-top: 4px solid var(--ouro); }
+.painel.alerta-grave { border-top-color: #dc2626; background: #fff7f7; }
+.painel.alerta-leve { border-top-color: #f59e0b; }
+.painel-topo { display: flex; justify-content: space-between; align-items: baseline; }
+.painel-topo a { color: var(--cor); font-weight: 600; }
+.painel h3 { font-size: 1rem; }
+.nums { display: flex; gap: 1rem; flex-wrap: wrap; margin: .3rem 0; }
+.num { display: grid; }
+.num strong { font-size: 1.6rem; line-height: 1.1; }
+.num span { font-size: .8rem; color: var(--sutil); }
+.mini { list-style: none; padding: 0; margin: .3rem 0; display: grid; gap: .35rem; font-size: .95rem; }
+.mini li.atrasado { color: #92400e; }
+.secao { margin-top: 1.5rem; }
+/* Comprar no mercado (2.2) */
+.item-compra .estado { margin: .4rem 0; }
+.item-compra.estado-indo_buscar { border-left: 5px solid var(--ouro); }
+.item-compra.estado-comprado { opacity: .8; border-left: 5px solid #16a34a; }
+.linha-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .4rem .6rem; align-items: end; }
+.form-comprado { display: grid; gap: .5rem; margin-top: .5rem; }
+.excedente { background: #fef3c7; border-radius: 8px; padding: .5rem .7rem; display: grid; gap: .3rem; }
+.caixa { display: flex; gap: .4rem; align-items: center; }
+@media print {
+  .lateral, .topo-celular, .fundo-menu, .nao-imprimir, button { display: none !important; }
+  .conteudo { margin: 0; padding: 0; max-width: none; }
+  body { background: #fff; }
+  .cartao { break-inside: avoid; box-shadow: none; border: 1px solid #999; }
+  .validade-sep strong { font-weight: 800; }
+}
+/* Separação e recebimento (2.3) */
+.barra-acao { align-items: center; margin: .5rem 0; position: sticky; top: 0; background: var(--fundo, #fff); padding: .4rem 0; z-index: 5; }
+.sep.vencido { background: #fee2e2; padding: .5rem; border-radius: 6px; }
+.validade-sep.vencido strong { color: #b91c1c; font-size: 1.05rem; }
+@media print { .sep.alerta, .sep.vencido { border: 2px solid #000; } .validade-sep strong { text-decoration: underline; } }
+.form-recebimento { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: flex-end; margin-top: .5rem; }
+.form-recebimento .campo { display: grid; gap: .2rem; min-width: 160px; flex: 1 1 160px; }
+.form-recebimento button { flex: 0 0 auto; }
+.form-recebimento .divergencia { flex-basis: 100%; margin: 0; }

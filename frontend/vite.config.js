@@ -26,7 +26,7 @@ export default defineConfig({
       workbox: { navigateFallbackDenylist: [/^\/api/] },
     }),
   ],
-  server: { proxy: { '/api': 'http://localhost:8000' } },
-  preview: { proxy: { '/api': 'http://localhost:8000' } },
+  server: { proxy: { '/api': { target: 'http://localhost:8000', ws: true } } },
+  preview: { proxy: { '/api': { target: 'http://localhost:8000', ws: true } } },
   test: { environment: 'jsdom', globals: true, setupFiles: './src/setupTests.js' },
 })

@@ -40,7 +40,8 @@ async def enviado_apos_excel(mercadinho_id: str, produto_codigo: str, desde: dat
     total = 0
     async for s in db.separacoes.find({"mercadinho_id": mercadinho_id, "produto_codigo": produto_codigo,
                                        "situacao": {"$in": list(JA_ENVIADA)}, "enviado_em": filtro_data}):
-        total += s["quantidade"]
+        # recebido: vale o que o mercadinho conferiu; ainda em trânsito: o que foi enviado
+        total += s["quantidade_recebida"] if s.get("quantidade_recebida") is not None else s["quantidade"]
     async for t in db.transferencias.find({"destino_mercadinho_id": mercadinho_id, "produto_codigo": produto_codigo,
                                            "data": filtro_data}):
         total += t["quantidade"]

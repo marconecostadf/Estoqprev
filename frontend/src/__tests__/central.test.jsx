@@ -118,18 +118,18 @@ test('histórico mostra tipo, quantidade, custo, origem, destino, motivo e funci
 
 const ALERTAS = { prazo_alerta_dias: 30, vencidos: [{ lote_id: 'l1', produto_codigo: '1001' }], vencendo: [{ lote_id: 'l9' }, { lote_id: 'l8' }] }
 
-test('aviso de validade no início e no estoque central, com o prazo dos parâmetros', async () => {
+test('aviso de validade no estoque central, com o prazo dos parâmetros', async () => {
   backend({ 'GET /central/alertas': () => [200, ALERTAS] })
-  renderizar('/', { logadoComo: U })
+  renderizar('/estoque-central', { logadoComo: U })
   const aviso = await screen.findByRole('alert', { name: 'Verificação de validade' })
   expect(aviso).toHaveTextContent('1 produto(s) vencido(s) e 2 vencendo em até 30 dias')
-  expect(within(aviso).getByRole('link', { name: 'Ver produtos' })).toHaveAttribute('href', '/estoque-central?alerta=1')
+  expect(within(aviso).getByRole('button', { name: 'Ver produtos' })).toBeInTheDocument()
 })
 
 test('sem vencidos nem vencendo não mostra aviso', async () => {
   backend({ 'GET /central/alertas': () => [200, { prazo_alerta_dias: 30, vencidos: [], vencendo: [] }] })
-  renderizar('/', { logadoComo: U })
-  await screen.findByText('Olá, Admin Teste')
+  renderizar('/estoque-central', { logadoComo: U })
+  await screen.findByRole('button', { name: /TESTE Coca/ })
   expect(screen.queryByRole('alert', { name: 'Verificação de validade' })).toBeNull()
 })
 

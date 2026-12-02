@@ -34,6 +34,9 @@ TIPOS = {
     "ajuste_entrada": "Ajuste para mais",
     "ajuste_saida": "Ajuste para menos",
     "validade_alterada": "Validade alterada",
+    "entrada_compra": "Entrada de compra",
+    "estorno_compra": "Estorno de compra",
+    "saida_envio": "Envio para mercadinho",
 }
 
 
@@ -126,20 +129,23 @@ async def buscar_produtos(busca: str = Query(min_length=1), _: dict = Depends(po
     return itens
 
 
-@router.post("/entradas", status_code=201)
-async def entrada_manual(dados: Entrada, usuario: dict = Depends(pode)):
-    motivo = _motivo(dados.motivo)
-    produto = await _produto(dados.produto_codigo)
+async def entrar_no_central(usuario: dict, produto: dict, quantidade: int, validade: str | None, custo: float,
+                            motivo: str, tipo: str = "entrada_manual", origem: str = "Lançamento manual",
+                            extra: dict | None = None) -> tuple[dict, dict, bool]:
+    """Entrada no estoque central (um lote por produto: soma, validade mais antiga, custo médio).
+
+    Usada pelo lançamento manual e pelas compras (excedente ou compra direta para o central).
+    Devolve (lote, movimentação, somou_em_lote_existente).
+    """
     db = get_db()
-    validade = dados.validade.isoformat() if dados.validade else None
     agora = datetime.now(timezone.utc)
-    recebida = {"validade": validade, "quantidade": dados.quantidade, "data": agora}
+    recebida = {"validade": validade, "quantidade": quantidade, "data": agora}
     lote = await _lote_para_somar(produto["codigo"])
     if lote:
-        novo_custo = custo_medio(lote["quantidade"], lote["custo_unitario"], dados.quantidade, dados.custo_unitario)
+        novo_custo = custo_medio(lote["quantidade"], lote["custo_unitario"], quantidade, custo)
         nova_validade = validade_mais_antiga(lote.get("validade"), validade)
         r = await db.lotes_central.update_one({"_id": lote["_id"], "quantidade": lote["quantidade"]}, {
-            "$inc": {"quantidade": dados.quantidade},
+            "$inc": {"quantidade": quantidade},
             "$set": {"custo_unitario": novo_custo, "validade": nova_validade, "atualizado_em": agora},
             "$push": {"validades_recebidas": recebida}})
         if r.modified_count == 0:
@@ -148,18 +154,49 @@ async def entrada_manual(dados: Entrada, usuario: dict = Depends(pode)):
     else:
         lote = marca_teste({
             "_id": str(uuid.uuid4()), "produto_codigo": produto["codigo"], "produto_nome": produto["nome"],
-            "validade": validade, "quantidade": dados.quantidade, "custo_unitario": round(dados.custo_unitario, 4),
+            "validade": validade, "quantidade": quantidade, "custo_unitario": round(custo, 4),
             "validades_recebidas": [recebida], "criado_em": agora, "atualizado_em": agora,
         })
         await db.lotes_central.insert_one(lote)
         somou = False
-    mov = await _movimentar(usuario, "entrada_manual", produto, {**lote, "validade": validade}, dados.quantidade,
-                            dados.custo_unitario, motivo, "Lançamento manual", LOCAL)
+    mov = await _movimentar(usuario, tipo, produto, {**lote, "validade": validade}, quantidade, custo, motivo, origem, LOCAL)
+    if extra:
+        await db.movimentacoes_central.update_one({"_id": mov["_id"]}, {"$set": extra})
+        mov.update(extra)
     await registrar("central_entrada", usuario, "lote_central", lote["_id"],
-                    {"produto": produto["codigo"], "quantidade": dados.quantidade, "validade": validade,
-                     "custo_unitario": dados.custo_unitario, "somou_em_lote_existente": somou, "motivo": motivo})
-    return {"lote": saida(await db.lotes_central.find_one({"_id": lote["_id"]})), "movimentacao": saida(mov),
-            "somou_em_lote_existente": somou}
+                    {"produto": produto["codigo"], "quantidade": quantidade, "validade": validade, "tipo": tipo,
+                     "custo_unitario": custo, "somou_em_lote_existente": somou, "motivo": motivo})
+    return await db.lotes_central.find_one({"_id": lote["_id"]}), mov, somou
+
+
+@router.post("/entradas", status_code=201)
+async def entrada_manual(dados: Entrada, usuario: dict = Depends(pode)):
+    motivo = _motivo(dados.motivo)
+    produto = await _produto(dados.produto_codigo)
+    validade = dados.validade.isoformat() if dados.validade else None
+    lote, mov, somou = await entrar_no_central(usuario, produto, dados.quantidade, validade, dados.custo_unitario, motivo)
+    return {"lote": saida(lote), "movimentacao": saida(mov), "somou_em_lote_existente": somou}
+
+
+async def sair_do_central(usuario: dict, lote_id: str, quantidade: int, tipo: str, motivo: str, destino: str,
+                          extra: dict | None = None) -> tuple[dict, dict]:
+    """Baixa no lote (nunca negativo, protegido contra concorrência) e registra a movimentação."""
+    db = get_db()
+    lote = await db.lotes_central.find_one({"_id": lote_id})
+    if not lote:
+        raise HTTPException(404, "Lote do estoque central não encontrado.")
+    r = await db.lotes_central.update_one(
+        {"_id": lote_id, "quantidade": {"$gte": quantidade}},
+        {"$inc": {"quantidade": -quantidade}, "$set": {"atualizado_em": datetime.now(timezone.utc)}})
+    if r.modified_count == 0:
+        raise HTTPException(422, f"O estoque central tem só {lote['quantidade']} unidade(s) de {lote.get('produto_nome')}.")
+    produto = await db.produtos.find_one({"codigo": lote["produto_codigo"]}) or \
+        {"codigo": lote["produto_codigo"], "nome": lote.get("produto_nome")}
+    mov = await _movimentar(usuario, tipo, produto, lote, quantidade, lote["custo_unitario"], motivo, LOCAL, destino)
+    if extra:
+        await db.movimentacoes_central.update_one({"_id": mov["_id"]}, {"$set": extra})
+        mov.update(extra)
+    return await db.lotes_central.find_one({"_id": lote_id}), mov
 
 
 @router.post("/ajustes", status_code=201)

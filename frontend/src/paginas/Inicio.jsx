@@ -1,16 +1,129 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { api } from '../api'
 import { useAuth } from '../auth'
 import { TELAS } from '../telas'
-import AlertaValidade from '../componentes/AlertaValidade'
+import { dataBR, dataHora, real } from '../formatos'
+
+const TIPOS_MOV = {
+  entrada_manual: 'Entrada manual', ajuste_entrada: 'Ajuste para mais', ajuste_saida: 'Ajuste para menos',
+  validade_alterada: 'Validade alterada', saida_envio: 'Envio para mercadinho', entrada_compra: 'Entrada de compra',
+}
+
+function Cartao({ titulo, link, alerta, children, testid }) {
+  return (
+    <div className={`cartao painel ${alerta ? `alerta-${alerta}` : ''}`} data-testid={testid}>
+      <div className="painel-topo">
+        <h3>{titulo}</h3>
+        {link && <Link to={link}>Ver</Link>}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function Numero({ valor, rotulo }) {
+  return <div className="num"><strong>{valor}</strong><span>{rotulo}</span></div>
+}
 
 export default function Inicio() {
   const { usuario, pode } = useAuth()
+  const [d, setD] = useState(null)
+  useEffect(() => { api('/dashboard').then(setD).catch(() => setD({})) }, [])
   const telas = TELAS.filter((t) => pode(t.permissao))
+
   return (
     <section>
       <h2>Olá, {usuario.nome}</h2>
       <p className="sutil">Perfil: {usuario.perfil_nome}</p>
-      {pode('estoque_central') && <AlertaValidade />}
+
+      {d && Object.keys(d).length > 0 && (
+        <div className="dashboard">
+          {d.validade && (
+            <Cartao titulo="Validade no estoque central" link="/estoque-central?alerta=1" testid="card-validade"
+              alerta={d.validade.vencidos.length ? 'grave' : d.validade.vencendo.length ? 'leve' : null}>
+              <div className="nums">
+                <Numero valor={d.validade.vencidos.length} rotulo="vencidos" />
+                <Numero valor={d.validade.vencendo.length} rotulo={`vencendo em até ${d.validade.prazo_alerta_dias} dias`} />
+              </div>
+            </Cartao>
+          )}
+          {d.central && (
+            <Cartao titulo="Estoque central" link="/estoque-central" testid="card-central">
+              <div className="nums">
+                <Numero valor={d.central.produtos} rotulo="produtos" />
+                <Numero valor={d.central.unidades} rotulo="unidades" />
+                <Numero valor={real(d.central.valor_total)} rotulo="pelo custo" />
+              </div>
+            </Cartao>
+          )}
+          {'lista_compra' in d && (
+            <Cartao titulo="Lista de compra atual" link="/lista-compra" testid="card-lista">
+              {d.lista_compra ? (
+                <>
+                  <div className="nums">
+                    <Numero valor={d.lista_compra.a_comprar} rotulo={`de ${d.lista_compra.itens} itens a comprar`} />
+                    <Numero valor={d.lista_compra.unidades} rotulo="unidades" />
+                    <Numero valor={real(d.lista_compra.valor_estimado)} rotulo="estimado" />
+                  </div>
+                  <p className="sutil">Gerada em {dataHora(d.lista_compra.data)} por {d.lista_compra.funcionario_nome}</p>
+                </>
+              ) : <p className="sutil">Nenhuma lista gerada.</p>}
+            </Cartao>
+          )}
+          {d.separacao && (
+            <Cartao titulo="Separação do central" link="/separacao" testid="card-separacao">
+              {d.separacao.length === 0 ? <p className="sutil">Nada reservado para os mercadinhos.</p> : (
+                <ul className="mini">
+                  {d.separacao.map((s) => (
+                    <li key={s.mercadinho_nome}>{s.mercadinho_nome}{s.prioritario && ' ★'} <strong>{s.unidades} un</strong> <span className="sutil">({s.itens} itens)</span></li>
+                  ))}
+                </ul>
+              )}
+            </Cartao>
+          )}
+          {d.importacoes && (
+            <Cartao titulo="Importações de planilha" link={pode('importacao') ? '/importacao' : null} testid="card-importacoes"
+              alerta={d.importacoes.mercadinhos.some((m) => m.alerta) ? 'leve' : null}>
+              <ul className="mini">
+                {d.importacoes.mercadinhos.map((m) => (
+                  <li key={m.mercadinho_id} className={m.alerta ? 'atrasado' : ''}>
+                    {m.mercadinho_nome}: {m.ultima_importacao_em ? dataHora(m.ultima_importacao_em) : 'nunca importou'}
+                    {m.alerta && <span className="etiqueta destaque">mais de {d.importacoes.dias_alerta} dias</span>}
+                  </li>
+                ))}
+              </ul>
+            </Cartao>
+          )}
+          {d.importacoes && (
+            <Cartao titulo="Abaixo do estoque mínimo" testid="card-minimo">
+              <ul className="mini">
+                {d.importacoes.mercadinhos.map((m) => (
+                  <li key={m.mercadinho_id}>{m.mercadinho_nome}: <strong>{m.abaixo_do_minimo}</strong> produto(s)</li>
+                ))}
+              </ul>
+              <p className="sutil">Pelo último Excel de cada mercadinho.</p>
+            </Cartao>
+          )}
+          {d.movimentacoes && (
+            <Cartao titulo="Últimas movimentações do central" link="/estoque-central" testid="card-movimentacoes">
+              {d.movimentacoes.length === 0 ? <p className="sutil">Nenhuma movimentação.</p> : (
+                <ul className="mini">
+                  {d.movimentacoes.map((m) => (
+                    <li key={m.id}>
+                      <strong>{TIPOS_MOV[m.tipo] || m.tipo}</strong> · {m.produto_nome}
+                      {m.tipo === 'validade_alterada' ? ` · ${dataBR(m.validade)}` : ` · ${m.quantidade} un`}
+                      <div className="sutil">{dataHora(m.data)} · {m.funcionario_nome}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Cartao>
+          )}
+        </div>
+      )}
+
+      <h3 className="secao">Acesso rápido</h3>
       {telas.length === 0 ? (
         <p className="cartao">Ainda não há telas liberadas para o seu perfil.</p>
       ) : (

@@ -12,14 +12,14 @@ def test_custo_arredonda_meio_para_cima():
 
 async def test_parametros_padrao(client, admin):
     r = await client.get("/api/parametros", headers=admin)
-    assert r.json() == {"percentual_custo": 60.0, "prazo_alerta_validade_dias": 30}
+    assert r.json() == {"percentual_custo": 60.0, "prazo_alerta_validade_dias": 30, "dias_alerta_importacao": 2}
 
 
 async def test_alterar_parametros_e_persistir(client, admin):
     r = await client.put("/api/parametros", headers=admin, json={"percentual_custo": 55, "prazo_alerta_validade_dias": 40})
     assert r.status_code == 200
     r = await client.get("/api/parametros", headers=admin)
-    assert r.json() == {"percentual_custo": 55.0, "prazo_alerta_validade_dias": 40}
+    assert r.json() == {"percentual_custo": 55.0, "prazo_alerta_validade_dias": 40, "dias_alerta_importacao": 2}
 
 
 async def test_custo_exemplo_usa_percentual_salvo(client, admin):
