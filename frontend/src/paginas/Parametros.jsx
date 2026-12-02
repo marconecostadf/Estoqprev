@@ -26,7 +26,7 @@ export default function Parametros() {
     try {
       const salvo = await api('/parametros', {
         metodo: 'PUT',
-        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia), endereco_cameras: form.endereco_cameras ?? '' },
+        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia), endereco_cameras: form.endereco_cameras ?? '', semelhanca_minima: Number(form.semelhanca_minima ?? 75), dias_apagar_nao_identificado: Number(form.dias_apagar_nao_identificado ?? 180) },
       })
       setForm(salvo)
       setOk('Parâmetros salvos.')
@@ -57,6 +57,12 @@ export default function Parametros() {
         </label>
         <label>Apagar foto e vídeo da pessoa depois do pagamento (dias)
           <input type="number" min={1} max={3650} value={form.dias_apagar_midia ?? 90} onChange={(e) => setForm({ ...form, dias_apagar_midia: e.target.value })} />
+        </label>
+        <label>Reconhecimento: sugerir a pessoa a partir de (% de semelhança)
+          <input type="number" min={50} max={99} value={form.semelhanca_minima ?? 75} onChange={(e) => setForm({ ...form, semelhanca_minima: e.target.value })} />
+        </label>
+        <label>Apagar fotos e rosto de quem nunca foi identificado depois de (dias sem ocorrência nova)
+          <input type="number" min={7} max={3650} value={form.dias_apagar_nao_identificado ?? 180} onChange={(e) => setForm({ ...form, dias_apagar_nao_identificado: e.target.value })} />
         </label>
         <label>Endereço das câmeras pela web (opcional)
           <input type="url" value={form.endereco_cameras ?? ''} placeholder="https://..." onChange={(e) => setForm({ ...form, endereco_cameras: e.target.value })} />

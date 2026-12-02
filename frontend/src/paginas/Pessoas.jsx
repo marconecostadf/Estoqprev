@@ -24,15 +24,15 @@ function Comparar({ mercadinhoId, foto, previa, aoEscolher }) {
   return (
     <div className="comparar" data-testid="comparar">
       <h4>Já está cadastrada? Compare com a foto nova</h4>
-      <p className="sutil">{res.automatico ? 'Ordenado pela semelhança do reconhecimento automático. Confira a olho antes de escolher.' : 'Compare a olho. Quem deve aparece primeiro.'}</p>
+      <p className="sutil">{res.automatico && res.rosto_encontrado ? 'Ordenado pela semelhança do reconhecimento automático. Confira a olho antes de escolher.' : res.automatico ? 'Não achei rosto na foto nova. Compare a olho. Quem deve aparece primeiro.' : 'Compare a olho. Quem deve aparece primeiro.'}</p>
       <div className="comparar-grade">
         <div className="comparar-nova"><img src={previa} alt="Foto nova" className="foto-pessoa" /><strong>Foto nova</strong></div>
         {res.candidatos.map((c) => (
           <div key={c.id} className="comparar-item" data-testid="candidato">
             <Midia pessoaId={c.id} />
-            <strong>{c.nome || 'Não identificada'}</strong>
+            <strong>{c.rotulo || c.nome || 'Não identificada'}</strong>
             <span className="sutil">{c.apartamento || ''}{c.saldo_pendente > 0 ? ` · deve ${real(c.saldo_pendente)}` : ''}</span>
-            {c.semelhanca != null && <span className={`etiqueta ${c.semelhanca >= 80 ? 'verde' : 'cinza'}`}>{c.semelhanca}% parecida</span>}
+            {c.semelhanca != null && <span className={`etiqueta ${c.semelhanca >= (res.semelhanca_minima || 75) ? 'verde' : 'cinza'}`}>{c.semelhanca}% parecida</span>}
             <button type="button" className="pequeno" onClick={() => aoEscolher(c.id)}>É esta pessoa</button>
           </div>
         ))}
@@ -162,7 +162,8 @@ function Detalhe({ id, voltar }) {
           {p.tem_foto ? <Midia pessoaId={id} versao={versao} className="grande" /> : <div className="midia-vazia grande">Foto apagada pelo prazo</div>}
         </div>
         <div className="pessoa-dados">
-          <h3>{p.nome || 'Pessoa não identificada'}</h3>
+          <h3>{p.rotulo || p.nome || 'Pessoa não identificada'}</h3>
+          {!p.nome && <p className="sutil">Ainda sem nome. Quando souber quem é, preencha os dados abaixo: todo o histórico fica junto.</p>}
           <div className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}{p.telefone ? ` · ${p.telefone}` : ''}</div>
           <div className="sutil">Cadastrada em {dataHora(p.criado_em)} por {p.criado_por_nome}</div>
           {p.tem_video && <Midia pessoaId={id} tipo="video" versao={versao} />}
@@ -187,6 +188,21 @@ function Detalhe({ id, voltar }) {
           <label>Observação<input value={edit.observacao} onChange={(e) => setEdit({ ...edit, observacao: e.target.value })} /></label>
           <button type="submit">Salvar dados</button>
         </form>
+      )}
+      {d.ocorrencias?.length > 0 && (
+        <div className="cartao">
+          <h3>Ocorrências ({d.ocorrencias.length})</h3>
+          <ul className="lista">
+            {d.ocorrencias.map((o) => (
+              <li key={o.id} className="item sep" data-testid="ocorrencia-pessoa">
+                <span>#{o.numero} · {dataHora(o.data_hora)}
+                  <div className="sutil">{o.midias_apagadas ? 'fotos e vídeos apagados pelo prazo' : `${o.fotos} foto${o.fotos === 1 ? '' : 's'}${o.videos ? ` · ${o.videos} vídeo${o.videos === 1 ? '' : 's'}` : ''}`}</div>
+                </span>
+                {pode('ocorrencias') && <Link to={`/ocorrencias?id=${o.id}`}>Ver</Link>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {editar && <Sindico d={d} setOk={setOk} setErro={setErro} recarregar={carregar} />}
       {editar && aberto && (
@@ -222,7 +238,7 @@ export default function Pessoas() {
   const [filtro, setFiltro] = useState({ mercadinho_id: '', busca: '' })
   const [params] = useSearchParams()
   const [novo, setNovo] = useState(params.get('nova') === '1')
-  const [aberta, setAberta] = useState(null)
+  const [aberta, setAberta] = useState(params.get('id'))
   const [erro, setErro] = useState('')
 
   const carregar = useCallback(() => {
@@ -253,7 +269,7 @@ export default function Pessoas() {
           </select>
         </div>
         <div>
-          <label htmlFor="p-busca">Buscar (nome, telefone ou apartamento)</label>
+          <label htmlFor="p-busca">Buscar (nome, telefone, apartamento ou nº)</label>
           <input id="p-busca" value={filtro.busca} onChange={(e) => setFiltro({ ...filtro, busca: e.target.value })} />
         </div>
       </div>
@@ -263,7 +279,7 @@ export default function Pessoas() {
           <li key={p.id}>
             <button className="cartao pessoa-cartao" onClick={() => setAberta(p.id)} data-testid="pessoa">
               {p.tem_foto ? <Midia pessoaId={p.id} /> : <div className="midia-vazia">Foto apagada</div>}
-              <strong>{p.nome || 'Não identificada'}</strong>
+              <strong>{p.rotulo || p.nome || 'Não identificada'}</strong>
               <span className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · ${p.apartamento}` : ''}</span>
               {p.saldo_pendente > 0 ? <span className="etiqueta vermelho">Deve {real(p.saldo_pendente)}</span> : <span className="etiqueta cinza">Sem pendência</span>}
             </button>
