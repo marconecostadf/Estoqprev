@@ -10,7 +10,7 @@ Publique o app EstoqPrev do repositório GitHub `marconecostadf/Estoqprev` (use 
 - Use um MongoDB 6 ou mais novo. O app cria sozinho os índices, os 4 perfis e os parâmetros no primeiro start.
 
 **2. Backend (pasta `backend/`, FastAPI, Python 3.11+)**
-- Instale com `pip install -r requirements.txt`.
+- Instale com `pip install -r requirements.txt` (inclui o OpenCV do reconhecimento de rostos; os modelos já estão em `backend/modelos/`, não baixe nada).
 - Rode com `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
 - Configure estas variáveis de ambiente como segredos (nunca no código):
   - `MONGO_URL`, `DB_NAME=estoqprev`
@@ -35,7 +35,7 @@ Publique o app EstoqPrev do repositório GitHub `marconecostadf/Estoqprev` (use 
 - Informe ao Marcone a URL do webhook: `https://<endereço publicado>/api/asaas/webhook`. Ele cadastra essa URL na Asaas, com o mesmo token de `ASAAS_WEBHOOK_TOKEN`.
 
 **6. Perfis de acesso e planos**
-- Adicione aos perfis de acesso e aos planos todas as 18 funções do app: `funcionarios`, `acessos`, `perfis`, `mercadinhos`, `parametros`, `auditoria`, `importacao`, `planograma`, `estoque_central`, `lista_compra`, `compras`, `separacao`, `recebimento`, `validade`, `conferencia`, `critica_perdas`, `pessoas`, `cobranca`.
+- Adicione aos perfis de acesso e aos planos todas as 20 funções do app: `funcionarios`, `acessos`, `perfis`, `mercadinhos`, `parametros`, `auditoria`, `importacao`, `planograma`, `estoque_central`, `lista_compra`, `compras`, `separacao`, `recebimento`, `validade`, `conferencia`, `acerto_estoque`, `critica_perdas`, `pessoas`, `cobranca`, `ocorrencias`.
 - O perfil Administrador já tem todas. Os outros perfis são ajustados pelo Marcone na tela **Perfis e permissões** (sugestão em `docs/fase-5.md`).
 
 **7. Ao terminar os testes, apague todos os dados criados para teste**
