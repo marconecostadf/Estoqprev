@@ -5,6 +5,8 @@ pymongo>=4.8
 pyjwt>=2.9
 bcrypt>=4.2
 python-dotenv>=1.0
+opencv-python-headless>=4.10,<5   # reconhecimento de rostos (modelos em backend/modelos)
+numpy>=1.26
 pydantic>=2.8
 # testes
 pytest>=8.3

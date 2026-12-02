@@ -18,6 +18,8 @@ PARAMETROS_PADRAO = {
     "percentual_acrescimo_cobranca": 10.0,
     "dias_apagar_midia": 90,
     "endereco_cameras": "",
+    "semelhanca_minima": 75,
+    "dias_apagar_nao_identificado": 180,
 }
 
 

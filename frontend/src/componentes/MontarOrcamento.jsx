@@ -4,7 +4,8 @@ import Aviso from './Aviso'
 import { real } from '../formatos'
 
 // Orçamento: arrastar o produto para a caixa (PC) ou tocar em "+" (celular). Preço de venda do mercadinho.
-export default function MontarOrcamento({ orcamento, aoMudar }) {
+// Na ocorrência, `aoFechar` troca o "Fechar orçamento" por "Concluir ocorrência".
+export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, rotuloFechar = 'Fechar orçamento', rotuloConfirmar = 'Confirmar e enviar para cobrança' }) {
   const [produtos, setProdutos] = useState([])
   const [busca, setBusca] = useState('')
   const [erro, setErro] = useState('')
@@ -36,7 +37,11 @@ export default function MontarOrcamento({ orcamento, aoMudar }) {
   }
   async function fechar() {
     setErro('')
-    try { aoMudar(await api(`/orcamentos/${o.id}/fechar`, { metodo: 'POST' })); setConfirmar(false) } catch (e) { setErro(e.message) }
+    try {
+      if (aoFechar) await aoFechar()
+      else aoMudar(await api(`/orcamentos/${o.id}/fechar`, { metodo: 'POST' }))
+      setConfirmar(false)
+    } catch (e) { setErro(e.message) }
   }
 
   return (
@@ -83,10 +88,10 @@ export default function MontarOrcamento({ orcamento, aoMudar }) {
         <p className="sutil">Ao fechar, entra o acréscimo dos Parâmetros e a dívida vai para a Cobrança.</p>
         <Aviso erro={erro} />
         {!confirmar ? (
-          <button type="button" disabled={!o.itens.length} onClick={() => setConfirmar(true)}>Fechar orçamento</button>
+          <button type="button" disabled={!o.itens.length} onClick={() => setConfirmar(true)}>{rotuloFechar}</button>
         ) : (
           <div className="acoes">
-            <button type="button" onClick={fechar}>Confirmar e enviar para cobrança</button>
+            <button type="button" onClick={fechar}>{rotuloConfirmar}</button>
             <button type="button" className="secundario" onClick={() => setConfirmar(false)}>Voltar</button>
           </div>
         )}

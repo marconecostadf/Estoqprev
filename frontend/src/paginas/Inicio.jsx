@@ -28,7 +28,7 @@ function Cartao({ titulo, link, alerta, children, testid }) {
 
 // Atalho para as câmeras. O SIM Next é um programa do computador (não abre dentro do app);
 // quando houver acesso pela web, o endereço dos Parâmetros abre numa janela ao lado.
-function Cameras({ endereco, podeCadastrar }) {
+function Cameras({ endereco, podeCadastrar, podeOcorrencia, abertas }) {
   const abrir = () => window.open(endereco, 'estoqprev-cameras', 'width=1200,height=800')
   return (
     <div className="cartao cameras" data-testid="card-cameras">
@@ -37,11 +37,17 @@ function Cameras({ endereco, podeCadastrar }) {
         <h3>Câmeras</h3>
         {endereco
           ? <p className="sutil">Abre as câmeras numa janela separada. Alterne entre as duas janelas e arraste a foto ou o vídeo para o cadastro da pessoa.</p>
-          : <p className="sutil">Abra o SIM Next no computador, exporte a foto ou o vídeo e arraste o arquivo para o cadastro da pessoa. Se um dia acessar as câmeras pelo navegador, coloque o endereço em Parâmetros e este botão abre direto.</p>}
+          : <p className="sutil">{podeOcorrencia
+            ? 'Abra o SIM Next no computador, exporte as fotos e os vídeos e arraste para a Nova ocorrência. O sistema sugere quem é pelo rosto.'
+            : 'Abra o SIM Next no computador, exporte a foto ou o vídeo e arraste o arquivo para o cadastro da pessoa.'} Se um dia acessar as câmeras pelo navegador, coloque o endereço em Parâmetros e este botão abre direto.</p>}
+        {podeOcorrencia && abertas > 0 && (
+          <p><Link to="/ocorrencias">{abertas} ocorrência{abertas === 1 ? '' : 's'} em andamento</Link></p>
+        )}
       </div>
       <div className="acoes">
-        {endereco && <button onClick={abrir}>Abrir câmeras</button>}
-        {podeCadastrar && <Link className="botao secundario" to="/pessoas?nova=1">Cadastrar pessoa</Link>}
+        {podeOcorrencia && <Link className="botao" to="/ocorrencias?nova=1">Nova ocorrência</Link>}
+        {endereco && <button className={podeOcorrencia ? 'secundario' : ''} onClick={abrir}>Abrir câmeras</button>}
+        {podeCadastrar && !podeOcorrencia && <Link className="botao secundario" to="/pessoas?nova=1">Cadastrar pessoa</Link>}
       </div>
     </div>
   )
@@ -63,7 +69,7 @@ export default function Inicio() {
       <p className="sutil">Perfil: {usuario.perfil_nome}</p>
       <InstalarApp />
 
-      {d?.cameras && <Cameras endereco={d.cameras.endereco} podeCadastrar={pode('pessoas')} />}
+      {d?.cameras && <Cameras endereco={d.cameras.endereco} podeCadastrar={pode('pessoas')} podeOcorrencia={pode('ocorrencias')} abertas={d.cameras.ocorrencias_abertas || 0} />}
 
       {d && Object.keys(d).filter((k) => k !== 'cameras').length > 0 && (
         <div className="dashboard">

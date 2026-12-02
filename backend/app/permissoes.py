@@ -24,6 +24,7 @@ PERMISSOES: dict[str, str] = {
     "critica_perdas": "Crítica de quebra e divergência",
     "pessoas": "Pessoas e orçamento (quem levou sem pagar)",
     "cobranca": "Cobrança e pagamentos pendentes",
+    "ocorrencias": "Ocorrências e reconhecimento de reincidentes",
 }
 
 PERFIL_ADMIN = "administrador"

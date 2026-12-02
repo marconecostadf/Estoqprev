@@ -1,0 +1,384 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { api } from '../api'
+import Aviso from '../componentes/Aviso'
+import Midia, { MidiaProtegida } from '../componentes/Midia'
+import MontarOrcamento from '../componentes/MontarOrcamento'
+import { dataHora, real } from '../formatos'
+
+const CHAVE_MERCADINHO = 'estoqprev_ocorrencia_mercadinho'
+const toque = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
+const lerLocal = (k) => { try { return localStorage.getItem(k) } catch { return null } }
+const gravarLocal = (k, v) => { try { localStorage.setItem(k, v) } catch { /* sem armazenamento */ } }
+
+function agoraLocal() {
+  const d = new Date()
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+
+function Passos({ atual }) {
+  const nomes = ['O que aconteceu', 'Quem é', 'O que levou']
+  return (
+    <ol className="passos-ocorrencia" aria-label="Passos">
+      {nomes.map((n, i) => (
+        <li key={n} className={i + 1 === atual ? 'atual' : i + 1 < atual ? 'feito' : ''} aria-current={i + 1 === atual ? 'step' : undefined}>
+          <span className="passo-num">{i + 1 < atual ? '✓' : i + 1}</span>{n}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+// Passo 1: área para soltar várias fotos e vídeos de uma vez (no celular, só fotos).
+function SoltarVarios({ arquivos, setArquivos }) {
+  const entrada = useRef(null)
+  const [sobre, setSobre] = useState(false)
+  const [erro, setErro] = useState('')
+  const celular = toque()
+  function juntar(lista) {
+    setErro('')
+    const aceitos = []
+    for (const a of lista) {
+      const foto = a.type.startsWith('image/')
+      const video = a.type.startsWith('video/')
+      if (!foto && !video) { setErro(`${a.name}: só fotos ou vídeos.`); continue }
+      if (video && celular) { setErro('O vídeo é enviado pelo computador.'); continue }
+      if (video && a.size > 50 * 1024 * 1024) { setErro(`${a.name}: o vídeo passa de 50 MB.`); continue }
+      aceitos.push({ arquivo: a, url: foto ? URL.createObjectURL(a) : null })
+    }
+    const todos = [...arquivos, ...aceitos]
+    if (todos.length > 10) setErro('No máximo 10 arquivos por ocorrência.')
+    setArquivos(todos.slice(0, 10))
+  }
+  return (
+    <div className="soltar-campo">
+      <span className="soltar-rotulo">Fotos e vídeos das câmeras</span>
+      <div className={`soltar-area grande ${sobre ? 'sobre' : ''}`} data-testid="soltar-varios" role="button" tabIndex={0}
+        onClick={() => entrada.current?.click()}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); entrada.current?.click() } }}
+        onDragOver={(e) => { e.preventDefault(); setSobre(true) }} onDragLeave={() => setSobre(false)}
+        onDrop={(e) => { e.preventDefault(); setSobre(false); juntar([...(e.dataTransfer?.files || [])]) }}>
+        <strong>{celular ? 'Toque para tirar ou escolher fotos' : 'Arraste aqui as fotos e os vídeos exportados do SIM Next'}</strong>
+        <span className="sutil">{celular ? 'a câmera ou a galeria do celular' : 'ou clique para escolher · pode soltar vários de uma vez · vídeo até 50 MB'}</span>
+      </div>
+      <input ref={entrada} type="file" multiple aria-label="Fotos e vídeos" accept={celular ? 'image/*' : 'image/*,video/*'}
+        className="soltar-entrada" onChange={(e) => { juntar([...e.target.files]); e.target.value = '' }} />
+      {erro && <span className="erro-campo" role="alert">{erro}</span>}
+      {arquivos.length > 0 && (
+        <ul className="miniaturas">
+          {arquivos.map((a, i) => (
+            <li key={`${a.arquivo.name}-${i}`} data-testid="miniatura">
+              {a.url ? <img src={a.url} alt={a.arquivo.name} /> : <div className="miniatura-video">🎬<span>{a.arquivo.name}</span></div>}
+              <button type="button" className="tirar" aria-label={`Tirar ${a.arquivo.name}`}
+                onClick={() => setArquivos(arquivos.filter((_, k) => k !== i))}>×</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function Passo1({ mercadinhos, aoCriar }) {
+  const salvo = lerLocal(CHAVE_MERCADINHO)
+  const [merc, setMerc] = useState(mercadinhos.find((m) => m.id === salvo)?.id || mercadinhos[0]?.id || '')
+  const [quando, setQuando] = useState(agoraLocal())
+  const [obs, setObs] = useState('')
+  const [arquivos, setArquivos] = useState([])
+  const [enviando, setEnviando] = useState(false)
+  const [erro, setErro] = useState('')
+
+  async function avancar(e) {
+    e.preventDefault(); setErro('')
+    if (!arquivos.length) return setErro('Adicione pelo menos uma foto ou um vídeo.')
+    const fd = new FormData()
+    fd.append('mercadinho_id', merc)
+    fd.append('data_hora', new Date(quando).toISOString())
+    fd.append('observacao', obs)
+    arquivos.forEach((a) => fd.append('arquivos', a.arquivo))
+    setEnviando(true)
+    try {
+      gravarLocal(CHAVE_MERCADINHO, merc)
+      aoCriar(await api('/ocorrencias', { metodo: 'POST', formulario: fd }))
+    } catch (err) { setErro(err.message) } finally { setEnviando(false) }
+  }
+  return (
+    <form className="cartao formulario largo" onSubmit={avancar} aria-label="O que aconteceu">
+      <div className="linha-campos">
+        <label>Mercadinho
+          <select value={merc} onChange={(e) => setMerc(e.target.value)} required>
+            {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+        </label>
+        <label>Data e hora do fato
+          <input type="datetime-local" value={quando} max={agoraLocal()} onChange={(e) => setQuando(e.target.value)} required />
+        </label>
+      </div>
+      <SoltarVarios arquivos={arquivos} setArquivos={setArquivos} />
+      <label>Observação (opcional)<input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="ex.: camisa azul, entrou com mochila" /></label>
+      <Aviso erro={erro} />
+      <button type="submit" disabled={enviando || !merc}>{enviando ? 'Procurando rostos…' : 'Próximo: quem é →'}</button>
+    </form>
+  )
+}
+
+function CartaoSugestao({ s, aoConfirmar, aoRecusar }) {
+  return (
+    <div className="sugestao" data-testid="sugestao">
+      {s.tem_foto ? <Midia pessoaId={s.id} /> : <div className="midia-vazia">Sem foto</div>}
+      <div className="sugestao-texto">
+        <span className="etiqueta verde grande-etiqueta">{s.semelhanca}% parecida</span>
+        <strong>Parece ser {s.nome || `a ${s.rotulo}`}</strong>
+        <span className="sutil">{s.ocorrencias} ocorrência{s.ocorrencias === 1 ? '' : 's'}{s.saldo_pendente > 0 ? ` · deve ${real(s.saldo_pendente)}` : ''}</span>
+      </div>
+      <div className="acoes">
+        <button type="button" onClick={aoConfirmar}>É ela</button>
+        <button type="button" className="secundario" onClick={aoRecusar}>Não é</button>
+      </div>
+    </div>
+  )
+}
+
+function Passo2({ d, acao }) {
+  const o = d.ocorrencia
+  const [rostoId, setRostoId] = useState(o.rostos[0]?.id || null)
+  const [lista, setLista] = useState(false)
+  const sugestoes = (rostoId && d.sugestoes[rostoId]) || []
+  const escolher = (pessoa_id) => acao(`/ocorrencias/${o.id}/pessoa`, { pessoa_id: pessoa_id || null, rosto_id: rostoId })
+  return (
+    <div className="cartao passo2">
+      {o.rostos.length > 1 && (
+        <>
+          <p><strong>Achei {o.rostos.length} rostos nas imagens.</strong> Toque em quem levou os produtos.</p>
+          <div className="rostos-escolha">
+            {o.rostos.map((r) => (
+              <button type="button" key={r.id} className={`rosto-botao ${r.id === rostoId ? 'escolhido' : ''}`} onClick={() => setRostoId(r.id)} aria-pressed={r.id === rostoId}>
+                <MidiaProtegida caminho={`/ocorrencias/${o.id}/rostos/${r.id}`} alt="Rosto encontrado" />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="passo2-grade">
+        <div className="rosto-atual">
+          {rostoId
+            ? <MidiaProtegida caminho={`/ocorrencias/${o.id}/rostos/${rostoId}`} alt="Rosto da ocorrência" />
+            : <div className="midia-vazia">Sem rosto</div>}
+          <span className="sutil">{rostoId ? 'Rosto desta ocorrência' : 'Não achei rosto nas imagens'}</span>
+        </div>
+        <div className="sugestoes">
+          {!d.reconhecimento && <p className="sutil">O reconhecimento automático está desligado. Escolha a pessoa na lista, a olho.</p>}
+          {d.reconhecimento && rostoId && sugestoes.length === 0 && (
+            <p><strong>Ninguém parecido neste mercadinho.</strong> <span className="sutil">(mostro a partir de {d.semelhanca_minima}% de semelhança)</span></p>
+          )}
+          {d.reconhecimento && !rostoId && <p><strong>Não achei rosto nas fotos.</strong> Escolha na lista ou cadastre como pessoa nova.</p>}
+          {sugestoes.map((s) => (
+            <CartaoSugestao key={s.id} s={s} aoConfirmar={() => escolher(s.id)}
+              aoRecusar={() => acao(`/ocorrencias/${o.id}/recusar`, { pessoa_id: s.id })} />
+          ))}
+          <button type="button" className={sugestoes.length ? 'secundario' : ''} onClick={() => escolher(null)}>
+            {sugestoes.length ? 'Não é nenhuma delas: pessoa nova' : 'É uma pessoa nova'}
+          </button>
+          <p className="sutil">Pessoa nova recebe um número (ex.: Pessoa #13). O nome você coloca depois, no cadastro dela.</p>
+          {d.pessoas_do_mercadinho.length > 0 && (
+            <button type="button" className="link" onClick={() => setLista(!lista)} aria-expanded={lista}>
+              {lista ? 'Esconder a lista' : `Escolher na lista do mercadinho (${d.pessoas_do_mercadinho.length})`}
+            </button>
+          )}
+        </div>
+      </div>
+      {lista && (
+        <div className="comparar-grade">
+          {d.pessoas_do_mercadinho.map((p) => (
+            <div key={p.id} className="comparar-item" data-testid="pessoa-lista">
+              {p.tem_foto ? <Midia pessoaId={p.id} /> : <div className="midia-vazia">Sem foto</div>}
+              <strong>{p.rotulo}</strong>
+              <span className="sutil">{p.saldo_pendente > 0 ? `deve ${real(p.saldo_pendente)}` : 'sem pendência'}</span>
+              <button type="button" className="pequeno" onClick={() => escolher(p.id)}>É esta</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Passo3({ d, setD, acao, concluir }) {
+  return (
+    <div className="cartao">
+      <div className="pessoa-escolhida">
+        {d.pessoa?.tem_foto ? <Midia pessoaId={d.pessoa.id} className="mini" /> : null}
+        <div>
+          <strong>{d.pessoa?.rotulo}</strong>
+          <div className="sutil">{d.ocorrencia.mercadinho_nome} · {dataHora(d.ocorrencia.data_hora)}</div>
+        </div>
+        <button type="button" className="secundario pequeno" onClick={() => acao(`/ocorrencias/${d.ocorrencia.id}/voltar`)}>← Trocar pessoa</button>
+      </div>
+      <MontarOrcamento orcamento={d.orcamento} aoMudar={(orc) => setD({ ...d, orcamento: orc })} aoFechar={concluir}
+        rotuloFechar="Concluir ocorrência" rotuloConfirmar="Confirmar: vai para a Cobrança" />
+    </div>
+  )
+}
+
+function Galeria({ o }) {
+  if (o.midias_apagadas_em) return <p className="sutil">Fotos e vídeos apagados pelo prazo.</p>
+  return (
+    <div className="galeria">
+      {o.midias.map((m) => (
+        <MidiaProtegida key={m.id} caminho={`/ocorrencias/${o.id}/midias/${m.id}`} tipo={m.tipo} alt={m.nome} />
+      ))}
+    </div>
+  )
+}
+
+function Concluida({ d, novaOcorrencia }) {
+  const o = d.ocorrencia
+  return (
+    <div className="cartao">
+      <h3>Ocorrência #{o.numero}</h3>
+      <p>{o.mercadinho_nome} · {dataHora(o.data_hora)}{o.observacao ? ` · ${o.observacao}` : ''}</p>
+      <p>
+        {d.pessoa && <Link to={`/pessoas?id=${d.pessoa.id}`}><strong>{d.pessoa.rotulo}</strong></Link>}
+        {o.total != null && <> · {real(o.total)} enviados para a Cobrança</>}
+      </p>
+      {d.orcamento && (
+        <ul className="mini">
+          {d.orcamento.itens.map((i) => <li key={i.produto_codigo}>{i.quantidade}x {i.produto_nome}</li>)}
+        </ul>
+      )}
+      <Galeria o={o} />
+      {novaOcorrencia && <div className="acoes"><button type="button" onClick={novaOcorrencia}>Nova ocorrência</button></div>}
+    </div>
+  )
+}
+
+function Assistente({ id, mercadinhos, aoTrocarId, aoSair }) {
+  const [d, setD] = useState(null)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [descartar, setDescartar] = useState(false)
+  const [ocupado, setOcupado] = useState(false)
+
+  useEffect(() => {
+    setErro(''); setOk('')
+    if (!id) { setD(null); return }
+    api(`/ocorrencias/${id}`).then(setD).catch((e) => setErro(e.message))
+  }, [id])
+
+  const acao = useCallback(async (caminho, corpo) => {
+    setErro(''); setOcupado(true)
+    try { setD(await api(caminho, { metodo: 'POST', corpo: corpo || {} })) } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }, [])
+
+  async function concluir() {
+    const r = await api(`/ocorrencias/${d.ocorrencia.id}/concluir`, { metodo: 'POST' })
+    setD(r)
+    setOk(`Ocorrência concluída. ${real(r.ocorrencia.total)} foi para a Cobrança de ${r.pessoa?.rotulo}.`)
+  }
+  async function confirmarDescarte() {
+    setErro('')
+    try { await api(`/ocorrencias/${d.ocorrencia.id}`, { metodo: 'DELETE' }); aoSair() } catch (e) { setErro(e.message) }
+  }
+
+  const o = d?.ocorrencia
+  const passo = !o ? 1 : o.situacao === 'concluida' ? 4 : o.pessoa_id ? 3 : 2
+  useEffect(() => { try { window.scrollTo(0, 0) } catch { /* jsdom */ } }, [passo])
+  if (id && !d) return <Aviso erro={erro} />
+  return (
+    <>
+      <div className="cabecalho">
+        <h2>{o ? `Ocorrência #${o.numero}` : 'Nova ocorrência'}</h2>
+        <button type="button" className="secundario" onClick={aoSair}>← Ocorrências</button>
+      </div>
+      {passo <= 3 && <Passos atual={passo} />}
+      {passo > 1 && passo <= 3 && (
+        <p className="sutil">{o.mercadinho_nome} · {dataHora(o.data_hora)} · {o.midias.length} arquivo{o.midias.length === 1 ? '' : 's'}</p>
+      )}
+      <Aviso erro={erro} ok={ok} />
+      {passo === 1 && <Passo1 mercadinhos={mercadinhos} aoCriar={(r) => { setD(r); aoTrocarId(r.ocorrencia.id) }} />}
+      <div className={ocupado ? 'ocupado' : ''}>
+        {passo === 2 && <Passo2 key={o.id} d={d} acao={acao} />}
+        {passo === 3 && <Passo3 d={d} setD={setD} acao={acao} concluir={concluir} />}
+        {passo === 4 && <Concluida d={d} novaOcorrencia={() => aoTrocarId(null)} />}
+      </div>
+      {passo > 1 && passo <= 3 && (
+        <div className="descartar">
+          {!descartar
+            ? <button type="button" className="link" onClick={() => setDescartar(true)}>Descartar esta ocorrência</button>
+            : (
+              <div className="acoes">
+                <span>Apagar a ocorrência, os arquivos{o.pessoa_criada_id ? ' e a pessoa nova' : ''}?</span>
+                <button type="button" onClick={confirmarDescarte}>Sim, descartar</button>
+                <button type="button" className="secundario" onClick={() => setDescartar(false)}>Não</button>
+              </div>
+            )}
+        </div>
+      )}
+    </>
+  )
+}
+
+const SITUACAO = { aberta: ['Em andamento', 'amarelo'], concluida: ['Concluída', 'verde'] }
+
+export default function Ocorrencias() {
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const [dados, setDados] = useState(null)
+  const [merc, setMerc] = useState('')
+  const [erro, setErro] = useState('')
+  const id = params.get('id')
+  const nova = params.get('nova') === '1'
+
+  useEffect(() => {
+    if (id || nova) return
+    api(`/ocorrencias${merc ? `?mercadinho_id=${merc}` : ''}`).then(setDados).catch((e) => setErro(e.message))
+  }, [merc, id, nova])
+  useEffect(() => {
+    if (!dados && (id || nova)) api('/ocorrencias?situacao=aberta').then(setDados).catch((e) => setErro(e.message))
+  }, [dados, id, nova])
+
+  if (id || nova) {
+    if (!dados) return <section><Aviso erro={erro} /></section>
+    return (
+      <section>
+        <Assistente id={id} mercadinhos={dados.mercadinhos}
+          aoTrocarId={(novoId) => setParams(novoId ? { id: novoId } : { nova: '1' }, { replace: !!novoId })}
+          aoSair={() => { setDados(null); navigate('/ocorrencias') }} />
+      </section>
+    )
+  }
+  return (
+    <section>
+      <div className="cabecalho">
+        <h2>Ocorrências</h2>
+        <button onClick={() => setParams({ nova: '1' })}>Nova ocorrência</button>
+      </div>
+      <p className="sutil">Cada furto visto nas câmeras: fotos, vídeos, quem foi e o que levou. O sistema sugere quem é pelo rosto, e você confirma.</p>
+      <Aviso erro={erro} />
+      <div className="filtros">
+        <div>
+          <label htmlFor="o-merc">Mercadinho</label>
+          <select id="o-merc" value={merc} onChange={(e) => setMerc(e.target.value)}>
+            <option value="">Todos</option>
+            {(dados?.mercadinhos || []).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+        </div>
+      </div>
+      {dados && dados.ocorrencias.length === 0 && <p className="cartao">Nenhuma ocorrência ainda. Toque em "Nova ocorrência" para registrar a primeira.</p>}
+      <ul className="lista">
+        {(dados?.ocorrencias || []).map((o) => (
+          <li key={o.id}>
+            <button className="cartao ocorrencia-linha" onClick={() => setParams({ id: o.id })} data-testid="ocorrencia">
+              <span>
+                <strong>#{o.numero}</strong> · {dataHora(o.data_hora)} · {o.mercadinho_nome}
+                <div className="sutil">{o.pessoa_rotulo || 'Pessoa ainda não escolhida'} · {o.fotos} foto{o.fotos === 1 ? '' : 's'}{o.videos ? ` · ${o.videos} vídeo${o.videos === 1 ? '' : 's'}` : ''}{o.total != null ? ` · ${real(o.total)}` : ''}</div>
+              </span>
+              <span className={`etiqueta ${SITUACAO[o.situacao]?.[1] || 'cinza'}`}>{SITUACAO[o.situacao]?.[0] || o.situacao}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

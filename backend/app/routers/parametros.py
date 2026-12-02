@@ -20,6 +20,8 @@ class ParametrosEdicao(BaseModel):
     percentual_acrescimo_cobranca: float | None = None
     dias_apagar_midia: int | None = None
     endereco_cameras: str | None = None
+    semelhanca_minima: int | None = None
+    dias_apagar_nao_identificado: int | None = None
 
 
 async def ler_parametros() -> dict:
@@ -28,7 +30,9 @@ async def ler_parametros() -> dict:
             "dias_alerta_importacao": doc.get("dias_alerta_importacao", PARAMETROS_PADRAO["dias_alerta_importacao"]),
             "percentual_acrescimo_cobranca": doc.get("percentual_acrescimo_cobranca", PARAMETROS_PADRAO["percentual_acrescimo_cobranca"]),
             "dias_apagar_midia": doc.get("dias_apagar_midia", PARAMETROS_PADRAO["dias_apagar_midia"]),
-            "endereco_cameras": doc.get("endereco_cameras", PARAMETROS_PADRAO["endereco_cameras"])}
+            "endereco_cameras": doc.get("endereco_cameras", PARAMETROS_PADRAO["endereco_cameras"]),
+            "semelhanca_minima": doc.get("semelhanca_minima", PARAMETROS_PADRAO["semelhanca_minima"]),
+            "dias_apagar_nao_identificado": doc.get("dias_apagar_nao_identificado", PARAMETROS_PADRAO["dias_apagar_nao_identificado"])}
 
 
 @router.get("")
@@ -49,6 +53,10 @@ async def alterar(dados: ParametrosEdicao, usuario: dict = Depends(pode)):
         raise HTTPException(422, "O acréscimo da cobrança deve ficar entre 0 e 100%.")
     if "dias_apagar_midia" in mud and not (1 <= mud["dias_apagar_midia"] <= 3650):
         raise HTTPException(422, "O prazo para apagar foto e vídeo deve ficar entre 1 e 3650 dias.")
+    if "semelhanca_minima" in mud and not (50 <= mud["semelhanca_minima"] <= 99):
+        raise HTTPException(422, "A semelhança mínima para sugerir deve ficar entre 50% e 99%.")
+    if "dias_apagar_nao_identificado" in mud and not (7 <= mud["dias_apagar_nao_identificado"] <= 3650):
+        raise HTTPException(422, "O prazo para quem nunca foi identificado deve ficar entre 7 e 3650 dias.")
     if "endereco_cameras" in mud:
         mud["endereco_cameras"] = mud["endereco_cameras"].strip()
         if mud["endereco_cameras"] and not mud["endereco_cameras"].lower().startswith(("http://", "https://")):
