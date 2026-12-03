@@ -1,0 +1,60 @@
+# Comprar no mercado — melhorias de 03/12/2026
+
+Pedido do Marcone: na tela **Comprar no mercado**, botão **Comprado** ao lado de **Vou buscar** (pula a fase "Indo buscar"), botão **Não encontrado**, itens não encontrados com as mesmas ações da aba Todos (o operador vai a outro mercado e continua a compra) e montar a compra do estoque central pesquisando o produto pelo nome e informando a quantidade.
+
+## O que mudou
+
+| Situação do item | Botões |
+|---|---|
+| A comprar | **Vou buscar** · **Comprado** · **Não encontrado** · Ajustar quantidade |
+| Indo buscar | **Comprado** · **Não encontrado** · Voltar · Ajustar quantidade |
+| Não encontrado | **Vou buscar** · **Comprado** · Voltar (para A comprar) · Ajustar quantidade |
+| Comprado | Voltar |
+
+- **Comprado direto:** de "A comprar" ou "Não encontrado" o item vai direto para "Comprado", sem passar por "Indo buscar". O formulário é o mesmo (quantidade, valor pago, validade do excedente).
+- **Voltar de um Comprado** desfaz a compra e devolve o item para onde ele estava antes (quem pulou o "Indo buscar" volta para "A comprar" ou "Não encontrado").
+- **Não encontrado:** o item ganha borda vermelha, mostra quem não achou e quando, e vai para a aba nova **Não encontrados**. Lá ele tem as mesmas ações (Vou buscar, Comprado), para continuar a compra em outro mercado. Fica registrado na auditoria ("compra_nao_encontrada").
+- **Gerar a lista de novo:** itens "Não encontrado" são recalculados junto com os "A comprar" (a necessidade continua valendo e volta como "A comprar" na lista nova).
+- **Comprar para o estoque central:** em vez de digitar o código, pesquise pelo nome (ou código/código de barras), toque **Escolher**, informe a quantidade e **Incluir na lista**. Dá para incluir vários seguidos; a tela mostra os incluídos agora.
+- Tudo continua ao vivo: quem estiver com a lista aberta vê na hora o que os outros marcaram.
+
+## Regras confirmadas pelo Marcone (03/12/2026)
+
+1. "O botão comprado com ele pula uma fase" foi lido como: o **Comprado** fica ao lado do **Vou buscar** para pular o "Indo buscar".
+2. Não encontrado registra só quem e quando (não pergunta em qual mercado).
+3. Item comprado não pode ser marcado "Não encontrado" (precisa Voltar antes).
+
+## Roteiro manual (celular)
+
+Antes: com `MODO_TESTE=true`, gere uma lista em **Lista de compra** com pelo menos 3 produtos.
+
+1. Abra **Comprar no mercado**. Em cada item "A comprar" devem aparecer **Vou buscar**, **Comprado** e **Não encontrado**.
+2. Num item, toque **Comprado**, confirme. Ele vai direto para "Comprado" (sem passar por "Indo buscar"). Toque **Voltar**: ele volta para "A comprar".
+3. Em outro item, toque **Vou buscar** e depois **Não encontrado**. Ele fica com borda vermelha e "Não encontrado por (seu nome)".
+4. Abra a aba **Não encontrados (1)**. Toque **Vou buscar** (como se estivesse em outro mercado) e depois **Comprado** e confirme.
+5. Marque outro item como **Não encontrado** e, na aba Não encontrados, toque **Comprado** direto.
+6. Num segundo celular, com a lista aberta, confira que as mudanças aparecem na hora.
+7. Em **Comprar para o estoque central**, digite parte do nome de um produto, toque **Pesquisar**, **Escolher**, informe 5 e **Incluir na lista**. O item aparece na lista com "Direto para o estoque central". Repita com outro produto.
+8. Em **Lista de compra**, gere a lista de novo: o item que ficou "Não encontrado" volta como "A comprar".
+
+## Prompt para o Emergent
+
+> Copie o texto abaixo para o agente do Emergent depois que as atualizações anteriores já estiverem aplicadas.
+
+---
+
+Atualize o app EstoqPrev com as melhorias da tela **Comprar no mercado** do repositório `marconecostadf/Estoqprev` (branch indicada pelo Marcone). Não reescreva o código: ele já está pronto e testado.
+
+1. Atualize o código do backend e do frontend pela branch. Arquivos alterados: `backend/app/routers/compras.py`, `backend/app/routers/lista_compra.py`, `frontend/src/paginas/Compras.jsx`, `frontend/src/estilos.css`. Rotas novas: `POST /api/compras/itens/{id}/comprado`, `POST /api/compras/itens/{id}/nao-encontrado` e `GET /api/compras/produtos`.
+2. Reinicie o backend. Não há coleção nova (o item da lista ganha a situação `nao_encontrado`).
+3. Rode `npm ci` e `npm run build` no frontend e publique `frontend/dist`.
+4. Rode `cd backend && python -m pytest` e `cd frontend && npm test`. Todos devem passar.
+5. **Perfis de acesso e planos:** as funções novas (Comprado direto, Não encontrado e pesquisa de produto para o estoque central) fazem parte da função `compras` ("Comprar no mercado"). Confirme que `compras` está nos perfis de acesso e nos planos que usam a lista de compras. O Administrador já recebe todas.
+6. Teste a tela **Comprar no mercado** com `MODO_TESTE=true`, seguindo o roteiro em `docs/comprar-no-mercado.md`.
+7. **Ao terminar os testes, apague todos os dados criados para teste.** Troque `MODO_TESTE` para `false`, reinicie o backend e rode, na pasta `backend`:
+
+```bash
+python -m scripts.apagar_dados_teste --sim
+```
+
+A saída deve terminar com "Dados de teste restantes: 0. Dados reais intactos: sim."

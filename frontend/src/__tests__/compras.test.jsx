@@ -61,7 +61,7 @@ test('comprado com excedente pede validade e envia valor real', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /compras/lista': () => [200, { ...LISTA, itens: [indo] }],
-    'POST /compras/itens/i1/avancar': () => [200, { ...indo, situacao: 'comprado', comprado_por_nome: 'Ana Teste',
+    'POST /compras/itens/i1/comprado': () => [200, { ...indo, situacao: 'comprado', comprado_por_nome: 'Ana Teste',
       quantidade_comprada: 20, custo_real_unitario: 8.5, excedente_central: 6 }],
   })
   renderizar('/compras', { logadoComo: U })
@@ -97,6 +97,7 @@ test('voltar, ajustar quantidade, compra direta para o central e imprimir', asyn
     'GET /auth/eu': () => [200, U],
     'GET /compras/lista': () => [200, LISTA],
     'PUT /compras/itens/i1/quantidade': (c) => [200, { ...ITEM, quantidade: c.quantidade }],
+    'GET /compras/produtos': () => [200, [{ codigo: '2002', nome: 'TESTE Água' }]],
     'POST /compras/itens-central': () => [201, { id: 'i2', situacao: 'a_comprar', destino: 'central', produto_codigo: '2002',
       produto_nome: 'TESTE Água', quantidade: 12, destinos: [] }],
   })
@@ -110,13 +111,61 @@ test('voltar, ajustar quantidade, compra direta para o central e imprimir', asyn
   expect(await screen.findByText('20 un')).toBeInTheDocument()
   expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ quantidade: 20 })
 
-  const form = screen.getByRole('form', { name: 'Comprar para o estoque central' })
-  await userEvent.type(within(form).getByLabelText('Código do produto'), '2002')
+  const form = screen.getByRole('region', { name: 'Comprar para o estoque central' })
+  await userEvent.type(within(form).getByLabelText('Nome do produto'), 'água')
+  await userEvent.click(within(form).getByRole('button', { name: 'Pesquisar' }))
+  await userEvent.click(await within(form).findByRole('button', { name: 'Escolher' }))
   await userEvent.type(within(form).getByLabelText('Quantidade'), '12')
   await userEvent.click(within(form).getByRole('button', { name: 'Incluir na lista' }))
   expect(await screen.findByText('Direto para o estoque central')).toBeInTheDocument()
+  expect(chamadas.find((c) => c.caminho.startsWith('/compras/produtos')).caminho).toContain('busca=%C3%A1gua')
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ produto_codigo: '2002', quantidade: 12 })
+  expect(within(form).getByTestId('incluidos')).toHaveTextContent('TESTE Água: 12 un')
+  expect(within(form).getByLabelText('Nome do produto')).toHaveValue('')
   expect(screen.getAllByTestId('item-compra')).toHaveLength(2)
 
   await userEvent.click(screen.getByRole('button', { name: 'Imprimir' }))
   expect(window.print).toHaveBeenCalled()
+})
+
+test('"Comprado" direto de "A comprar" pula o "Indo buscar"', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, LISTA],
+    'POST /compras/itens/i1/comprado': () => [200, { ...ITEM, situacao: 'comprado', comprado_por_nome: 'Ana Teste',
+      quantidade_comprada: 14, custo_real_unitario: 9, excedente_central: 0 }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  const item = await screen.findByTestId('item-compra')
+  expect(within(item).getByRole('button', { name: 'Vou buscar' })).toBeInTheDocument()
+  expect(within(item).getByRole('button', { name: 'Não encontrado' })).toBeInTheDocument()
+  await userEvent.click(within(item).getByRole('button', { name: 'Comprado' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar comprado' }))
+  expect(await screen.findByText(/Comprado/, { selector: '.etiqueta' })).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({
+    quantidade_comprada: 14, valor_real_unitario: undefined, validade: undefined, sem_validade: false, de: 'a_comprar' })
+})
+
+test('"Não encontrado" vai para a aba própria e continua com "Vou buscar" e "Comprado"', async () => {
+  const nao = { ...ITEM, situacao: 'nao_encontrado', nao_encontrado_por_nome: 'Ana Teste' }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, LISTA],
+    'POST /compras/itens/i1/nao-encontrado': () => [200, nao],
+    'POST /compras/itens/i1/avancar': () => [200, { ...ITEM, situacao: 'indo_buscar', indo_buscar_por_nome: 'Ana Teste' }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Não encontrado' }))
+  expect(await screen.findByText(/tente em outro mercado/)).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ de: 'a_comprar' })
+  await userEvent.click(screen.getByRole('tab', { name: 'Não encontrados (1)' }))
+  const item = screen.getByTestId('item-compra')
+  expect(item).toHaveTextContent('Não encontrado por Ana Teste')
+  expect(within(item).queryByRole('button', { name: 'Não encontrado' })).not.toBeInTheDocument()
+  expect(within(item).getByRole('button', { name: 'Comprado' })).toBeInTheDocument()
+  await userEvent.click(within(item).getByRole('button', { name: 'Vou buscar' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Todos (1)' }))
+  expect(await screen.findByText('Indo buscar', { selector: '.etiqueta' })).toBeInTheDocument()
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('Indo buscar por Ana Teste')
+  expect(chamadas.filter((c) => c.metodo === 'POST').at(-1).corpo).toEqual({ de: 'nao_encontrado' })
 })

@@ -211,3 +211,71 @@ async def test_tempo_real_so_para_quem_tem_permissao(client, admin, criar_funcio
     assert sem and "compras" not in sem["permissoes"]
     com = await usuario_do_token(admin["Authorization"].split()[1])
     assert "compras" in com["permissoes"]
+
+
+# --- 03/12/2026: "Comprado" direto, "Não encontrado" e busca por nome para o central ---
+
+async def test_comprado_direto_de_a_comprar_pula_indo_buscar_e_volta_para_a_comprar(client, admin, cenario, db):  # noqa: F811
+    item = await preparar(client, admin, cenario)
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin,
+                          json={"valor_real_unitario": 8.5, "de": "a_comprar"})
+    assert r.status_code == 200, r.text
+    assert r.json()["situacao"] == "comprado" and r.json()["comprado_por_nome"] == "Admin Teste"
+    assert await db.separacoes.count_documents({"origem": "compra"}) == 2
+    r = await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)
+    assert r.status_code == 200 and r.json()["situacao"] == "a_comprar"
+    assert await db.separacoes.count_documents({"origem": "compra"}) == 0
+
+
+async def test_comprado_confere_estado_visto(client, admin, cenario, duas_pessoas):  # noqa: F811
+    ana, bia = duas_pessoas
+    item = await preparar(client, admin, cenario)
+    await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=ana)
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=bia, json={"de": "a_comprar"})
+    assert r.status_code == 409 and "Ana Teste" in r.json()["detail"]
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=bia, json={"de": "indo_buscar"})
+    assert r.status_code == 200 and r.json()["comprado_de"] == "indo_buscar"
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=bia, json={})
+    assert r.status_code == 422
+
+
+async def test_nao_encontrado_fica_com_as_mesmas_acoes_para_outro_mercado(client, admin, cenario, duas_pessoas, db):  # noqa: F811
+    ana, bia = duas_pessoas
+    item = await preparar(client, admin, cenario)
+    await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=ana)
+    r = await client.post(f"/api/compras/itens/{item['id']}/nao-encontrado", headers=ana, json={"de": "indo_buscar"})
+    assert r.status_code == 200, r.text
+    assert r.json()["situacao"] == "nao_encontrado" and r.json()["nao_encontrado_por_nome"] == "Ana Teste"
+    assert "indo_buscar_por_nome" not in r.json()
+    assert await db.auditoria.find_one({"acao": "compra_nao_encontrada"})
+    # em outro mercado: vou buscar de novo
+    r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=bia, json={"de": "nao_encontrado"})
+    assert r.json()["situacao"] == "indo_buscar" and "nao_encontrado_por_nome" not in r.json()
+    await client.post(f"/api/compras/itens/{item['id']}/nao-encontrado", headers=bia)
+    # ou comprado direto
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=bia, json={"de": "nao_encontrado"})
+    assert r.status_code == 200 and r.json()["situacao"] == "comprado"
+    assert (await client.post(f"/api/compras/itens/{item['id']}/nao-encontrado", headers=bia)).status_code == 422
+    r = await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=bia)
+    assert r.json()["situacao"] == "nao_encontrado"
+    r = await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=bia)
+    assert r.json()["situacao"] == "a_comprar"
+
+
+async def test_nao_encontrado_aparece_na_lista_e_e_recalculado_na_lista_nova(client, admin, cenario, db):  # noqa: F811
+    item = await preparar(client, admin, cenario)
+    await client.post(f"/api/compras/itens/{item['id']}/nao-encontrado", headers=admin)
+    assert (await lista(client, admin))[0]["situacao"] == "nao_encontrado"
+    r = await client.put(f"/api/compras/itens/{item['id']}/quantidade", headers=admin, json={"quantidade": 3})
+    assert r.status_code == 200
+    await gerar(client, admin)
+    itens = await lista(client, admin)
+    assert len(itens) == 1 and itens[0]["situacao"] == "a_comprar" and itens[0]["id"] != item["id"]
+
+
+async def test_busca_produto_por_nome_para_o_central(client, admin, cenario, criar_funcionario):  # noqa: F811
+    r = await client.get("/api/compras/produtos?busca=coca", headers=admin)
+    assert r.status_code == 200 and [p["codigo"] for p in r.json()] == ["1001"]
+    assert (await client.get("/api/compras/produtos?busca=789", headers=admin)).json() == []
+    _, h = await criar_funcionario("comprador")
+    assert (await client.get("/api/compras/produtos?busca=coca", headers=h)).status_code == 403

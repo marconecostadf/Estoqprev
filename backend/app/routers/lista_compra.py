@@ -77,7 +77,9 @@ async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
         {"situacao": "reservada"}, {"$set": {"situacao": "cancelada", "cancelada_em": agora,
                                              "cancelada_por_geracao": geracao_id}})
     await db.geracoes_lista.update_many({"ativa": True}, {"$set": {"ativa": False, "substituida_em": agora}})
-    await db.itens_compra.update_many({"ativa": True, "situacao": "a_comprar"}, {"$set": {"ativa": False}})
+    # o que não foi buscado (a comprar ou não encontrado) é recalculado na lista nova
+    await db.itens_compra.update_many({"ativa": True, "situacao": {"$in": ["a_comprar", "nao_encontrado"]}},
+                                      {"$set": {"ativa": False}})
 
     # 2. Necessidades por mercadinho e produto ativo.
     mercadinhos = {m["_id"]: m async for m in db.mercadinhos.find({"ativo": True})}
