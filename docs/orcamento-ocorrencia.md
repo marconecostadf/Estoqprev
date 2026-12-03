@@ -1,5 +1,7 @@
 # Orçamento da ocorrência: alterar, excluir, "pagou no caixa" e responsável
 
+> **Atualização (03/12/2026):** o acréscimo agora entra direto no preço de cada produto, e o pago no caixa abate pelo preço normal. Veja `docs/acrescimo-no-preco.md`.
+
 Pedidos do Marcone em 03/12/2026:
 - manter (alterar e excluir) os itens retirados da ocorrência;
 - incluir um item que não foi retirado mas foi pago, abatendo o valor do que não foi pago, tudo registrado como um orçamento;

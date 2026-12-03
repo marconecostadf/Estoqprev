@@ -294,7 +294,8 @@ async def escolher_pessoa(oid: str, dados: Escolha, usuario: dict = Depends(pode
             await db.pessoas.update_one({"_id": p["_id"]}, {"$set": {"foto_id": foto, "foto_da_ocorrencia": oid}})
     orc = marca_teste({"_id": str(uuid.uuid4()), "pessoa_id": p["_id"], "pessoa_nome": p.get("nome"),
                        "mercadinho_id": o["mercadinho_id"], "mercadinho_nome": o.get("mercadinho_nome"), "ocorrencia_id": oid,
-                       "situacao": "aberto", "itens": [], "pago": 0.0, "percentual_acrescimo": None,
+                       "situacao": "aberto", "itens": [], "pago": 0.0,
+                       "percentual_acrescimo": (await ler_parametros())["percentual_acrescimo_cobranca"],
                        "criado_em": datetime.now(timezone.utc), "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"]})
     recalcula(orc)
     await db.orcamentos.insert_one(orc)
