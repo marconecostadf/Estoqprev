@@ -214,3 +214,17 @@ async def reabrir(eid: str, usuario: dict = Depends(pode)):
     await registrar("sindico_baixa_desfeita", usuario, "pessoa", e["pessoa_id"],
                     {"envio": eid, "resultado_anterior": e.get("resultado")})
     return saida(await _envio(eid))
+
+
+@router.delete("/envios/{eid}")
+async def excluir(eid: str, usuario: dict = Depends(pode)):
+    """Exclui o registro do envio (aguardando ou respondido). Os dados já gravados na pessoa ficam.
+    Fica na Auditoria quem excluiu e o que havia no registro."""
+    db = get_db()
+    e = await _envio(eid)
+    await db.envios_sindico.delete_one({"_id": eid})
+    await registrar("sindico_envio_excluido", usuario, "pessoa", e["pessoa_id"],
+                    {"envio": eid, "pessoa": e.get("pessoa_rotulo"), "mercadinho": e.get("mercadinho_nome"),
+                     "enviado_em": e["data"].isoformat() if e.get("data") else None, "reenvios": len(e.get("reenvios", [])),
+                     "situacao": e.get("situacao") or "aguardando", "resultado": e.get("resultado")})
+    return {"excluido": True}

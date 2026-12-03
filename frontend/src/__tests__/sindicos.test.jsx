@@ -124,6 +124,31 @@ test('se o navegador bloquear a aba, mostra o botão Abrir o WhatsApp Web', asyn
   abrir.mockRestore(); clicar.mockRestore()
 })
 
+test('histórico dos envios e excluir registro com confirmação', async () => {
+  const COM = { ...ENVIO, reenvios: [{ data: '2026-12-02T12:00:00Z', funcionario_nome: 'Bruno', ocorrencia_numero: 7 }] }
+  let envios = [COM]
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /sindicos': () => [200, SINDICOS],
+    'GET /sindicos/envios': () => [200, { envios, contagem: { aguardando: envios.length, respondido: 0 } }],
+    'GET /sindicos/envios/e1/foto': () => [200, {}],
+    'DELETE /sindicos/envios/e1': () => { envios = []; return [200, { excluido: true }] },
+  })
+  renderizar('/sindicos', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /Enviado 2 vezes/ }))
+  const hist = screen.getByRole('list', { name: 'Histórico de envios' })
+  expect(hist).toHaveTextContent('Ana · 1º envio (ocorrência #7)')
+  expect(hist).toHaveTextContent('Bruno · reenvio 1')
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir registro' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Não' }))
+  expect(chamadas.some((c) => c.metodo === 'DELETE')).toBe(false)
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir registro' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Sim, excluir' }))
+  expect(await screen.findByText('Registro de envio de Pessoa #3 excluído.')).toBeInTheDocument()
+  expect(chamadas.some((c) => c.metodo === 'DELETE' && c.caminho === '/sindicos/envios/e1')).toBe(true)
+  expect(await screen.findByText(/Nenhum envio esperando resposta/)).toBeInTheDocument()
+})
+
 test('cadastro: um síndico por mercadinho, só nome e telefone', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],

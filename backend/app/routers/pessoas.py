@@ -372,17 +372,37 @@ async def enviar_sindico(pid: str, dados: EnvioSindicoNovo, usuario: dict = Depe
         if not oc:
             raise HTTPException(404, "Ocorrência não encontrada para esta pessoa.")
     texto = mensagem_sindico(m.get("sindico_nome"), p.get("mercadinho_nome"), oc["data_hora"] if oc else None)
+    agora = datetime.now(timezone.utc)
+    # 03/12/2026: se esta pessoa já tem um envio esperando resposta, não cria outro registro: o envio segue
+    # normalmente e entra no histórico desse registro como reenvio (quantas vezes for preciso, até a resposta).
+    existente = await db.envios_sindico.find_one({"pessoa_id": pid, "situacao": {"$in": [None, "aguardando"]}},
+                                                 sort=[("data", 1)])
+    if existente:
+        reenvio = {"data": agora, "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "canal": dados.canal,
+                   "ocorrencia_numero": oc.get("numero") if oc else None}
+        mud = {"sindico_nome": m.get("sindico_nome"), "sindico_telefone": m.get("sindico_telefone")}
+        if oc and not existente.get("ocorrencia_id"):
+            mud.update({"ocorrencia_id": oc["_id"], "ocorrencia_numero": oc.get("numero")})
+        await db.envios_sindico.update_one({"_id": existente["_id"]}, {"$push": {"reenvios": reenvio}, "$set": mud})
+        await registrar("foto_reenviada_sindico", usuario, "pessoa", pid,
+                        {"para": m.get("sindico_nome") or "síndico", "telefone": m.get("sindico_telefone"),
+                         "envio": existente["_id"], "ocorrencia": oc.get("numero") if oc else None})
+        doc = await db.envios_sindico.find_one({"_id": existente["_id"]})
+        return {"envio": saida(doc), "reenvio": True, "vezes": 1 + len(doc.get("reenvios", [])), "texto": texto,
+                "whatsapp_url": whatsapp_url(m.get("sindico_telefone"), texto),
+                "whatsapp_web_url": whatsapp_web_url(m.get("sindico_telefone"), texto)}
     doc = marca_teste({"_id": str(uuid.uuid4()), "pessoa_id": pid, "pessoa_rotulo": rotulo(p), "canal": dados.canal,
                        "sindico_nome": m.get("sindico_nome"), "sindico_telefone": m.get("sindico_telefone"),
                        "mercadinho_id": p["mercadinho_id"], "mercadinho_nome": p.get("mercadinho_nome"),
                        "ocorrencia_id": oc["_id"] if oc else None, "ocorrencia_numero": oc.get("numero") if oc else None,
-                       "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "data": datetime.now(timezone.utc),
-                       "situacao": "aguardando", "texto": texto})
+                       "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "data": agora,
+                       "situacao": "aguardando", "texto": texto, "reenvios": []})
     await db.envios_sindico.insert_one(doc)
     await registrar("foto_enviada_sindico", usuario, "pessoa", pid,
                     {"para": m.get("sindico_nome") or "síndico", "telefone": m.get("sindico_telefone"), "canal": dados.canal,
                      "ocorrencia": oc.get("numero") if oc else None})
-    return {"envio": saida(doc), "texto": texto, "whatsapp_url": whatsapp_url(m.get("sindico_telefone"), texto),
+    return {"envio": saida(doc), "reenvio": False, "vezes": 1, "texto": texto,
+            "whatsapp_url": whatsapp_url(m.get("sindico_telefone"), texto),
             "whatsapp_web_url": whatsapp_web_url(m.get("sindico_telefone"), texto)}
 
 

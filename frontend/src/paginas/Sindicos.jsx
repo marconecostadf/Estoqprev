@@ -61,6 +61,12 @@ function FormBaixa({ e, aoSalvar, aoCancelar }) {
 function CartaoEnvio({ e, recarregar, setOk, setErro }) {
   const [baixa, setBaixa] = useState(false)
   const [res, setRes] = useState(null)
+  const [historico, setHistorico] = useState(false)
+  const [excluir, setExcluir] = useState(false)
+  async function confirmarExclusao() {
+    setErro(''); setOk('')
+    try { await api(`/sindicos/envios/${e.id}`, { metodo: 'DELETE' }); setOk(`Registro de envio de ${e.pessoa_rotulo} excluído.`); recarregar() } catch (err) { setErro(err.message) }
+  }
   async function reenviar() {
     setErro(''); setOk(''); setRes(null)
     try {
@@ -86,7 +92,19 @@ function CartaoEnvio({ e, recarregar, setOk, setErro }) {
           <span className="sutil">{e.mercadinho_nome}{e.ocorrencia_numero ? ` · Ocorrência #${e.ocorrencia_numero}` : ''}</span>
           <span>Enviado em <strong>{dataHora(e.data)}</strong> por {e.funcionario_nome}</span>
           <span className="sutil">Para {e.sindico_nome || 'o síndico'}{e.sindico_telefone ? ` · ${telefoneBR(e.sindico_telefone)}` : ''}</span>
-          {e.reenvios?.length > 0 && <span className="sutil">Reenviado {e.reenvios.length} vez{e.reenvios.length === 1 ? '' : 'es'} · último em {dataHora(e.reenvios[e.reenvios.length - 1].data)}</span>}
+          {e.reenvios?.length > 0 && (
+            <button type="button" className="link" aria-expanded={historico} onClick={() => setHistorico(!historico)}>
+              Enviado {e.reenvios.length + 1} vezes · último em {dataHora(e.reenvios[e.reenvios.length - 1].data)}
+            </button>
+          )}
+          {historico && (
+            <ol className="mini historico-envios" aria-label="Histórico de envios">
+              <li>{dataHora(e.data)} · {e.funcionario_nome} · 1º envio{e.ocorrencia_numero ? ` (ocorrência #${e.ocorrencia_numero})` : ''}</li>
+              {e.reenvios.map((x, i) => (
+                <li key={i}>{dataHora(x.data)} · {x.funcionario_nome} · reenvio {i + 1}{x.ocorrencia_numero ? ` (ocorrência #${x.ocorrencia_numero})` : ''}</li>
+              ))}
+            </ol>
+          )}
         </div>
         <div className="pendencia-valor">
           {aguardando
@@ -117,7 +135,20 @@ function CartaoEnvio({ e, recarregar, setOk, setErro }) {
           recarregar()
         }} />
       )}
-      {!aguardando && <div className="acoes"><button type="button" className="link" onClick={reabrir}>Desfazer baixa</button></div>}
+      {!baixa && (
+        <div className="acoes">
+          {!aguardando && <button type="button" className="link" onClick={reabrir}>Desfazer baixa</button>}
+          {!excluir
+            ? <button type="button" className="link" onClick={() => setExcluir(true)}>Excluir registro</button>
+            : (
+              <>
+                <span>Excluir este registro de envio? A ocorrência e a pessoa continuam.</span>
+                <button type="button" onClick={confirmarExclusao}>Sim, excluir</button>
+                <button type="button" className="secundario" onClick={() => setExcluir(false)}>Não</button>
+              </>
+            )}
+        </div>
+      )}
     </li>
   )
 }

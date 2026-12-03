@@ -106,7 +106,7 @@ function Sindico({ d, setOk, setErro, recarregar }) {
         <ul className="mini">
           {d.envios_sindico.map((e) => (
             <li key={e.id} className="sutil" data-testid="envio-sindico">
-              {dataHora(e.data)} · {e.funcionario_nome} enviou para {e.sindico_nome || 'o síndico'}{e.sindico_telefone ? ` (${e.sindico_telefone})` : ''} · {e.canal === 'compartilhar' ? 'celular' : 'PC'}
+              {dataHora(e.data)} · {e.funcionario_nome} enviou para {e.sindico_nome || 'o síndico'}{e.sindico_telefone ? ` (${e.sindico_telefone})` : ''} · {e.canal === 'compartilhar' ? 'celular' : 'PC'}{e.reenvios?.length ? ` · enviado ${e.reenvios.length + 1} vezes` : ''}
               {' · '}{e.situacao === 'respondido' ? (e.resultado === 'identificado' ? `síndico identificou em ${dataHora(e.respondido_em)}` : `síndico não reconheceu (${dataHora(e.respondido_em)})`) : 'aguardando resposta'}
             </li>
           ))}
