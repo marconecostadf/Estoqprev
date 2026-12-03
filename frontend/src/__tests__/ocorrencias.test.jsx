@@ -2,6 +2,9 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { ADMIN, renderizar, simularApi } from './apoio'
+import { esquecerAbaWhatsApp } from '../componentes/enviarSindico'
+
+beforeEach(() => esquecerAbaWhatsApp())
 
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'ocorrencias'] }
 const MERCS = [{ id: 'P', nome: 'Meridian' }, { id: 'Q', nome: 'Lago' }]
@@ -135,7 +138,7 @@ test('troca a data e a hora de uma ocorrência concluída e mostra o histórico'
 })
 
 test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada à ocorrência', async () => {
-  const aba = { closed: false, document: { body: {} }, location: { href: '' } }
+  const aba = { closed: false, document: { body: {} }, location: { href: 'about:blank' }, focus: () => {} }
   const abrir = vi.spyOn(window, 'open').mockImplementation(() => aba)
   const clicar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   global.URL.createObjectURL = vi.fn(() => 'blob:x')

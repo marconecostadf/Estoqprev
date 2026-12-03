@@ -32,10 +32,26 @@ function baixar(blob, nome) {
 // Celular: abre o "compartilhar" com a foto e o texto; se não der, abre o app do WhatsApp com o texto.
 // `registrar(canal)` grava o envio no servidor e devolve { texto, whatsapp_url, whatsapp_web_url }.
 // Devolve { ...r, copiada, bloqueado }.
+// Aba do WhatsApp Web aberta pelo app. O navegador não deixa um site ver as abas de outro site, então só dá para
+// reaproveitar a aba que o PRÓPRIO app abriu: guardamos a referência e usamos um nome fixo de janela.
+export const NOME_ABA_WHATSAPP = 'estoqprev_whatsapp'
+let abaWhatsApp = null
+export const esquecerAbaWhatsApp = () => { abaWhatsApp = null }
+
+function abrirAbaWhatsApp() {
+  if (abaWhatsApp && !abaWhatsApp.closed) return { aba: abaWhatsApp, reaproveitada: true }
+  // com nome fixo: se a aba que o app abriu antes ainda existe (ex.: depois de recarregar a página), o navegador
+  // devolve ela em vez de abrir outra
+  const aba = window.open('', NOME_ABA_WHATSAPP)
+  let vazia = false
+  try { vazia = !!aba && aba.location.href === 'about:blank' } catch { /* é o WhatsApp (outro site): já existia */ }
+  return { aba, reaproveitada: !!aba && !vazia }
+}
+
 export async function enviarAoSindico({ caminhoFoto, nomeArquivo = 'foto.jpg', registrar }) {
   const celular = ehCelular()
-  const aba = celular ? null : window.open('', '_blank')
-  if (aba) {
+  const { aba, reaproveitada } = celular ? { aba: null, reaproveitada: false } : abrirAbaWhatsApp()
+  if (aba && !reaproveitada) {
     try { aba.document.title = 'Abrindo o WhatsApp Web…'; aba.document.body.innerHTML = '<p style="font-family:sans-serif">Abrindo o WhatsApp Web…</p>' } catch { /* outra origem */ }
   }
   try {
@@ -57,15 +73,17 @@ export async function enviarAoSindico({ caminhoFoto, nomeArquivo = 'foto.jpg', r
     const copiada = await copiarFoto(blob)
     baixar(blob, nomeArquivo)
     if (aba && !aba.closed) {
-      try { aba.opener = null } catch { /* ignora */ }
       aba.location.href = url
-      return { ...r, copiada, bloqueado: false }
+      try { aba.focus() } catch { /* ignora */ }
+      abaWhatsApp = aba
+      return { ...r, copiada, bloqueado: false, reaproveitada }
     }
     // o navegador bloqueou a aba nova: tenta de novo (às vezes passa); se não, a tela mostra o link
-    const nova = window.open(url, '_blank')
-    return { ...r, copiada, bloqueado: !nova }
+    const nova = window.open(url, NOME_ABA_WHATSAPP)
+    if (nova) abaWhatsApp = nova
+    return { ...r, copiada, bloqueado: !nova, reaproveitada: false }
   } catch (e) {
-    if (aba && !aba.closed) aba.close()
+    if (aba && !aba.closed && !reaproveitada) aba.close()
     throw e
   }
 }
@@ -84,7 +102,8 @@ export function avisoEnvio(r) {
   if (r.bloqueado) return 'O navegador bloqueou a abertura automática. Clique em "Abrir o WhatsApp Web" abaixo.'
   if (ehCelular() && r.canal !== 'compartilhar') return 'Abrindo o WhatsApp com a mensagem pronta. Anexe a foto e envie.'
   if (r.canal === 'compartilhar') return 'Foto enviada para o compartilhar. Escolha o WhatsApp e o síndico.'
+  const onde = r.reaproveitada ? 'WhatsApp Web (a mesma aba de antes)' : 'WhatsApp Web'
   return r.copiada
-    ? 'WhatsApp Web aberto na conversa do síndico. A foto já foi copiada: clique na conversa e aperte Ctrl+V para colar, depois Enviar.'
-    : 'WhatsApp Web aberto na conversa do síndico. A foto foi baixada: arraste o arquivo para a conversa (ou use o clipe) e envie.'
+    ? `${onde} aberto na conversa do síndico. A foto já foi copiada: clique na conversa e aperte Ctrl+V para colar, depois Enviar.`
+    : `${onde} aberto na conversa do síndico. A foto foi baixada: arraste o arquivo para a conversa (ou use o clipe) e envie.`
 }
