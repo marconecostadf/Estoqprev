@@ -3,7 +3,7 @@
 Pedido do Marcone:
 - o síndico é ligado ao mercadinho e tem só nome e telefone (campos `sindico_nome` e `sindico_telefone` do
   mercadinho, os mesmos da tela Mercadinhos);
-- a foto vai pelo WhatsApp (link wa.me com o texto pronto, com o nome do síndico). O envio é feito em
+- a foto vai pelo WhatsApp (no PC abre o WhatsApp Web; no celular, o compartilhar ou o app; texto pronto, com o nome do síndico). O envio é feito em
   `POST /pessoas/{id}/envios-sindico` (tela da pessoa e da ocorrência) e fica "aguardando resposta";
 - tela de acompanhamento com a data e a hora de cada envio; quando o síndico responde, dá-se baixa:
   "identificou" (nome obrigatório; apartamento e telefone opcionais vão para a pessoa e para as ocorrências)
@@ -20,7 +20,7 @@ from ..db import get_db
 from ..security import exige
 from ..util import saida
 from .mercadinhos import telefone_br
-from .pessoas import alterar_pessoa, mensagem_sindico, rotulo, whatsapp_url
+from .pessoas import alterar_pessoa, mensagem_sindico, rotulo, whatsapp_url, whatsapp_web_url
 
 router = APIRouter(prefix="/sindicos", tags=["síndicos"])
 pode = exige("sindicos")
@@ -156,7 +156,8 @@ async def reenviar(eid: str, dados: Reenvio, usuario: dict = Depends(pode)):
                                                               "sindico_telefone": m.get("sindico_telefone")}})
     await registrar("foto_reenviada_sindico", usuario, "pessoa", e["pessoa_id"],
                     {"para": m.get("sindico_nome") or "síndico", "telefone": m.get("sindico_telefone"), "envio": eid})
-    return {"envio": saida(await _envio(eid)), "texto": texto, "whatsapp_url": whatsapp_url(m.get("sindico_telefone"), texto)}
+    return {"envio": saida(await _envio(eid)), "texto": texto, "whatsapp_url": whatsapp_url(m.get("sindico_telefone"), texto),
+            "whatsapp_web_url": whatsapp_web_url(m.get("sindico_telefone"), texto)}
 
 
 @router.post("/envios/{eid}/baixa")

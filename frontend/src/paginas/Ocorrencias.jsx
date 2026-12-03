@@ -5,6 +5,7 @@ import Aviso from '../componentes/Aviso'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
+import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { useAuth } from '../auth'
 import { dataHora, real } from '../formatos'
 
@@ -293,14 +294,11 @@ function Galeria({ o }) {
 function EnviarSindico({ pessoa, ocorrenciaId }) {
   const { pode } = useAuth()
   const [erro, setErro] = useState('')
-  const [ok, setOk] = useState('')
+  const [res, setRes] = useState(null)
   if (!pessoa.tem_foto || pessoa.nome) return null
   async function enviar() {
-    setErro(''); setOk('')
-    try {
-      await enviarFotoDaPessoa(pessoa, ocorrenciaId)
-      setOk('Foto enviada ao síndico. Acompanhe a resposta na tela Síndicos.')
-    } catch (e) { setErro(e.message) }
+    setErro(''); setRes(null)
+    try { setRes(await enviarFotoDaPessoa(pessoa, ocorrenciaId)) } catch (e) { setErro(e.message) }
   }
   return (
     <div className="enviar-sindico">
@@ -309,7 +307,8 @@ function EnviarSindico({ pessoa, ocorrenciaId }) {
         <button type="button" onClick={enviar}>Enviar foto ao síndico</button>
         {pode('sindicos') && <Link to="/sindicos">Acompanhar envios</Link>}
       </div>
-      <Aviso erro={erro} ok={ok} />
+      <Aviso erro={erro} />
+      <ResultadoWhatsApp r={res} />
     </div>
   )
 }

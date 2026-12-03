@@ -36,6 +36,7 @@ async def test_mensagem_do_whatsapp_com_nome_do_sindico_e_data_da_ocorrencia(cli
     assert t.startswith("Olá, Sr. João!") and "Pedimos encarecidamente" in t and "reconhecimento" in t
     assert "R$" not in t and "Coca" not in t and "esteve no mercadinho em" not in t
     assert unquote(d["whatsapp_url"]) == f"https://wa.me/5561988887777?text={t}"
+    assert unquote(d["whatsapp_web_url"]) == f"https://web.whatsapp.com/send?phone=5561988887777&text={t}"  # PC: WhatsApp Web
     assert d["envio"]["situacao"] == "aguardando" and d["envio"]["pessoa_rotulo"] == p["rotulo"]
     # enviado de uma ocorrência: a mensagem diz quando a pessoa esteve no mercadinho (hora de Brasília)
     quando = datetime(2026, 12, 2, 17, 30, tzinfo=timezone.utc)
@@ -47,7 +48,8 @@ async def test_mensagem_do_whatsapp_com_nome_do_sindico_e_data_da_ocorrencia(cli
     assert r.status_code == 404
     # mercadinho sem síndico: mensagem sem nome
     await client.put("/api/sindicos/P", headers=admin, json={"nome": "", "telefone": ""})
-    assert (await enviar(client, admin, p["id"]))["texto"].startswith("Olá! Tudo bem?")
+    d = await enviar(client, admin, p["id"])
+    assert d["texto"].startswith("Olá! Tudo bem?") and d["whatsapp_web_url"].startswith("https://web.whatsapp.com/send?text=")
 
 
 async def test_acompanhamento_e_baixa_identificado(client, admin, base, db):
@@ -101,6 +103,7 @@ async def test_nao_reconheceu_reenviar_e_reabrir(client, admin, base, db):
     e = (await enviar(client, admin, p["id"]))["envio"]
     r = await client.post(f"/api/sindicos/envios/{e['id']}/reenviar", headers=admin, json={"canal": "whatsapp_pc"})
     assert r.status_code == 200 and len(r.json()["envio"]["reenvios"]) == 1 and r.json()["whatsapp_url"].startswith("https://wa.me/55619")
+    assert r.json()["whatsapp_web_url"].startswith("https://web.whatsapp.com/send?phone=5561988887777&text=")
     r = await client.post(f"/api/sindicos/envios/{e['id']}/baixa", headers=admin, json={"resultado": "nao_reconheceu"})
     assert r.status_code == 200 and r.json()["envio"]["resultado"] == "nao_reconheceu"
     assert (await db.pessoas.find_one({"_id": p["id"]}))["nome"] is None

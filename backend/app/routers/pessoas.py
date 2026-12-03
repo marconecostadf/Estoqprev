@@ -53,6 +53,12 @@ def whatsapp_url(telefone: str | None, texto: str) -> str:
     return f"https://wa.me/{telefone or ''}?text={quote(texto)}"
 
 
+def whatsapp_web_url(telefone: str | None, texto: str) -> str:
+    """WhatsApp Web (PC): abre direto a conversa no navegador, sem passar pela página do wa.me."""
+    fone = f"phone={telefone}&" if telefone else ""
+    return f"https://web.whatsapp.com/send?{fone}text={quote(texto)}"
+
+
 class PessoaEdicao(BaseModel):
     nome: str | None = Field(default=None, max_length=120)
     telefone: str | None = Field(default=None, max_length=30)
@@ -376,7 +382,8 @@ async def enviar_sindico(pid: str, dados: EnvioSindicoNovo, usuario: dict = Depe
     await registrar("foto_enviada_sindico", usuario, "pessoa", pid,
                     {"para": m.get("sindico_nome") or "síndico", "telefone": m.get("sindico_telefone"), "canal": dados.canal,
                      "ocorrencia": oc.get("numero") if oc else None})
-    return {"envio": saida(doc), "texto": texto, "whatsapp_url": whatsapp_url(m.get("sindico_telefone"), texto)}
+    return {"envio": saida(doc), "texto": texto, "whatsapp_url": whatsapp_url(m.get("sindico_telefone"), texto),
+            "whatsapp_web_url": whatsapp_web_url(m.get("sindico_telefone"), texto)}
 
 
 # ---------- orçamento (4.1) ----------

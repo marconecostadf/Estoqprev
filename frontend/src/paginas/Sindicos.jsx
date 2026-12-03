@@ -4,6 +4,7 @@ import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { MidiaProtegida } from '../componentes/Midia'
 import { enviarAoSindico } from '../componentes/enviarSindico'
+import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { dataHora } from '../formatos'
 
 const FILTROS = [['aguardando', 'Aguardando resposta'], ['respondido', 'Respondidos'], ['todos', 'Todos']]
@@ -59,15 +60,15 @@ function FormBaixa({ e, aoSalvar, aoCancelar }) {
 
 function CartaoEnvio({ e, recarregar, setOk, setErro }) {
   const [baixa, setBaixa] = useState(false)
+  const [res, setRes] = useState(null)
   async function reenviar() {
-    setErro(''); setOk('')
+    setErro(''); setOk(''); setRes(null)
     try {
-      await enviarAoSindico({
+      setRes(await enviarAoSindico({
         caminhoFoto: `/sindicos/envios/${e.id}/foto`,
         nomeArquivo: `foto-${e.mercadinho_nome || 'pessoa'}.jpg`,
         registrar: (canal) => api(`/sindicos/envios/${e.id}/reenviar`, { metodo: 'POST', corpo: { canal } }),
-      })
-      setOk('Foto reenviada ao síndico.')
+      }))
       recarregar()
     } catch (err) { setErro(err.message) }
   }
@@ -106,6 +107,7 @@ function CartaoEnvio({ e, recarregar, setOk, setErro }) {
           <button type="button" className="secundario" onClick={reenviar} disabled={!e.tem_foto}>Reenviar pelo WhatsApp</button>
         </div>
       )}
+      <ResultadoWhatsApp r={res} />
       {aguardando && baixa && (
         <FormBaixa e={e} aoCancelar={() => setBaixa(false)} aoSalvar={(r) => {
           setBaixa(false)

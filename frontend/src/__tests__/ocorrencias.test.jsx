@@ -135,7 +135,8 @@ test('troca a data e a hora de uma ocorrência concluída e mostra o histórico'
 })
 
 test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada à ocorrência', async () => {
-  const abrir = vi.spyOn(window, 'open').mockImplementation(() => null)
+  const aba = { closed: false, document: { body: {} }, location: { href: '' } }
+  const abrir = vi.spyOn(window, 'open').mockImplementation(() => aba)
   const clicar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   global.URL.createObjectURL = vi.fn(() => 'blob:x')
   const CONC = { ...OC, situacao: 'concluida', pessoa_id: 'p12', total: 11 }
@@ -143,13 +144,13 @@ test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada
     'GET /auth/eu': () => [200, U],
     'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
     'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: CONC, pessoa: { ...SUG, mercadinho_nome: 'Meridian' } }],
-    'POST /pessoas/p12/envios-sindico': () => [201, { envio: {}, texto: 'Olá, Sr. João!', whatsapp_url: 'https://wa.me/5561988887777?text=x' }],
+    'POST /pessoas/p12/envios-sindico': () => [201, { envio: {}, texto: 'Olá, Sr. João!', whatsapp_url: 'https://wa.me/5561988887777?text=x', whatsapp_web_url: 'https://web.whatsapp.com/send?phone=5561988887777&text=x' }],
     ...arquivosGET,
   })
   renderizar('/ocorrencias?id=oc1', { logadoComo: U })
   await userEvent.click(await screen.findByRole('button', { name: 'Enviar foto ao síndico' }))
-  expect(await screen.findByText(/Foto enviada ao síndico/)).toBeInTheDocument()
+  expect(await screen.findByText(/WhatsApp Web aberto na conversa do síndico/)).toBeInTheDocument()
   expect(chamadas.find((c) => c.caminho === '/pessoas/p12/envios-sindico').corpo).toEqual({ canal: 'whatsapp_pc', ocorrencia_id: 'oc1' })
-  expect(abrir).toHaveBeenCalledWith('https://wa.me/5561988887777?text=x', '_blank', 'noopener')
+  expect(aba.location.href).toBe('https://web.whatsapp.com/send?phone=5561988887777&text=x')
   abrir.mockRestore(); clicar.mockRestore()
 })

@@ -4,7 +4,10 @@ Pedido do Marcone em 03/12/2026: cadastro do síndico ligado ao mercadinho (só 
 
 ## Regras adotadas
 - **Um síndico por mercadinho**, só **nome** e **telefone**. São os mesmos campos que já existiam no cadastro do mercadinho; a tela Síndicos só facilita.
-- O envio continua pelo **WhatsApp** com o link `wa.me` (sem integração paga): no celular abre o "compartilhar" com a foto e o texto; no PC baixa a foto e abre a conversa do síndico com o texto pronto (é só anexar a foto baixada).
+- O envio é pelo **WhatsApp**, sem integração paga:
+  - **PC (prioridade): WhatsApp Web.** A aba do WhatsApp Web abre na hora do clique, já na conversa do síndico com o texto pronto. A foto vai para a área de transferência (clique na conversa e aperte **Ctrl+V**) e também é baixada. Se o navegador bloquear a aba, aparece o botão **Abrir o WhatsApp Web**.
+  - **Celular:** abre o "compartilhar" com a foto e o texto; se não der, abre o app do WhatsApp com o texto.
+- Correção de 03/12/2026: antes a aba era aberta depois de falar com o servidor, e o navegador bloqueava. Também usava o "compartilhar" do Windows quando a janela do PC era estreita.
 - A mensagem leva **só a foto**, sem produtos nem valores (regra da Fase 4), e o **nome do síndico**:
   > Olá, Sr. João! Tudo bem? Aqui é da equipe do mercadinho Meridian. Pedimos encarecidamente a sua ajuda no reconhecimento da pessoa desta foto (esteve no mercadinho em 02/12/2026 às 14:30). Se souber o nome, o apartamento ou o telefone, por favor nos responda por aqui. Muito obrigado!
 
@@ -55,6 +58,31 @@ Atualize o EstoqPrev com a branch `main` do repositório `marconecostadf/estoqpr
 2. **Frontend:** rode `npm ci` e `npm run build` e publique `frontend/dist`.
 3. **Testes:** `cd backend && python -m pytest` (199 testes) e `cd frontend && npm test` (97 testes). Todos devem passar.
 4. **Perfis de acesso e planos:** adicione a função nova `sindicos` ("Síndicos: cadastro, envios pelo WhatsApp e acompanhamento das respostas") aos perfis de acesso e aos planos. Ela cobre as rotinas novas: cadastro do síndico, acompanhamento dos envios, reenviar, dar baixa e desfazer baixa. O envio da foto ao síndico também faz parte das funções `pessoas` e `ocorrencias`. O Administrador já recebe todas.
+5. **Ao terminar os testes, apague todos os dados criados para teste:** troque `MODO_TESTE` para `false`, reinicie o backend e rode, na pasta `backend`:
+
+```bash
+python -m scripts.apagar_dados_teste --sim
+```
+
+## Correção de 03/12/2026: abrir o WhatsApp Web
+
+Roteiro rápido (PC, com o WhatsApp Web já conectado no navegador):
+1. Abra uma ocorrência concluída de uma "Pessoa #N" e toque em **Enviar foto ao síndico**.
+2. Deve abrir uma aba do **WhatsApp Web** já na conversa do síndico, com a mensagem escrita.
+3. Clique na conversa e aperte **Ctrl+V**: a foto aparece para enviar. Se não colar, arraste a foto baixada para a conversa.
+4. Se a aba não abrir, deve aparecer na tela o botão verde **Abrir o WhatsApp Web**. Clique nele.
+5. Repita em **Síndicos → Acompanhamento → Reenviar pelo WhatsApp**.
+
+Prompt para o Emergent:
+
+---
+
+Atualize o EstoqPrev com a branch `main` do repositório `marconecostadf/estoqprev`. Não reescreva o código: ele já está pronto e testado. Esta mudança corrige o envio da foto ao síndico: no PC passa a abrir o WhatsApp Web na conversa do síndico com o texto pronto (a foto vai para a área de transferência), com um botão de reserva "Abrir o WhatsApp Web".
+
+1. **Backend:** nada novo para instalar e nenhuma variável nova. Reinicie o backend.
+2. **Frontend:** rode `npm ci` e `npm run build` e publique `frontend/dist`.
+3. **Testes:** `cd backend && python -m pytest` e `cd frontend && npm test` (98 testes). Todos devem passar.
+4. **Perfis de acesso e planos:** nenhuma função nova. O envio ao síndico continua nas funções `sindicos`, `pessoas` e `ocorrencias`; confira que estão nos perfis de acesso e nos planos. O Administrador já recebe todas.
 5. **Ao terminar os testes, apague todos os dados criados para teste:** troque `MODO_TESTE` para `false`, reinicie o backend e rode, na pasta `backend`:
 
 ```bash
