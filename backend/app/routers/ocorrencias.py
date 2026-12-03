@@ -44,6 +44,10 @@ class Recusa(BaseModel):
     pessoa_id: str
 
 
+class NovaDataHora(BaseModel):
+    data_hora: str
+
+
 def _data_hora(texto: str) -> datetime:
     try:
         d = datetime.fromisoformat(texto.strip().replace("Z", "+00:00"))
@@ -204,6 +208,26 @@ async def ver_rosto(oid: str, rid: str, _: dict = Depends(pode)):
         raise HTTPException(404, "Rosto não encontrado.")
     dados, ctype = await midias.ler(r["recorte_id"])
     return Response(dados, media_type=ctype, headers={"Cache-Control": "private, no-store"})
+
+
+@router.put("/{oid}/data-hora")
+async def trocar_data_hora(oid: str, dados: NovaDataHora, usuario: dict = Depends(pode)):
+    """Corrige a data e a hora do fato (cadastro errado). Vale também para ocorrência concluída.
+    Cada troca fica guardada na ocorrência (quem, quando, de e para) e na auditoria."""
+    o = await _ocorrencia(oid)
+    nova = _data_hora(dados.data_hora)
+    antiga = o["data_hora"]
+    if antiga.tzinfo is None:
+        antiga = antiga.replace(tzinfo=timezone.utc)
+    if nova == antiga:
+        raise HTTPException(422, "A data e a hora são as mesmas de antes.")
+    troca = {"de": antiga, "para": nova, "por_id": usuario["_id"], "por_nome": usuario["nome"],
+             "em": datetime.now(timezone.utc)}
+    await get_db().ocorrencias.update_one({"_id": oid}, {"$set": {"data_hora": nova},
+                                                        "$push": {"trocas_data_hora": troca}})
+    await registrar("ocorrencia_data_trocada", usuario, "ocorrencia", oid,
+                    {"numero": o.get("numero"), "de": antiga.isoformat(), "para": nova.isoformat()})
+    return await _detalhe(await _ocorrencia(oid))
 
 
 @router.post("/{oid}/recusar")

@@ -51,7 +51,7 @@ Pedido do Marcone em 02/12/2026: registrar cada furto visto nas câmeras (mercad
 
 ## O que foi assumido (confirme)
 - A ocorrência exige pelo menos 1 produto para ser concluída. Se não souber os produtos, ela fica "Em andamento".
-- Ocorrência concluída não se edita. Para corrigir os valores, use a Cobrança, como hoje.
+- Ocorrência concluída não se edita, exceto a data e a hora (ver `docs/ocorrencia-trocar-data.md`). Para corrigir os valores, use a Cobrança, como hoje.
 - Depois do pagamento, as fotos e vídeos das ocorrências seguem o mesmo prazo de 90 dias das fotos da pessoa. A **assinatura** de quem já tem nome fica guardada, para reconhecer se a pessoa voltar.
 - O vídeo precisa estar em MP4 (ou outro formato que o navegador abra). Se o SIM Next exportar em .dav, exporte em MP4.
 - Ocorrências "Em andamento" abandonadas não são apagadas sozinhas. Dá para descartá-las na tela.

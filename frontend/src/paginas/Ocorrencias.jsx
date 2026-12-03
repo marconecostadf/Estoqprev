@@ -17,6 +17,62 @@ function agoraLocal() {
   return d.toISOString().slice(0, 16)
 }
 
+function paraCampo(iso) {
+  const d = new Date(iso)
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+
+/** Linha "mercadinho · data e hora" com o botão para corrigir a data e a hora (cadastro errado). */
+function DataHora({ o, setD, extra }) {
+  const [editando, setEditando] = useState(false)
+  const [valor, setValor] = useState('')
+  const [salvando, setSalvando] = useState(false)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const trocas = o.trocas_data_hora || []
+
+  function abrir() { setValor(paraCampo(o.data_hora)); setErro(''); setOk(''); setEditando(true) }
+  async function salvar(e) {
+    e.preventDefault(); setErro('')
+    if (!valor) return setErro('Informe a data e a hora.')
+    setSalvando(true)
+    try {
+      const r = await api(`/ocorrencias/${o.id}/data-hora`, { metodo: 'PUT', corpo: { data_hora: new Date(valor).toISOString() } })
+      setD(r); setEditando(false); setOk('Data e hora trocadas.')
+    } catch (err) { setErro(err.message) } finally { setSalvando(false) }
+  }
+  return (
+    <div className="data-hora-ocorrencia">
+      {!editando ? (
+        <p className="sutil">
+          {o.mercadinho_nome} · <strong>{dataHora(o.data_hora)}</strong>{extra}{' '}
+          <button type="button" className="link" onClick={abrir}>Trocar data e hora</button>
+        </p>
+      ) : (
+        <form className="acoes" onSubmit={salvar} aria-label="Trocar data e hora">
+          <label>Data e hora do fato
+            <input type="datetime-local" value={valor} max={agoraLocal()} onChange={(e) => setValor(e.target.value)} required />
+          </label>
+          <button type="submit" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+          <button type="button" className="secundario" onClick={() => { setEditando(false); setErro('') }}>Cancelar</button>
+        </form>
+      )}
+      <Aviso erro={erro} ok={ok} />
+      {trocas.length > 0 && (
+        <details className="sutil">
+          <summary>Data trocada {trocas.length === 1 ? '1 vez' : `${trocas.length} vezes`}</summary>
+          <ul className="mini">
+            {trocas.map((t, i) => (
+              <li key={i}>{dataHora(t.em)}: {t.por_nome} trocou de {dataHora(t.de)} para {dataHora(t.para)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
 function Passos({ atual }) {
   const nomes = ['O que aconteceu', 'Quem é', 'O que levou']
   return (
@@ -232,12 +288,12 @@ function Galeria({ o }) {
   )
 }
 
-function Concluida({ d, novaOcorrencia }) {
+function Concluida({ d, setD, novaOcorrencia }) {
   const o = d.ocorrencia
   return (
     <div className="cartao">
       <h3>Ocorrência #{o.numero}</h3>
-      <p>{o.mercadinho_nome} · {dataHora(o.data_hora)}{o.observacao ? ` · ${o.observacao}` : ''}</p>
+      <DataHora o={o} setD={setD} extra={o.observacao ? ` · ${o.observacao}` : ''} />
       <p>
         {d.pessoa && <Link to={`/pessoas?id=${d.pessoa.id}`}><strong>{d.pessoa.rotulo}</strong></Link>}
         {o.total != null && <> · {real(o.total)} enviados para a Cobrança</>}
@@ -293,14 +349,14 @@ function Assistente({ id, mercadinhos, aoTrocarId, aoSair }) {
       </div>
       {passo <= 3 && <Passos atual={passo} />}
       {passo > 1 && passo <= 3 && (
-        <p className="sutil">{o.mercadinho_nome} · {dataHora(o.data_hora)} · {o.midias.length} arquivo{o.midias.length === 1 ? '' : 's'}</p>
+        <DataHora o={o} setD={setD} extra={` · ${o.midias.length} arquivo${o.midias.length === 1 ? '' : 's'}`} />
       )}
       <Aviso erro={erro} ok={ok} />
       {passo === 1 && <Passo1 mercadinhos={mercadinhos} aoCriar={(r) => { setD(r); aoTrocarId(r.ocorrencia.id) }} />}
       <div className={ocupado ? 'ocupado' : ''}>
         {passo === 2 && <Passo2 key={o.id} d={d} acao={acao} />}
         {passo === 3 && <Passo3 d={d} setD={setD} acao={acao} concluir={concluir} />}
-        {passo === 4 && <Concluida d={d} novaOcorrencia={() => aoTrocarId(null)} />}
+        {passo === 4 && <Concluida d={d} setD={setD} novaOcorrencia={() => aoTrocarId(null)} />}
       </div>
       {passo > 1 && passo <= 3 && (
         <div className="descartar">

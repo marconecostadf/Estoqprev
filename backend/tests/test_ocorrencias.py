@@ -245,3 +245,39 @@ async def test_permissao(client, admin, base, criar_funcionario, db):
     assert (await client.post("/api/pessoas", headers=h, data={"mercadinho_id": "P"}, files={"foto": ("c.png", PNG, "image/png")})).status_code == 403
     cards = (await client.get("/api/dashboard", headers=h)).json()
     assert cards["cameras"]["ocorrencias_abertas"] == 1
+
+
+async def test_trocar_data_e_hora(client, admin, base, db, criar_funcionario):
+    d = await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"), data_hora="2026-12-01T14:20")
+    oid = d["ocorrencia"]["id"]
+    url = f"/api/ocorrencias/{oid}/data-hora"
+    # em andamento: troca e guarda quem, quando, de e para
+    r = await client.put(url, headers=admin, json={"data_hora": "2026-11-30T09:05"})
+    assert r.status_code == 200, r.text
+    o = r.json()["ocorrencia"]
+    assert o["data_hora"].startswith("2026-11-30T12:05")  # hora de Brasília
+    assert len(o["trocas_data_hora"]) == 1
+    t = o["trocas_data_hora"][0]
+    assert t["de"].startswith("2026-12-01T17:20") and t["para"].startswith("2026-11-30T12:05") and t["por_nome"]
+    # validações: futuro, vazio, a mesma data, ocorrência que não existe
+    futuro = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    assert (await client.put(url, headers=admin, json={"data_hora": futuro})).status_code == 422
+    assert (await client.put(url, headers=admin, json={"data_hora": "ontem"})).status_code == 422
+    assert (await client.put(url, headers=admin, json={"data_hora": "2026-11-30T09:05"})).status_code == 422
+    assert (await client.put("/api/ocorrencias/nao-existe/data-hora", headers=admin,
+                             json={"data_hora": "2026-11-30T09:05"})).status_code == 404
+    # concluída: também troca, e a lista passa a ordenar pela data nova
+    await client.post(f"/api/ocorrencias/{oid}/pessoa", headers=admin, json={})
+    orc = (await client.get(f"/api/ocorrencias/{oid}", headers=admin)).json()["orcamento"]["id"]
+    await client.put(f"/api/orcamentos/{orc}/itens", headers=admin, json={"itens": [{"produto_codigo": "2001", "quantidade": 1}]})
+    assert (await client.post(f"/api/ocorrencias/{oid}/concluir", headers=admin)).status_code == 200
+    r = await client.put(url, headers=admin, json={"data_hora": "2026-11-29T22:00"})
+    assert r.status_code == 200 and len(r.json()["ocorrencia"]["trocas_data_hora"]) == 2
+    assert r.json()["ocorrencia"]["situacao"] == "concluida"
+    log = await db.auditoria.count_documents({"acao": "ocorrencia_data_trocada", "entidade_id": oid})
+    assert log == 2
+    # permissão: sem "ocorrencias" não troca; com ela troca
+    _, h = await criar_funcionario("operador_mercadinho")
+    assert (await client.put(url, headers=h, json={"data_hora": "2026-11-29T21:00"})).status_code == 403
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
+    assert (await client.put(url, headers=h, json={"data_hora": "2026-11-29T21:00"})).status_code == 200

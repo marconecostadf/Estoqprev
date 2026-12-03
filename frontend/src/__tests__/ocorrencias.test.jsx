@@ -108,3 +108,27 @@ test('início: botão Nova ocorrência no cartão Câmeras e lista de ocorrênci
   expect(linha).toHaveTextContent('Pessoa #12 · 2 fotos · 1 vídeo · R$ 11,00')
   expect(linha).toHaveTextContent('Concluída')
 })
+
+test('troca a data e a hora de uma ocorrência concluída e mostra o histórico', async () => {
+  const CONC = { ...OC, situacao: 'concluida', pessoa_id: 'p12', total: 11 }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: CONC, pessoa: SUG }],
+    'PUT /ocorrencias/oc1/data-hora': () => [200, { ...BASE, pessoa: SUG, ocorrencia: { ...CONC, data_hora: '2026-11-30T12:05:00Z',
+      trocas_data_hora: [{ de: CONC.data_hora, para: '2026-11-30T12:05:00Z', por_nome: 'Ana', em: '2026-12-02T10:00:00Z' }] } }],
+    ...arquivosGET,
+  })
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Trocar data e hora' }))
+  const campo = screen.getByLabelText('Data e hora do fato')
+  await userEvent.clear(campo)
+  await userEvent.type(campo, '2026-11-30T09:05')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+  const put = chamadas.find((c) => c.metodo === 'PUT')
+  expect(put.caminho).toBe('/ocorrencias/oc1/data-hora')
+  expect(new Date(put.corpo.data_hora).getTime()).toBe(new Date('2026-11-30T09:05').getTime())
+  expect(await screen.findByText('Data e hora trocadas.')).toBeInTheDocument()
+  expect(screen.getByText('Data trocada 1 vez')).toBeInTheDocument()
+  expect(screen.getByText(/Ana trocou de/)).toBeInTheDocument()
+})
