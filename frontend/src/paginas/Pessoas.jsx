@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, apiArquivo } from '../api'
+import { api } from '../api'
 import { useAuth } from '../auth'
 import Aviso from '../componentes/Aviso'
 import Midia from '../componentes/Midia'
 import SoltarArquivo from '../componentes/SoltarArquivo'
 import MontarOrcamento from '../componentes/MontarOrcamento'
+import { ehPC, enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import { dataHora, real } from '../formatos'
 
 const SITUACAO = { aberto: 'Em montagem', pendente: 'Furto/pendente', pago: 'Recuperado', cancelado: 'Cancelado' }
-const ehPC = () => typeof window !== 'undefined' && window.matchMedia?.('(min-width: 900px) and (pointer: fine)').matches
 
 function Comparar({ mercadinhoId, foto, previa, aoEscolher }) {
   const [res, setRes] = useState(null)
@@ -89,18 +89,8 @@ function Sindico({ d, setOk, setErro, recarregar }) {
   async function enviar() {
     setErro(''); setOk('')
     try {
-      const blob = await apiArquivo(`/pessoas/${p.id}/midia/foto`)
-      const arquivo = new File([blob], 'foto.jpg', { type: blob.type || 'image/jpeg' })
-      const podeCompartilhar = !ehPC() && navigator.canShare?.({ files: [arquivo] })
-      const r = await api(`/pessoas/${p.id}/envios-sindico`, { metodo: 'POST', corpo: { canal: podeCompartilhar ? 'compartilhar' : 'whatsapp_pc' } })
-      if (podeCompartilhar) {
-        await navigator.share({ files: [arquivo], text: r.texto }).catch(() => {})
-      } else {
-        const a = document.createElement('a')
-        a.href = URL.createObjectURL(blob); a.download = `foto-${p.mercadinho_nome}.jpg`; a.click()
-        window.open(r.whatsapp_url, '_blank', 'noopener')
-      }
-      setOk('Foto enviada para identificação. Quando o síndico responder, preencha o nome ou o telefone.')
+      await enviarFotoDaPessoa(p)
+      setOk('Foto enviada para identificação. Acompanhe a resposta na tela Síndicos.')
       recarregar()
     } catch (err) { setErro(err.message) }
   }
@@ -108,13 +98,14 @@ function Sindico({ d, setOk, setErro, recarregar }) {
     <div className="cartao">
       <h3>Identificar pelo síndico</h3>
       <p className="sutil">Vai só a foto, sem a lista de produtos, pedindo a identificação{d.sindico.nome ? ` a ${d.sindico.nome}` : ''}.
-        {!d.sindico.telefone && ' Cadastre o WhatsApp do síndico em Mercadinhos.'}</p>
+        {!d.sindico.telefone && ' Cadastre o telefone do síndico na tela Síndicos.'}</p>
       <button onClick={enviar} disabled={!p.tem_foto}>Enviar foto ao síndico</button>
       {d.envios_sindico.length > 0 && (
         <ul className="mini">
           {d.envios_sindico.map((e) => (
             <li key={e.id} className="sutil" data-testid="envio-sindico">
               {dataHora(e.data)} · {e.funcionario_nome} enviou para {e.sindico_nome || 'o síndico'}{e.sindico_telefone ? ` (${e.sindico_telefone})` : ''} · {e.canal === 'compartilhar' ? 'celular' : 'PC'}
+              {' · '}{e.situacao === 'respondido' ? (e.resultado === 'identificado' ? `síndico identificou em ${dataHora(e.respondido_em)}` : `síndico não reconheceu (${dataHora(e.respondido_em)})`) : 'aguardando resposta'}
             </li>
           ))}
         </ul>

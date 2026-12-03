@@ -25,6 +25,7 @@ import CriticaPerdas from './paginas/CriticaPerdas'
 import Pessoas from './paginas/Pessoas'
 import Cobranca from './paginas/Cobranca'
 import Ocorrencias from './paginas/Ocorrencias'
+import Sindicos from './paginas/Sindicos'
 
 export default function App() {
   const { usuario, carregando } = useAuth()
@@ -49,6 +50,7 @@ export default function App() {
         <Route path="/acerto-estoque" element={<Protegida permissao="acerto_estoque"><AcertoEstoque /></Protegida>} />
         <Route path="/critica-perdas" element={<Protegida permissao="critica_perdas"><CriticaPerdas /></Protegida>} />
         <Route path="/ocorrencias" element={<Protegida permissao="ocorrencias"><Ocorrencias /></Protegida>} />
+        <Route path="/sindicos" element={<Protegida permissao="sindicos"><Sindicos /></Protegida>} />
         <Route path="/pessoas" element={<Protegida permissao={['pessoas', 'cobranca', 'ocorrencias']}><Pessoas /></Protegida>} />
         <Route path="/cobranca" element={<Protegida permissao="cobranca"><Cobranca /></Protegida>} />
         <Route path="/estoque-central" element={<Protegida permissao="estoque_central"><EstoqueCentral /></Protegida>} />

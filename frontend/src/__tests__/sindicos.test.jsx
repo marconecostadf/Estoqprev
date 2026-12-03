@@ -1,0 +1,103 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { vi } from 'vitest'
+import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
+
+const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'sindicos', 'pessoas', 'ocorrencias'] }
+const SINDICOS = [{ mercadinho_id: 'P', mercadinho_nome: 'Meridian', nome: 'Sr. João', telefone: '5561988887777', aguardando: 1 },
+  { mercadinho_id: 'Q', mercadinho_nome: 'Lago', nome: '', telefone: '', aguardando: 0 }]
+const ENVIO = { id: 'e1', pessoa_id: 'p1', pessoa_rotulo: 'Pessoa #3', pessoa_existe: true, pessoa_nome: '', pessoa_apartamento: '', pessoa_telefone: '',
+  tem_foto: true, mercadinho_id: 'P', mercadinho_nome: 'Meridian', ocorrencia_numero: 7, data: '2026-12-01T17:30:00Z',
+  funcionario_nome: 'Ana', sindico_nome: 'Sr. João', sindico_telefone: '5561988887777', situacao: 'aguardando', dias_aguardando: 2 }
+
+test('sem permissão: acesso negado', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
+  renderizar('/sindicos', { logadoComo: COMPRADOR })
+  expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
+})
+
+test('acompanhamento mostra data e hora do envio e a baixa "identificou" grava o nome', async () => {
+  let envios = [ENVIO]
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /sindicos': () => [200, SINDICOS],
+    'GET /sindicos/envios': () => [200, { envios, contagem: { aguardando: envios.length, respondido: 1 - envios.length } }],
+    'GET /sindicos/envios/e1/foto': () => [200, {}],
+    'POST /sindicos/envios/e1/baixa': (c) => {
+      envios = []
+      return [200, { envio: { ...ENVIO, situacao: 'respondido', resultado: 'identificado', identificado: { nome: c.nome } }, outros_envios_baixados: 0 }]
+    },
+  })
+  renderizar('/sindicos', { logadoComo: U })
+  const cartao = await screen.findByTestId('envio')
+  expect(cartao).toHaveTextContent('Pessoa #3')
+  expect(cartao).toHaveTextContent('Ocorrência #7')
+  expect(cartao).toHaveTextContent(`Enviado em ${new Date(ENVIO.data).toLocaleString('pt-BR')} por Ana`)
+  expect(cartao).toHaveTextContent('(61) 98888-7777')
+  expect(cartao).toHaveTextContent('esperando há 2 dias')
+  expect(screen.getByRole('tab', { name: 'Aguardando resposta (1)' })).toBeInTheDocument()
+  await userEvent.click(within(cartao).getByRole('button', { name: 'Dar baixa' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar baixa' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('Informe o nome que o síndico passou.')
+  await userEvent.type(screen.getByLabelText('Nome'), 'Carlos Silva')
+  await userEvent.type(screen.getByLabelText('Apartamento (opcional)'), 'B 302')
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar baixa' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Carlos Silva já aparece na ocorrência')
+  const corpo = chamadas.find((c) => c.caminho === '/sindicos/envios/e1/baixa').corpo
+  expect(corpo).toMatchObject({ resultado: 'identificado', nome: 'Carlos Silva', apartamento: 'B 302' })
+  expect(await screen.findByText(/Nenhum envio esperando resposta/)).toBeInTheDocument()
+})
+
+test('baixa "não reconheceu" não pede nome', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /sindicos': () => [200, SINDICOS],
+    'GET /sindicos/envios': () => [200, { envios: [ENVIO], contagem: { aguardando: 1, respondido: 0 } }],
+    'GET /sindicos/envios/e1/foto': () => [200, {}],
+    'POST /sindicos/envios/e1/baixa': () => [200, { envio: { ...ENVIO, situacao: 'respondido', resultado: 'nao_reconheceu' }, outros_envios_baixados: 0 }],
+  })
+  renderizar('/sindicos', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Dar baixa' }))
+  await userEvent.click(screen.getByLabelText('Não reconheceu'))
+  expect(screen.queryByLabelText('Nome')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar baixa' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('o síndico não reconheceu')
+  expect(chamadas.find((c) => c.caminho === '/sindicos/envios/e1/baixa').corpo).toEqual({ resultado: 'nao_reconheceu', observacao: '' })
+})
+
+test('reenviar no PC baixa a foto e abre o WhatsApp do síndico', async () => {
+  const abrir = vi.spyOn(window, 'open').mockImplementation(() => null)
+  global.URL.createObjectURL = vi.fn(() => 'blob:x')
+  const clicar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /sindicos': () => [200, SINDICOS],
+    'GET /sindicos/envios': () => [200, { envios: [ENVIO], contagem: { aguardando: 1, respondido: 0 } }],
+    'GET /sindicos/envios/e1/foto': () => [200, {}],
+    'POST /sindicos/envios/e1/reenviar': () => [200, { envio: ENVIO, texto: 'Olá, Sr. João!', whatsapp_url: 'https://wa.me/5561988887777?text=Ol%C3%A1' }],
+  })
+  renderizar('/sindicos', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Reenviar pelo WhatsApp' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Foto reenviada ao síndico.')
+  expect(abrir).toHaveBeenCalledWith('https://wa.me/5561988887777?text=Ol%C3%A1', '_blank', 'noopener')
+  abrir.mockRestore(); clicar.mockRestore()
+})
+
+test('cadastro: um síndico por mercadinho, só nome e telefone', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /sindicos': () => [200, SINDICOS],
+    'GET /sindicos/envios': () => [200, { envios: [], contagem: { aguardando: 0, respondido: 0 } }],
+    'PUT /sindicos/Q': (c) => [200, { mercadinho_id: 'Q', mercadinho_nome: 'Lago', nome: c.nome, telefone: '5561977776666' }],
+  })
+  renderizar('/sindicos', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Cadastro (1 sem telefone)' }))
+  const form = screen.getByRole('form', { name: 'Síndico de Lago' })
+  expect(within(screen.getByRole('form', { name: 'Síndico de Meridian' })).getByLabelText('Telefone (WhatsApp)')).toHaveValue('(61) 98888-7777')
+  await userEvent.type(within(form).getByLabelText('Nome do síndico'), 'Dona Maria')
+  await userEvent.type(within(form).getByLabelText('Telefone (WhatsApp)'), '61977776666')
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar' }))
+  expect(await within(form).findByRole('status')).toHaveTextContent('Salvo.')
+  expect(chamadas.find((c) => c.caminho === '/sindicos/Q').corpo).toEqual({ nome: 'Dona Maria', telefone: '61977776666' })
+  expect(within(form).getByLabelText('Telefone (WhatsApp)')).toHaveValue('(61) 97777-6666')
+})

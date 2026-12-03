@@ -4,6 +4,8 @@ import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
+import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
+import { useAuth } from '../auth'
 import { dataHora, real } from '../formatos'
 
 const CHAVE_MERCADINHO = 'estoqprev_ocorrencia_mercadinho'
@@ -288,6 +290,30 @@ function Galeria({ o }) {
   )
 }
 
+function EnviarSindico({ pessoa, ocorrenciaId }) {
+  const { pode } = useAuth()
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  if (!pessoa.tem_foto || pessoa.nome) return null
+  async function enviar() {
+    setErro(''); setOk('')
+    try {
+      await enviarFotoDaPessoa(pessoa, ocorrenciaId)
+      setOk('Foto enviada ao síndico. Acompanhe a resposta na tela Síndicos.')
+    } catch (e) { setErro(e.message) }
+  }
+  return (
+    <div className="enviar-sindico">
+      <p className="sutil">Ainda não se sabe quem é. Peça ao síndico o reconhecimento pela foto.</p>
+      <div className="acoes">
+        <button type="button" onClick={enviar}>Enviar foto ao síndico</button>
+        {pode('sindicos') && <Link to="/sindicos">Acompanhar envios</Link>}
+      </div>
+      <Aviso erro={erro} ok={ok} />
+    </div>
+  )
+}
+
 function Concluida({ d, setD, novaOcorrencia }) {
   const o = d.ocorrencia
   return (
@@ -303,6 +329,7 @@ function Concluida({ d, setD, novaOcorrencia }) {
           {d.orcamento.itens.map((i) => <li key={i.produto_codigo}>{i.quantidade}x {i.produto_nome}</li>)}
         </ul>
       )}
+      {d.pessoa && <EnviarSindico pessoa={d.pessoa} ocorrenciaId={o.id} />}
       <Galeria o={o} />
       {novaOcorrencia && <div className="acoes"><button type="button" onClick={novaOcorrencia}>Nova ocorrência</button></div>}
     </div>
