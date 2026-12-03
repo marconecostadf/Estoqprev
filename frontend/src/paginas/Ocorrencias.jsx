@@ -423,7 +423,6 @@ function OrcamentoConcluido({ d, setD }) {
           {orc.situacao === 'pendente' && <tr className="destaque"><td>Falta pagar</td><td>{real(orc.saldo)}</td></tr>}
         </tfoot>
       </table>
-      <p className="sutil">Preços já com o acréscimo de {orc.percentual_acrescimo || 0}%.</p>
       {orc.situacao === 'pendente' && (
         <div className="acoes">
           <button type="button" className="secundario" onClick={() => { setOk(''); setAlterando(true) }}>Alterar orçamento</button>

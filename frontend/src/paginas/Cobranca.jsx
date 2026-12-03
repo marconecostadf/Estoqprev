@@ -46,7 +46,7 @@ function Pendencia({ o, aoMudar, destaque }) {
         {o.itens.map((i, k) => <li key={k}>{i.quantidade}x {i.produto_nome}{i.tipo === 'pago' ? ' (pagou no caixa)' : ''}{i.preco_cobrado != null ? ` · ${real(i.quantidade * i.preco_cobrado)}` : ''}</li>)}
       </ul>
       {o.responsavel_nome && <div className="sutil">Responsável: {o.responsavel_nome}{o.responsavel_parentesco ? ` (${o.responsavel_parentesco})` : ''}</div>}
-      <div className="sutil">{o.valor_abatido > 0 ? `Levou ${real(o.valor_retirado)} − pagou no caixa ${real(o.valor_abatido)} = ` : 'Total '}{real(o.total)} · preços já com o acréscimo de {o.percentual_acrescimo || 0}%</div>
+      <div className="sutil">{o.valor_abatido > 0 ? `Levou ${real(o.valor_retirado)} − pagou no caixa ${real(o.valor_abatido)} = ` : 'Total '}{real(o.total)}</div>
       {o.link_ativo && (
         <div className="link-ativo">Link ativo: <a href={o.link_ativo.url} target="_blank" rel="noreferrer">{real(o.link_ativo.valor)}</a> · vence {dataHora(o.link_ativo.vence_em)}</div>
       )}

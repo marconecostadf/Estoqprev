@@ -191,6 +191,7 @@ test('passo 3: preço já com o acréscimo; o produto pago no caixa é escolhido
   expect(resumo).toHaveTextContent('Levou (2 un)R$ 13,20')
   expect(resumo).toHaveTextContent('Pagou no caixa−R$ 5,00')
   expect(resumo).toHaveTextContent('Total a cobrarR$ 8,20')
+  expect(screen.getByTestId('caixa-orcamento').closest('.orcamento')).not.toHaveTextContent(/acréscimo/i)
   await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
 })
@@ -214,6 +215,7 @@ test('concluída: alterar orçamento (excluir item) com motivo, e o histórico a
   expect(doc).toHaveTextContent('Falta pagar')
   expect(doc).toHaveTextContent('Total')
   expect(doc).toHaveTextContent('R$ 18,70')
+  expect(doc).not.toHaveTextContent(/acréscimo/i) // o percentual já está no preço; nada de "Acréscimo (10%)" na tela
   await userEvent.click(within(doc).getByRole('button', { name: 'Alterar orçamento' }))
   expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeDisabled()
   await userEvent.click(await screen.findByRole('button', { name: 'Excluir Pipoca Bacon' }))

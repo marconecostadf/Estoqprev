@@ -75,7 +75,6 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
   const valorRetirado = sub(daConferencia) + sub(retirados)
   const valorAbatido = sub(pagos)
   const total = Math.max(Math.round((valorRetirado - valorAbatido) * 100) / 100, 0)
-  const pct = o.percentual_acrescimo || 0
   const unidades = [...daConferencia, ...retirados].reduce((t, i) => t + i.quantidade, 0)
   const mudou = !!editados
 
@@ -167,11 +166,11 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
               <button type="button" disabled={!mudou || salvando} onClick={salvarAlteracoes}>{salvando ? 'Salvando…' : 'Salvar alterações'}</button>
               <button type="button" className="secundario" onClick={() => { setEditados(null); setErro(''); aoCancelar?.() }}>Cancelar</button>
             </div>
-            <p className="sutil">Preços com o acréscimo de {pct}% de quando o orçamento foi fechado. A Cobrança e a mensagem do WhatsApp se atualizam.</p>
+            <p className="sutil">A Cobrança e a mensagem do WhatsApp se atualizam.</p>
           </div>
         ) : (
           <>
-            <p className="sutil">Preços já com o acréscimo de {pct}% dos Parâmetros. Ao fechar, a dívida vai para a Cobrança.</p>
+            <p className="sutil">Ao fechar, a dívida vai para a Cobrança.</p>
             {!confirmar ? (
               <button type="button" disabled={!retirados.length && !daConferencia.length} onClick={() => setConfirmar(true)}>{rotuloFechar}</button>
             ) : (
