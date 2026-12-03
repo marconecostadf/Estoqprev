@@ -1,5 +1,6 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { vi } from 'vitest'
 import { ADMIN, renderizar, simularApi } from './apoio'
 
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'ocorrencias'] }
@@ -131,4 +132,24 @@ test('troca a data e a hora de uma ocorrência concluída e mostra o histórico'
   expect(await screen.findByText('Data e hora trocadas.')).toBeInTheDocument()
   expect(screen.getByText('Data trocada 1 vez')).toBeInTheDocument()
   expect(screen.getByText(/Ana trocou de/)).toBeInTheDocument()
+})
+
+test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada à ocorrência', async () => {
+  const abrir = vi.spyOn(window, 'open').mockImplementation(() => null)
+  const clicar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  global.URL.createObjectURL = vi.fn(() => 'blob:x')
+  const CONC = { ...OC, situacao: 'concluida', pessoa_id: 'p12', total: 11 }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: CONC, pessoa: { ...SUG, mercadinho_nome: 'Meridian' } }],
+    'POST /pessoas/p12/envios-sindico': () => [201, { envio: {}, texto: 'Olá, Sr. João!', whatsapp_url: 'https://wa.me/5561988887777?text=x' }],
+    ...arquivosGET,
+  })
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Enviar foto ao síndico' }))
+  expect(await screen.findByText(/Foto enviada ao síndico/)).toBeInTheDocument()
+  expect(chamadas.find((c) => c.caminho === '/pessoas/p12/envios-sindico').corpo).toEqual({ canal: 'whatsapp_pc', ocorrencia_id: 'oc1' })
+  expect(abrir).toHaveBeenCalledWith('https://wa.me/5561988887777?text=x', '_blank', 'noopener')
+  abrir.mockRestore(); clicar.mockRestore()
 })

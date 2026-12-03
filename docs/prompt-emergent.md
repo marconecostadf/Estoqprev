@@ -35,7 +35,7 @@ Publique o app EstoqPrev do repositório GitHub `marconecostadf/Estoqprev` (use 
 - Informe ao Marcone a URL do webhook: `https://<endereço publicado>/api/asaas/webhook`. Ele cadastra essa URL na Asaas, com o mesmo token de `ASAAS_WEBHOOK_TOKEN`.
 
 **6. Perfis de acesso e planos**
-- Adicione aos perfis de acesso e aos planos todas as 20 funções do app: `funcionarios`, `acessos`, `perfis`, `mercadinhos`, `parametros`, `auditoria`, `importacao`, `planograma`, `estoque_central`, `lista_compra`, `compras`, `separacao`, `recebimento`, `validade`, `conferencia`, `acerto_estoque`, `critica_perdas`, `pessoas`, `cobranca`, `ocorrencias`.
+- Adicione aos perfis de acesso e aos planos todas as 21 funções do app: `funcionarios`, `acessos`, `perfis`, `mercadinhos`, `parametros`, `auditoria`, `importacao`, `planograma`, `estoque_central`, `lista_compra`, `compras`, `separacao`, `recebimento`, `validade`, `conferencia`, `acerto_estoque`, `critica_perdas`, `pessoas`, `cobranca`, `ocorrencias`, `sindicos`.
 - O perfil Administrador já tem todas. Os outros perfis são ajustados pelo Marcone na tela **Perfis e permissões** (sugestão em `docs/fase-5.md`).
 
 **7. Ao terminar os testes, apague todos os dados criados para teste**

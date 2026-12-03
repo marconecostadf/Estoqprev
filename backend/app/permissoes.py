@@ -25,6 +25,7 @@ PERMISSOES: dict[str, str] = {
     "pessoas": "Pessoas e orçamento (quem levou sem pagar)",
     "cobranca": "Cobrança e pagamentos pendentes",
     "ocorrencias": "Ocorrências e reconhecimento de reincidentes",
+    "sindicos": "Síndicos: cadastro, envios pelo WhatsApp e acompanhamento das respostas",
 }
 
 PERFIL_ADMIN = "administrador"

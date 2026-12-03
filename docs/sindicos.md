@@ -1,0 +1,62 @@
+# Síndicos: cadastro, envio pelo WhatsApp e acompanhamento
+
+Pedido do Marcone em 03/12/2026: cadastro do síndico ligado ao mercadinho (só nome e telefone), envio da foto ao síndico pelo WhatsApp com o nome dele na mensagem, tela de conferência e acompanhamento dos envios com data e hora, e opção de dar baixa quando o síndico responder, para identificar a pessoa na ocorrência.
+
+## Regras adotadas
+- **Um síndico por mercadinho**, só **nome** e **telefone**. São os mesmos campos que já existiam no cadastro do mercadinho; a tela Síndicos só facilita.
+- O envio continua pelo **WhatsApp** com o link `wa.me` (sem integração paga): no celular abre o "compartilhar" com a foto e o texto; no PC baixa a foto e abre a conversa do síndico com o texto pronto (é só anexar a foto baixada).
+- A mensagem leva **só a foto**, sem produtos nem valores (regra da Fase 4), e o **nome do síndico**:
+  > Olá, Sr. João! Tudo bem? Aqui é da equipe do mercadinho Meridian. Pedimos encarecidamente a sua ajuda no reconhecimento da pessoa desta foto (esteve no mercadinho em 02/12/2026 às 14:30). Se souber o nome, o apartamento ou o telefone, por favor nos responda por aqui. Muito obrigado!
+
+  A parte "(esteve no mercadinho em ...)" só aparece quando o envio é feito pela ocorrência.
+- Cada envio fica **aguardando resposta** até alguém dar baixa. A baixa tem duas opções:
+  - **Identificou a pessoa:** nome obrigatório; apartamento e telefone opcionais. Os dados vão para a pessoa, e o nome aparece nas ocorrências, na cobrança e nos envios. Outros envios da mesma pessoa que ainda esperavam recebem baixa junto.
+  - **Não reconheceu:** só registra a resposta.
+  - As duas guardam data e hora da baixa, quem deu e uma observação opcional.
+- **Desfazer baixa** devolve o envio para "aguardando". Os dados já gravados na pessoa ficam (corrija na tela da pessoa).
+- **Reenviar** manda de novo no mesmo registro (conta quantas vezes e quando foi o último).
+- Envios feitos antes desta mudança aparecem como "aguardando resposta".
+
+## O que foi feito
+- **Tela nova "Síndicos"** (menu lateral), com duas abas:
+  - **Acompanhamento:** filtros "Aguardando resposta", "Respondidos" e "Todos", e por mercadinho. Cada envio mostra a foto, a pessoa (link para o cadastro), o mercadinho, o número da ocorrência, **data e hora do envio**, quem enviou, para qual síndico e telefone, e há quantos dias espera (fica vermelho a partir de 3 dias). Botões **Dar baixa** e **Reenviar pelo WhatsApp**. Quem espera há mais tempo aparece primeiro.
+  - **Cadastro:** um cartão por mercadinho com nome e telefone do síndico e botão Salvar. A aba mostra quantos mercadinhos estão sem telefone.
+- **Ocorrência concluída:** quando a pessoa ainda não tem nome, aparece o botão **Enviar foto ao síndico** (a mensagem diz o dia e a hora da ocorrência) e o link **Acompanhar envios**.
+- **Tela da pessoa:** o botão que já existia usa a mensagem nova, e a lista de envios mostra "aguardando resposta" ou a resposta do síndico.
+- **Auditoria:** `sindico_alterado`, `foto_reenviada_sindico`, `sindico_respondeu`, `sindico_baixa_desfeita` (além de `foto_enviada_sindico`, que já existia). A baixa "identificou" também gera `pessoa_alterada` com origem "resposta do síndico".
+- **Permissão nova:** `sindicos` ("Síndicos: cadastro, envios pelo WhatsApp e acompanhamento das respostas"). Enviar a foto continua liberado para quem tem `pessoas` ou `ocorrencias`, e agora também `sindicos`.
+- Back-end: `GET/PUT /api/sindicos`, `GET /api/sindicos/envios`, `GET /api/sindicos/envios/{id}/foto`, `POST /api/sindicos/envios/{id}/reenviar`, `/baixa` e `/reabrir`. `POST /api/pessoas/{id}/envios-sindico` aceita `ocorrencia_id`.
+
+## Testes
+- **Backend:** 199 passando, 6 novos em `tests/test_sindicos.py` (cadastro, mensagem com nome e data, acompanhamento e baixa "identificou", "não reconheceu", reenviar e desfazer, envio antigo, permissões).
+- **Frontend:** 97 passando, 6 novos (5 em `sindicos.test.jsx` e 1 em `ocorrencias.test.jsx`).
+- Build do frontend sem erros.
+
+## Roteiro de teste manual
+1. **PC, Síndicos → Cadastro:** no mercadinho de teste, coloque nome "TESTE Sr. João" e o **seu** telefone. Toque em **Salvar**: deve aparecer "Salvo." e o telefone formatado (61) 9xxxx-xxxx. Tente o telefone "123": deve dar erro.
+2. **Ocorrências:** abra (ou crie) uma ocorrência concluída de uma "Pessoa #N" sem nome. Toque em **Enviar foto ao síndico**. No PC a foto é baixada e o WhatsApp abre na conversa do síndico com a mensagem pronta, começando por "Olá, TESTE Sr. João!" e com a data e a hora da ocorrência. Anexe a foto e envie para você mesmo.
+3. **Síndicos → Acompanhamento:** o envio aparece em "Aguardando resposta (1)", com a data e a hora do envio, seu nome, o síndico e "enviado hoje".
+4. Toque em **Reenviar pelo WhatsApp**: abre o WhatsApp de novo e o cartão mostra "Reenviado 1 vez".
+5. Toque em **Dar baixa** → "Identificou a pessoa". Tente confirmar sem nome: deve pedir o nome. Coloque "TESTE Carlos", apartamento "B 302" e confirme. Deve aparecer "TESTE Carlos já aparece na ocorrência e na cobrança" e o envio sai de "Aguardando".
+6. Em **Respondidos**, o envio mostra "Identificou", a data e a hora da baixa e os dados. Abra a ocorrência e a pessoa: o nome é "TESTE Carlos". Na Cobrança também.
+7. Toque em **Desfazer baixa**: volta para "Aguardando". Dê baixa de novo como **Não reconheceu**: não pede nome.
+8. **Tela da pessoa:** a lista de envios mostra a resposta do síndico.
+9. **Auditoria:** filtre por "Baixa: síndico respondeu" e "Síndico alterado".
+10. **Perfil sem a função Síndicos:** a tela Síndicos não aparece no menu.
+11. **Celular:** repita o passo 2. Deve abrir o compartilhar com a foto e o texto; escolha o WhatsApp e o síndico. A tela Síndicos não tem rolagem lateral.
+
+## Prompt para o Emergent
+
+---
+
+Atualize o EstoqPrev com a branch `main` do repositório `marconecostadf/estoqprev`. Não reescreva o código: ele já está pronto e testado. Esta mudança cria a tela **Síndicos** (cadastro do síndico de cada mercadinho com nome e telefone, envio da foto pelo WhatsApp com o nome do síndico na mensagem, acompanhamento dos envios com data e hora e baixa quando o síndico responde) e o botão "Enviar foto ao síndico" na ocorrência.
+
+1. **Backend:** nada novo para instalar e nenhuma variável nova. Reinicie o backend (ele cria sozinho os índices novos de `envios_sindico`).
+2. **Frontend:** rode `npm ci` e `npm run build` e publique `frontend/dist`.
+3. **Testes:** `cd backend && python -m pytest` (199 testes) e `cd frontend && npm test` (97 testes). Todos devem passar.
+4. **Perfis de acesso e planos:** adicione a função nova `sindicos` ("Síndicos: cadastro, envios pelo WhatsApp e acompanhamento das respostas") aos perfis de acesso e aos planos. Ela cobre as rotinas novas: cadastro do síndico, acompanhamento dos envios, reenviar, dar baixa e desfazer baixa. O envio da foto ao síndico também faz parte das funções `pessoas` e `ocorrencias`. O Administrador já recebe todas.
+5. **Ao terminar os testes, apague todos os dados criados para teste:** troque `MODO_TESTE` para `false`, reinicie o backend e rode, na pasta `backend`:
+
+```bash
+python -m scripts.apagar_dados_teste --sim
+```

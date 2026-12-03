@@ -35,6 +35,8 @@ async def conectar(mongo_url: str | None = None, db_name: str | None = None) -> 
     await _db.ocorrencias.create_index("numero", unique=True, partialFilterExpression={"numero": {"$type": "int"}})
     await _db.ocorrencias.create_index([("mercadinho_id", 1), ("data_hora", -1)])
     await _db.ocorrencias.create_index([("pessoa_id", 1)])
+    await _db.envios_sindico.create_index([("situacao", 1), ("data", -1)])
+    await _db.envios_sindico.create_index([("pessoa_id", 1)])
     await _db.orcamentos.create_index([("pessoa_id", 1), ("situacao", 1)])
     await _db.orcamentos.create_index([("situacao", 1), ("mercadinho_id", 1)])
     await _db.cobrancas.create_index("asaas_id")

@@ -21,6 +21,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field
 from .. import midias, rostos
 from ..auditoria import registrar
 from ..calculos import valor
+from ..config import settings
 from ..db import get_db, marca_teste
 from ..security import exige, exige_alguma
 from ..util import saida
@@ -276,17 +278,29 @@ async def detalhe(pid: str, _: dict = Depends(pode_ver)):
 async def editar(pid: str, dados: PessoaEdicao, usuario: dict = Depends(pode)):
     """Usado também quando o síndico responde: o operador cadastra o nome ou o telefone."""
     p = await _pessoa(pid)
-    mud = {k: (v.strip() or None) for k, v in dados.model_dump(exclude_none=True).items()}
+    await alterar_pessoa(p, dados.model_dump(exclude_none=True), usuario)
+    return _pessoa_saida(await _pessoa(pid))
+
+
+async def alterar_pessoa(p: dict, campos: dict, usuario: dict, origem: str | None = None) -> dict:
+    """Grava nome/telefone/apartamento/observação e leva o nome novo para orçamentos, ocorrências e envios ao síndico."""
+    pid = p["_id"]
+    mud = {k: (v.strip() or None) for k, v in campos.items() if isinstance(v, str)}
     if "telefone" in mud:
         mud["telefone"] = telefone_br(mud["telefone"])
     if mud:
         db = get_db()
         await db.pessoas.update_one({"_id": pid}, {"$set": mud})
         if "nome" in mud:
+            novo = rotulo({**p, **mud})
             await db.orcamentos.update_many({"pessoa_id": pid}, {"$set": {"pessoa_nome": mud["nome"]}})
-            await db.ocorrencias.update_many({"pessoa_id": pid}, {"$set": {"pessoa_rotulo": rotulo({**p, **mud})}})
-        await registrar("pessoa_alterada", usuario, "pessoa", pid, {"antes": {k: p.get(k) for k in mud}, "depois": mud})
-    return _pessoa_saida(await _pessoa(pid))
+            await db.ocorrencias.update_many({"pessoa_id": pid}, {"$set": {"pessoa_rotulo": novo}})
+            await db.envios_sindico.update_many({"pessoa_id": pid}, {"$set": {"pessoa_rotulo": novo}})
+        det = {"antes": {k: p.get(k) for k in mud}, "depois": mud}
+        if origem:
+            det["origem"] = origem
+        await registrar("pessoa_alterada", usuario, "pessoa", pid, det)
+    return mud
 
 
 @router.put("/pessoas/{pid}/midia/{tipo}")
@@ -318,28 +332,50 @@ async def ver_midia(pid: str, tipo: str, _: dict = Depends(pode_ver)):
 
 # ---------- identificação pelo síndico (4.4) ----------
 
-def mensagem_sindico(sindico_nome: str | None, mercadinho: str) -> str:
-    ola = f"Olá, {sindico_nome}!" if sindico_nome else "Olá!"
-    return (f"{ola} Pode nos ajudar a identificar a pessoa desta foto, que esteve no mercadinho {mercadinho}? "
-            "Se souber o nome ou o telefone, por favor nos responda. Obrigado!")
+def mensagem_sindico(sindico_nome: str | None, mercadinho: str, quando: datetime | None = None) -> str:
+    """Texto do WhatsApp para o síndico (03/12/2026): só a foto, sem produtos nem valores, com o nome do síndico."""
+    ola = f"Olá, {sindico_nome}! Tudo bem?" if sindico_nome else "Olá! Tudo bem?"
+    data = ""
+    if quando:
+        q = (quando if quando.tzinfo else quando.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo(settings.fuso))
+        data = f" (esteve no mercadinho em {q:%d/%m/%Y} às {q:%H:%M})"
+    return (f"{ola} Aqui é da equipe do mercadinho {mercadinho}. Pedimos encarecidamente a sua ajuda no reconhecimento "
+            f"da pessoa desta foto{data}. Se souber o nome, o apartamento ou o telefone, por favor nos responda por aqui. "
+            "Muito obrigado!")
+
+
+class EnvioSindicoNovo(EnvioSindico):
+    ocorrencia_id: str | None = None
+
+
+pode_enviar_sindico = exige_alguma("pessoas", "ocorrencias", "sindicos")
 
 
 @router.post("/pessoas/{pid}/envios-sindico", status_code=201)
-async def enviar_sindico(pid: str, dados: EnvioSindico, usuario: dict = Depends(pode)):
-    """Registra quem enviou a foto, para quem e quando, e devolve o texto e o link do WhatsApp do síndico."""
+async def enviar_sindico(pid: str, dados: EnvioSindicoNovo, usuario: dict = Depends(pode_enviar_sindico)):
+    """Registra quem enviou a foto, para quem e quando, e devolve o texto e o link do WhatsApp do síndico.
+    O envio entra no Acompanhamento dos síndicos como "aguardando resposta" até alguém dar baixa."""
     db = get_db()
     p = await _pessoa(pid)
     if not p.get("foto_id"):
         raise HTTPException(422, "Esta pessoa não tem mais foto (apagada pelo prazo).")
     m = await db.mercadinhos.find_one({"_id": p["mercadinho_id"]}) or {}
-    texto = mensagem_sindico(m.get("sindico_nome"), p.get("mercadinho_nome"))
-    doc = marca_teste({"_id": str(uuid.uuid4()), "pessoa_id": pid, "canal": dados.canal,
+    oc = None
+    if dados.ocorrencia_id:
+        oc = await db.ocorrencias.find_one({"_id": dados.ocorrencia_id, "pessoa_id": pid})
+        if not oc:
+            raise HTTPException(404, "Ocorrência não encontrada para esta pessoa.")
+    texto = mensagem_sindico(m.get("sindico_nome"), p.get("mercadinho_nome"), oc["data_hora"] if oc else None)
+    doc = marca_teste({"_id": str(uuid.uuid4()), "pessoa_id": pid, "pessoa_rotulo": rotulo(p), "canal": dados.canal,
                        "sindico_nome": m.get("sindico_nome"), "sindico_telefone": m.get("sindico_telefone"),
                        "mercadinho_id": p["mercadinho_id"], "mercadinho_nome": p.get("mercadinho_nome"),
-                       "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "data": datetime.now(timezone.utc)})
+                       "ocorrencia_id": oc["_id"] if oc else None, "ocorrencia_numero": oc.get("numero") if oc else None,
+                       "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "data": datetime.now(timezone.utc),
+                       "situacao": "aguardando", "texto": texto})
     await db.envios_sindico.insert_one(doc)
     await registrar("foto_enviada_sindico", usuario, "pessoa", pid,
-                    {"para": m.get("sindico_nome") or "síndico", "telefone": m.get("sindico_telefone"), "canal": dados.canal})
+                    {"para": m.get("sindico_nome") or "síndico", "telefone": m.get("sindico_telefone"), "canal": dados.canal,
+                     "ocorrencia": oc.get("numero") if oc else None})
     return {"envio": saida(doc), "texto": texto, "whatsapp_url": whatsapp_url(m.get("sindico_telefone"), texto)}
 
 

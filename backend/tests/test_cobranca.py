@@ -199,7 +199,7 @@ async def test_foto_para_o_sindico_sem_lista(client, admin, base, asaas_simulado
     r = await client.post(f"/api/pessoas/{p['id']}/envios-sindico", headers=admin, json={"canal": "whatsapp_pc"})
     assert r.status_code == 201
     d = r.json()
-    assert "Coca" not in d["texto"] and "R$" not in d["texto"] and "identificar" in d["texto"] and "Sr. João" in d["texto"]
+    assert "Coca" not in d["texto"] and "R$" not in d["texto"] and "reconhecimento" in d["texto"] and "Sr. João" in d["texto"]
     assert d["whatsapp_url"].startswith("https://wa.me/5561988887777?text=")
     det = (await client.get(f"/api/pessoas/{p['id']}", headers=admin)).json()
     e = det["envios_sindico"][0]
