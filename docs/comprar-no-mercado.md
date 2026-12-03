@@ -18,7 +18,7 @@ Pedido do Marcone: na tela **Comprar no mercado**, botão **Comprado** ao lado d
 - **Comprar para o estoque central:** em vez de digitar o código, pesquise pelo nome (ou código/código de barras), toque **Escolher**, informe a quantidade e **Incluir na lista**. Dá para incluir vários seguidos; a tela mostra os incluídos agora.
 - Tudo continua ao vivo: quem estiver com a lista aberta vê na hora o que os outros marcaram.
 
-## Assumido (confirmar)
+## Regras confirmadas pelo Marcone (03/12/2026)
 
 1. "O botão comprado com ele pula uma fase" foi lido como: o **Comprado** fica ao lado do **Vou buscar** para pular o "Indo buscar".
 2. Não encontrado registra só quem e quando (não pergunta em qual mercado).
