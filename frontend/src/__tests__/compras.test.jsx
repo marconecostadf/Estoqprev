@@ -53,7 +53,7 @@ test('atualiza na hora quando outra pessoa marca um item', async () => {
   await act(async () => WsFalso.ultimo.receber({ tipo: 'item', item: { ...ITEM, situacao: 'indo_buscar', indo_buscar_por_nome: 'Bia Teste' } }))
   const item = screen.getByTestId('item-compra')
   expect(item).toHaveTextContent('Indo buscar por Bia Teste')
-  expect(within(item).getByRole('button', { name: 'Comprado' })).toBeInTheDocument()
+  expect(within(item).getByRole('button', { name: 'Peguei' })).toBeInTheDocument()
 })
 
 test('comprado com excedente pede validade e envia valor real', async () => {
@@ -65,7 +65,7 @@ test('comprado com excedente pede validade e envia valor real', async () => {
       quantidade_comprada: 20, custo_real_unitario: 8.5, excedente_central: 6 }],
   })
   renderizar('/compras', { logadoComo: U })
-  await userEvent.click(await screen.findByRole('button', { name: 'Comprado' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Peguei' }))
   expect(screen.queryByTestId('excedente')).not.toBeInTheDocument()
   const qtd = screen.getByLabelText('Quantidade comprada')
   await userEvent.clear(qtd)
@@ -128,7 +128,7 @@ test('voltar, ajustar quantidade, compra direta para o central e imprimir', asyn
   expect(window.print).toHaveBeenCalled()
 })
 
-test('"Comprado" direto de "A comprar" pula o "Indo buscar"', async () => {
+test('"Peguei" direto de "A comprar" pula o "Indo buscar"', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /compras/lista': () => [200, LISTA],
@@ -139,14 +139,14 @@ test('"Comprado" direto de "A comprar" pula o "Indo buscar"', async () => {
   const item = await screen.findByTestId('item-compra')
   expect(within(item).getByRole('button', { name: 'Vou buscar' })).toBeInTheDocument()
   expect(within(item).getByRole('button', { name: 'Não encontrado' })).toBeInTheDocument()
-  await userEvent.click(within(item).getByRole('button', { name: 'Comprado' }))
+  await userEvent.click(within(item).getByRole('button', { name: 'Peguei' }))
   await userEvent.click(screen.getByRole('button', { name: 'Confirmar comprado' }))
   expect(await screen.findByText(/Comprado/, { selector: '.etiqueta' })).toBeInTheDocument()
   expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({
     quantidade_comprada: 14, valor_real_unitario: undefined, validade: undefined, sem_validade: false, de: 'a_comprar' })
 })
 
-test('"Não encontrado" vai para a aba própria e continua com "Vou buscar" e "Comprado"', async () => {
+test('"Não encontrado" vai para a aba própria e continua com "Vou buscar" e "Peguei"', async () => {
   const nao = { ...ITEM, situacao: 'nao_encontrado', nao_encontrado_por_nome: 'Ana Teste' }
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
@@ -162,7 +162,7 @@ test('"Não encontrado" vai para a aba própria e continua com "Vou buscar" e "C
   const item = screen.getByTestId('item-compra')
   expect(item).toHaveTextContent('Não encontrado por Ana Teste')
   expect(within(item).queryByRole('button', { name: 'Não encontrado' })).not.toBeInTheDocument()
-  expect(within(item).getByRole('button', { name: 'Comprado' })).toBeInTheDocument()
+  expect(within(item).getByRole('button', { name: 'Peguei' })).toBeInTheDocument()
   await userEvent.click(within(item).getByRole('button', { name: 'Vou buscar' }))
   await userEvent.click(screen.getByRole('tab', { name: 'Todos (1)' }))
   expect(await screen.findByText('Indo buscar', { selector: '.etiqueta' })).toBeInTheDocument()
