@@ -65,21 +65,40 @@ test('baixa "não reconheceu" não pede nome', async () => {
   expect(chamadas.find((c) => c.caminho === '/sindicos/envios/e1/baixa').corpo).toEqual({ resultado: 'nao_reconheceu', observacao: '' })
 })
 
-test('reenviar no PC baixa a foto e abre o WhatsApp do síndico', async () => {
-  const abrir = vi.spyOn(window, 'open').mockImplementation(() => null)
-  global.URL.createObjectURL = vi.fn(() => 'blob:x')
+const WEB = 'https://web.whatsapp.com/send?phone=5561988887777&text=Ol%C3%A1'
+const rotasReenvio = () => ({
+  'GET /auth/eu': () => [200, U],
+  'GET /sindicos': () => [200, SINDICOS],
+  'GET /sindicos/envios': () => [200, { envios: [ENVIO], contagem: { aguardando: 1, respondido: 0 } }],
+  'GET /sindicos/envios/e1/foto': () => [200, {}],
+  'POST /sindicos/envios/e1/reenviar': () => [200, { envio: ENVIO, texto: 'Olá, Sr. João!', whatsapp_url: 'https://wa.me/5561988887777?text=Ol%C3%A1', whatsapp_web_url: WEB }],
+})
+
+test('reenviar no PC abre o WhatsApp Web na aba aberta na hora do clique', async () => {
+  const aba = { closed: false, document: { body: {} }, location: { href: '' } }
+  const abrir = vi.spyOn(window, 'open').mockImplementation(() => aba)
   const clicar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-  simularApi({
-    'GET /auth/eu': () => [200, U],
-    'GET /sindicos': () => [200, SINDICOS],
-    'GET /sindicos/envios': () => [200, { envios: [ENVIO], contagem: { aguardando: 1, respondido: 0 } }],
-    'GET /sindicos/envios/e1/foto': () => [200, {}],
-    'POST /sindicos/envios/e1/reenviar': () => [200, { envio: ENVIO, texto: 'Olá, Sr. João!', whatsapp_url: 'https://wa.me/5561988887777?text=Ol%C3%A1' }],
-  })
+  global.URL.createObjectURL = vi.fn(() => 'blob:x')
+  simularApi(rotasReenvio())
   renderizar('/sindicos', { logadoComo: U })
   await userEvent.click(await screen.findByRole('button', { name: 'Reenviar pelo WhatsApp' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('Foto reenviada ao síndico.')
-  expect(abrir).toHaveBeenCalledWith('https://wa.me/5561988887777?text=Ol%C3%A1', '_blank', 'noopener')
+  expect(await screen.findByText(/WhatsApp Web aberto na conversa do síndico/)).toBeInTheDocument()
+  expect(abrir).toHaveBeenCalledTimes(1)
+  expect(abrir.mock.calls[0]).toEqual(['', '_blank'])  // aberta antes de falar com o servidor (senão o navegador bloqueia)
+  expect(aba.location.href).toBe(WEB)
+  expect(screen.getByRole('link', { name: 'Abrir o WhatsApp Web' })).toHaveAttribute('href', WEB)
+  abrir.mockRestore(); clicar.mockRestore()
+})
+
+test('se o navegador bloquear a aba, mostra o botão Abrir o WhatsApp Web', async () => {
+  const abrir = vi.spyOn(window, 'open').mockImplementation(() => null)
+  const clicar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  global.URL.createObjectURL = vi.fn(() => 'blob:x')
+  simularApi(rotasReenvio())
+  renderizar('/sindicos', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Reenviar pelo WhatsApp' }))
+  expect(await screen.findByText(/O navegador bloqueou a abertura automática/)).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Abrir o WhatsApp Web' })).toHaveAttribute('href', WEB)
   abrir.mockRestore(); clicar.mockRestore()
 })
 

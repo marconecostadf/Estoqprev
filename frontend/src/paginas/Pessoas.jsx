@@ -7,6 +7,7 @@ import Midia from '../componentes/Midia'
 import SoltarArquivo from '../componentes/SoltarArquivo'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { ehPC, enviarFotoDaPessoa } from '../componentes/enviarSindico'
+import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { dataHora, real } from '../formatos'
 
 const SITUACAO = { aberto: 'Em montagem', pendente: 'Furto/pendente', pago: 'Recuperado', cancelado: 'Cancelado' }
@@ -86,11 +87,11 @@ function NovaPessoa({ mercadinhos, aoCriar, aoCancelar, aoAbrir }) {
 
 function Sindico({ d, setOk, setErro, recarregar }) {
   const p = d.pessoa
+  const [res, setRes] = useState(null)
   async function enviar() {
-    setErro(''); setOk('')
+    setErro(''); setOk(''); setRes(null)
     try {
-      await enviarFotoDaPessoa(p)
-      setOk('Foto enviada para identificação. Acompanhe a resposta na tela Síndicos.')
+      setRes(await enviarFotoDaPessoa(p))
       recarregar()
     } catch (err) { setErro(err.message) }
   }
@@ -100,6 +101,7 @@ function Sindico({ d, setOk, setErro, recarregar }) {
       <p className="sutil">Vai só a foto, sem a lista de produtos, pedindo a identificação{d.sindico.nome ? ` a ${d.sindico.nome}` : ''}.
         {!d.sindico.telefone && ' Cadastre o telefone do síndico na tela Síndicos.'}</p>
       <button onClick={enviar} disabled={!p.tem_foto}>Enviar foto ao síndico</button>
+      <ResultadoWhatsApp r={res} />
       {d.envios_sindico.length > 0 && (
         <ul className="mini">
           {d.envios_sindico.map((e) => (

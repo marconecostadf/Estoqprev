@@ -342,3 +342,5 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .baixa { background: #fafafa; border: 1px solid var(--borda); border-radius: 10px; padding: .6rem .75rem; }
 .baixa h4 { margin: 0 0 .3rem; }
 .pendencia .resposta { margin: 0; }
+.resultado-whatsapp { background: #f0fdf4; border-radius: 10px; padding: .6rem .75rem; margin: .5rem 0; display: grid; gap: .4rem; justify-items: start; }
+.resultado-whatsapp p { margin: 0; }
