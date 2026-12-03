@@ -1,6 +1,6 @@
 # Comprar no mercado — melhorias de 03/12/2026
 
-Pedido do Marcone: na tela **Comprar no mercado**, botão **Comprado** ao lado de **Vou buscar** (pula a fase "Indo buscar"), botão **Não encontrado**, itens não encontrados com as mesmas ações da aba Todos (o operador vai a outro mercado e continua a compra) e montar a compra do estoque central pesquisando o produto pelo nome e informando a quantidade.
+Pedido do Marcone: na tela **Comprar no mercado**, botão **Comprado** (hoje **Peguei**) ao lado de **Vou buscar** (pula a fase "Indo buscar"), botão **Não encontrado**, itens não encontrados com as mesmas ações da aba Todos (o operador vai a outro mercado e continua a compra) e montar a compra do estoque central pesquisando o produto pelo nome e informando a quantidade.
 
 ## O que mudou
 

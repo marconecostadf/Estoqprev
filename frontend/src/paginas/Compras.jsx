@@ -142,7 +142,7 @@ function Item({ item, executar, ocupado }) {
       ) : (
         <div className="acoes nao-imprimir">
           {item.situacao !== 'indo_buscar' && aberto && <button disabled={ocupado} onClick={vouBuscar}>Vou buscar</button>}
-          {aberto && <button disabled={ocupado} onClick={() => setComprando(true)}>Comprado</button>}
+          {aberto && <button disabled={ocupado} onClick={() => setComprando(true)}>Peguei</button>}
           {item.situacao !== 'nao_encontrado' && aberto && (
             <button className="nao-achou" disabled={ocupado} onClick={naoEncontrado}>Não encontrado</button>
           )}
@@ -283,7 +283,7 @@ export default function Compras() {
         </div>
       )}
       {filtro === 'nao_encontrado' && visiveis.length > 0 && (
-        <p className="sutil nao-imprimir">Itens que não foram achados. Em outro mercado, use "Vou buscar" ou "Comprado" normalmente.</p>
+        <p className="sutil nao-imprimir">Itens que não foram achados. Em outro mercado, use "Vou buscar" ou "Peguei" normalmente.</p>
       )}
       <ul className="lista">
         {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} />)}
