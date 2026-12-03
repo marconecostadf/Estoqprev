@@ -158,3 +158,114 @@ test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada
   expect(screen.getByText(/Já estava registrado: este é o 3º envio/)).toBeInTheDocument()  // não bloqueia: segue e registra
   abrir.mockRestore(); clicar.mockRestore()
 })
+
+// ---------- orçamento da ocorrência (03/12/2026) ----------
+
+const PROD2 = [{ produto_codigo: '1001', produto_nome: 'Coca', preco_venda: 6 }, ...PRODUTOS]
+const comNomes = (itens) => itens.map((i) => ({ ...i, origem: 'manual', produto_nome: PROD2.find((p) => p.produto_codigo === i.produto_codigo).produto_nome, preco_venda: PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda }))
+
+test('passo 3: "Pagou" lança o produto pago no caixa e desconta do não pago', async () => {
+  let orc = ORC
+  const aberta = () => ({ ...BASE, ocorrencia: { ...OC, pessoa_id: 'p13', orcamento_id: 'o1' }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: orc })
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, aberta()],
+    'GET /orcamentos/o1/produtos': () => [200, PROD2],
+    'PUT /orcamentos/o1/itens': (c) => { orc = { ...orc, itens: comNomes(c.itens) }; return [200, orc] },
+    ...arquivosGET,
+  })
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  expect(await screen.findByText('Orçamento')).toBeInTheDocument()
+  await userEvent.click(await screen.findByRole('button', { name: 'Adicionar Coca' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Mais um Coca' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Pagou no caixa Pipoca Bacon' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([
+    { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
+  expect(within(screen.getByTestId('caixa-pago')).getByText(/Pipoca Bacon/)).toBeInTheDocument()
+  const resumo = screen.getByTestId('resumo-orcamento')
+  expect(resumo).toHaveTextContent('Levou (2 un)R$ 12,00')
+  expect(resumo).toHaveTextContent('Pagou no caixa−R$ 5,00')
+  expect(resumo).toHaveTextContent('Não pagoR$ 7,00')
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
+})
+
+test('concluída: alterar orçamento (excluir item) com motivo, e o histórico aparece', async () => {
+  const PEND = { id: 'o1', situacao: 'pendente', percentual_acrescimo: 10, pago: 5, itens: comNomes([{ produto_codigo: '1001', quantidade: 2 }, { produto_codigo: '2001', quantidade: 1 }]),
+    subtotal: 17, acrescimo: 1.7, total: 18.7, saldo: 13.7, valor_abatido: 0, alteracoes: [] }
+  const conc = { ...BASE, ocorrencia: { ...OC, situacao: 'concluida', pessoa_id: 'p13', orcamento_id: 'o1', total: 18.7 }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: PEND }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, conc],
+    'GET /orcamentos/o1/produtos': () => [200, PROD2],
+    'PUT /orcamentos/o1/itens': (c) => [200, { ...PEND, itens: comNomes(c.itens), subtotal: 12, acrescimo: 1.2, total: 13.2, saldo: 8.2,
+      alteracoes: [{ em: '2026-12-03T10:00:00Z', por_nome: 'Admin', motivo: c.motivo, antes: { total: 18.7 }, depois: { total: 13.2 } }] }],
+    'GET /ocorrencias/oc1/midias/m1': () => [200, {}],
+    ...arquivosGET,
+  })
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  const doc = await screen.findByTestId('orcamento-concluido')
+  expect(doc).toHaveTextContent('Falta pagar')
+  expect(doc).toHaveTextContent('Total')
+  expect(doc).toHaveTextContent('R$ 18,70')
+  await userEvent.click(within(doc).getByRole('button', { name: 'Alterar orçamento' }))
+  expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeDisabled()
+  await userEvent.click(await screen.findByRole('button', { name: 'Excluir Pipoca Bacon' }))
+  expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(false) // rascunho: só grava ao salvar
+  expect(screen.getByTestId('resumo-orcamento')).toHaveTextContent('Total a cobrarR$ 13,20')
+  await userEvent.type(screen.getByLabelText('Motivo da alteração (opcional)'), 'pipoca devolvida')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+  const put = chamadas.find((c) => c.metodo === 'PUT')
+  expect(put.corpo).toEqual({ motivo: 'pipoca devolvida', itens: [{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }] })
+  expect(await screen.findByText(/Orçamento alterado\. A Cobrança/)).toBeInTheDocument()
+  expect(screen.getByText('Orçamento alterado 1 vez')).toBeInTheDocument()
+  expect(screen.getByText(/mudou o total de R\$ 18,70 para R\$ 13,20 \(pipoca devolvida\)/)).toBeInTheDocument()
+})
+
+test('dados da pessoa: responsável maior (menor de idade na foto) e observação', async () => {
+  const P = { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true, nome: null }
+  const conc = { ...BASE, ocorrencia: { ...OC, situacao: 'concluida', pessoa_id: 'p13', total: 5.5 }, pessoa: P, orcamento: null }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, conc],
+    'PUT /ocorrencias/oc1/pessoa-dados': (c) => [200, { ...conc, pessoa: { ...P, ...c, responsavel_telefone: '5561988881111' } }],
+    'GET /ocorrencias/oc1/midias/m1': () => [200, {}],
+    ...arquivosGET,
+  })
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Editar dados da pessoa' }))
+  expect(screen.queryByLabelText('Nome do responsável')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByLabelText(/Quem responde pela dívida é outra pessoa/))
+  await userEvent.type(screen.getByLabelText('Nome do responsável'), 'Maria Souza')
+  await userEvent.type(screen.getByLabelText('Telefone do responsável'), '61988881111')
+  await userEvent.type(screen.getByLabelText('Parentesco'), 'mãe')
+  await userEvent.type(screen.getByLabelText('Observação'), 'menor de idade')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar dados' }))
+  const put = chamadas.find((c) => c.caminho === '/ocorrencias/oc1/pessoa-dados').corpo
+  expect(put).toMatchObject({ responsavel_nome: 'Maria Souza', responsavel_telefone: '61988881111', responsavel_parentesco: 'mãe', observacao: 'menor de idade', nome: '' })
+  const dados = await screen.findByTestId('dados-pessoa')
+  expect(dados).toHaveTextContent('Maria Souza (mãe) · tel. 5561988881111')
+  expect(dados).toHaveTextContent('a cobrança vai para o responsável')
+})
+
+test('lista: filtro por situação e quanto falta pagar', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { mercadinhos: MERCS, reconhecimento: true, ocorrencias: [
+      { id: 'a', numero: 1, data_hora: OC.data_hora, situacao: 'concluida', mercadinho_nome: 'Meridian', pessoa_rotulo: 'Pessoa #1', fotos: 1, videos: 0, total: 11, saldo: 6, orcamento_situacao: 'pendente' },
+      { id: 'b', numero: 2, data_hora: OC.data_hora, situacao: 'concluida', mercadinho_nome: 'Meridian', pessoa_rotulo: 'Pessoa #2', fotos: 1, videos: 0, total: 5, saldo: 0, orcamento_situacao: 'pago' },
+      { id: 'c', numero: 3, data_hora: OC.data_hora, situacao: 'aberta', mercadinho_nome: 'Meridian', pessoa_rotulo: null, fotos: 1, videos: 0, total: null }] }],
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  const linhas = await screen.findAllByTestId('ocorrencia')
+  expect(linhas).toHaveLength(3)
+  expect(linhas[0]).toHaveTextContent('Falta R$ 6,00')
+  expect(linhas[1]).toHaveTextContent('Pago')
+  await userEvent.click(screen.getByRole('button', { name: 'Em andamento' }))
+  expect(screen.getAllByTestId('ocorrencia')).toHaveLength(1)
+  await userEvent.click(screen.getByRole('button', { name: 'Concluídas' }))
+  expect(screen.getAllByTestId('ocorrencia')).toHaveLength(2)
+})

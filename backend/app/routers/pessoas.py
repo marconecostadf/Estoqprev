@@ -24,9 +24,11 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
-from .. import midias, rostos
+from .. import asaas, midias, rostos
 from ..auditoria import registrar
 from ..calculos import valor
 from ..config import settings
@@ -64,15 +66,22 @@ class PessoaEdicao(BaseModel):
     telefone: str | None = Field(default=None, max_length=30)
     apartamento: str | None = Field(default=None, max_length=40)
     observacao: str | None = Field(default=None, max_length=500)
+    # Quem responde pela dívida quando não é a pessoa da foto (ex.: menor de idade): nome e WhatsApp de um maior.
+    responsavel_nome: str | None = Field(default=None, max_length=120)
+    responsavel_telefone: str | None = Field(default=None, max_length=30)
+    responsavel_parentesco: str | None = Field(default=None, max_length=60)
 
 
 class ItemOrcamento(BaseModel):
     produto_codigo: str
     quantidade: int = Field(gt=0, le=999)
+    # retirado = levou sem pagar (é cobrado); pago = passou e pagou no caixa (abate do valor não pago)
+    tipo: Literal["retirado", "pago"] = "retirado"
 
 
 class ItensOrcamento(BaseModel):
     itens: list[ItemOrcamento]
+    motivo: str | None = Field(default=None, max_length=300)
 
 
 class EnvioSindico(BaseModel):
@@ -158,14 +167,22 @@ async def assinaturas_do_mercadinho(mercadinho_id: str) -> dict[str, list]:
     return por_pessoa
 
 
+def eh_pago(i: dict) -> bool:
+    return i.get("tipo") == "pago"
+
+
 def recalcula(o: dict) -> dict:
-    """Subtotal pelo preço de venda, acréscimo (percentual guardado no orçamento) e saldo."""
-    sub = round(sum(valor(i["quantidade"], i.get("preco_venda") or 0) for i in o["itens"]), 2)
+    """Retirado (levou sem pagar) menos o que foi pago no caixa = não pago (subtotal). O acréscimo (percentual guardado
+    no orçamento) entra só sobre o não pago. Saldo = total - pagamentos da Cobrança."""
+    ret = round(sum(valor(i["quantidade"], i.get("preco_venda") or 0) for i in o["itens"] if not eh_pago(i)), 2)
+    abat = round(sum(valor(i["quantidade"], i.get("preco_venda") or 0) for i in o["itens"] if eh_pago(i)), 2)
+    sub = max(round(ret - abat, 2), 0.0)
     pct = o.get("percentual_acrescimo") or 0
     acr = round(sub * pct / 100, 2)
+    o["valor_retirado"], o["valor_abatido"] = ret, abat
     o["subtotal"], o["acrescimo"], o["total"] = sub, acr, round(sub + acr, 2)
     o["saldo"] = round(o["total"] - (o.get("pago") or 0), 2)
-    o["unidades"] = sum(i["quantidade"] for i in o["itens"])
+    o["unidades"] = sum(i["quantidade"] for i in o["itens"] if not eh_pago(i))
     return o
 
 
@@ -243,18 +260,21 @@ async def comparar(mercadinho_id: str = Form(...), foto: UploadFile = File(...),
 
 @router.post("/pessoas", status_code=201)
 async def criar(mercadinho_id: str = Form(...), nome: str = Form(""), telefone: str = Form(""), apartamento: str = Form(""),
-                observacao: str = Form(""), foto: UploadFile = File(...), usuario: dict = Depends(pode)):
+                observacao: str = Form(""), responsavel_nome: str = Form(""), responsavel_telefone: str = Form(""),
+                responsavel_parentesco: str = Form(""), foto: UploadFile = File(...), usuario: dict = Depends(pode)):
     db = get_db()
     m = await db.mercadinhos.find_one({"_id": mercadinho_id})
     if not m:
         raise HTTPException(422, "Escolha o mercadinho.")
     pid = str(uuid.uuid4())
     tel = telefone_br(telefone)
+    tel_resp = telefone_br(responsavel_telefone)
     dados, ctype = await midias.ler_upload(foto, "foto")
     foto_id = await midias.guardar(dados, foto.filename or "foto", ctype, "foto", pessoa_id=pid)
     p = marca_teste({"_id": pid, "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "nome": nome.strip() or None,
                      "telefone": tel, "apartamento": apartamento.strip() or None, "observacao": observacao.strip() or None,
-                     "foto_id": foto_id, "video_id": None, "criado_em": datetime.now(timezone.utc),
+                     "responsavel_nome": responsavel_nome.strip() or None, "responsavel_telefone": tel_resp,
+                     "responsavel_parentesco": responsavel_parentesco.strip() or None, "foto_id": foto_id, "video_id": None, "criado_em": datetime.now(timezone.utc),
                      "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"], "assinatura_verificada": True})
     await inserir_numerado("pessoas", p)
     v = await rostos.assinatura_da_foto(dados)
@@ -292,8 +312,9 @@ async def alterar_pessoa(p: dict, campos: dict, usuario: dict, origem: str | Non
     """Grava nome/telefone/apartamento/observação e leva o nome novo para orçamentos, ocorrências e envios ao síndico."""
     pid = p["_id"]
     mud = {k: (v.strip() or None) for k, v in campos.items() if isinstance(v, str)}
-    if "telefone" in mud:
-        mud["telefone"] = telefone_br(mud["telefone"])
+    for k in ("telefone", "responsavel_telefone"):
+        if k in mud:
+            mud[k] = telefone_br(mud[k])
     if mud:
         db = get_db()
         await db.pessoas.update_one({"_id": pid}, {"$set": mud})
@@ -447,31 +468,85 @@ async def produtos_orcamento(oid: str, busca: str | None = None, _: dict = Depen
     return sorted(itens, key=lambda i: i["produto_nome"] or "")[:300]
 
 
+def _resumo_itens(o: dict) -> dict:
+    return {"itens": [{k: i.get(k) for k in ("produto_codigo", "produto_nome", "quantidade", "preco_venda")}
+                      | {"tipo": i.get("tipo") or "retirado"} for i in o["itens"]],
+            "valor_retirado": o.get("valor_retirado"), "valor_abatido": o.get("valor_abatido"), "total": o["total"]}
+
+
 @router.put("/orcamentos/{oid}/itens")
 async def definir_itens(oid: str, dados: ItensOrcamento, usuario: dict = Depends(pode_orcar)):
-    """Troca os itens lançados à mão (os que vieram da conferência ficam)."""
-    o = await _orcamento(oid, ("aberto",))
-    juntos: dict[str, int] = {}
+    """Troca os itens lançados à mão (os que vieram da conferência ficam).
+
+    Em montagem, cada toque grava. Depois de fechado (furto/pendente), dá para alterar e excluir itens enquanto houver
+    saldo a pagar (regra do Marcone, 03/12/2026): o acréscimo fechado é mantido, o total nunca fica abaixo do que já foi
+    pago e cada alteração fica no histórico do orçamento e na Auditoria."""
+    o = await _orcamento(oid, ("aberto", "pendente"))
+    pendente = o["situacao"] == "pendente"
+    juntos: dict[tuple[str, str], int] = {}
     for i in dados.itens:
-        juntos[i.produto_codigo] = juntos.get(i.produto_codigo, 0) + i.quantidade
+        juntos[(i.produto_codigo, i.tipo)] = juntos.get((i.produto_codigo, i.tipo), 0) + i.quantidade
     novos = []
-    for cod, q in juntos.items():
+    for (cod, tipo), q in juntos.items():
         pv, nome = await preco_venda(o["mercadinho_id"], cod)
+        antigo = next((i for i in o["itens"] if i["produto_codigo"] == cod and (i.get("tipo") or "retirado") == tipo), None)
+        if pendente and antigo:  # já fechado: o preço do item fica o mesmo de quando foi lançado
+            pv, nome = antigo.get("preco_venda"), antigo.get("produto_nome")
         if not nome:
             raise HTTPException(422, f"Produto {cod} não encontrado.")
         if pv is None:
             raise HTTPException(422, f"{nome} não tem preço de venda na tabela do mercadinho.")
-        novos.append({"produto_codigo": cod, "produto_nome": nome, "quantidade": q, "preco_venda": pv, "origem": "manual"})
+        novos.append({"produto_codigo": cod, "produto_nome": nome, "quantidade": q, "preco_venda": pv,
+                      "origem": "manual", "tipo": tipo})
+    antes = _resumo_itens(o) if pendente else None
     o["itens"] = [i for i in o["itens"] if i.get("origem") == "conferencia"] + novos
     recalcula(o)
-    await get_db().orcamentos.replace_one({"_id": oid}, o)
-    return saida(o)
+    if not pendente:
+        await get_db().orcamentos.replace_one({"_id": oid}, o)
+        return saida(o)
+
+    db = get_db()
+    depois = _resumo_itens(o)
+    if sorted(map(str, antes["itens"])) == sorted(map(str, depois["itens"])):
+        raise HTTPException(422, "Nada mudou nos itens.")
+    if not any(not eh_pago(i) for i in o["itens"]):
+        raise HTTPException(422, "Deixe pelo menos um produto retirado. Para desistir da cobrança, cancele o orçamento.")
+    pago = o.get("pago") or 0
+    if o["total"] < 0.005:
+        raise HTTPException(422, "O que foi pago no caixa cobre tudo: não sobra valor a cobrar. Se for o caso, cancele o orçamento.")
+    if o["total"] < pago - 0.004:
+        raise HTTPException(422, f"O total ficaria em {brl(o['total'])}, menor do que já foi pago ({brl(pago)}).")
+    agora = datetime.now(timezone.utc)
+    alteracao = {"em": agora, "por_id": usuario["_id"], "por_nome": usuario["nome"],
+                 "motivo": (dados.motivo or "").strip() or None, "antes": antes, "depois": depois}
+    mud = {k: o[k] for k in ("itens", "valor_retirado", "valor_abatido", "subtotal", "acrescimo", "total", "saldo", "unidades")}
+    # link da Asaas com valor maior que o saldo novo deixa de valer (gere outro)
+    async for c in db.cobrancas.find({"orcamento_id": oid, "situacao": "ativa"}):
+        if c["valor"] > o["saldo"] + 0.004:
+            await asaas.cancelar_link(c["asaas_id"])
+            await db.cobrancas.update_one({"_id": c["_id"]}, {"$set": {"situacao": "cancelada", "cancelada_em": agora,
+                                                                       "motivo": "orçamento alterado"}})
+    if o["saldo"] <= 0.004:
+        mud.update(situacao="pago", pago_em=agora)
+    r = await db.orcamentos.update_one({"_id": oid, "situacao": "pendente", "pago": o.get("pago", 0)},
+                                       {"$set": mud, "$push": {"alteracoes": alteracao}})
+    if not r.modified_count:
+        raise HTTPException(409, "O orçamento mudou (entrou um pagamento?). Atualize a tela.")
+    if o.get("ocorrencia_id"):
+        await db.ocorrencias.update_one({"_id": o["ocorrencia_id"]}, {"$set": {"total": o["total"]}})
+    await registrar("orcamento_alterado", usuario, "orcamento", oid,
+                    {"pessoa": o.get("pessoa_nome"), "total_antes": antes["total"], "total_depois": o["total"],
+                     "motivo": alteracao["motivo"]})
+    return saida(await _orcamento(oid))
 
 
 async def fechar_orcamento(o: dict, usuario: dict) -> dict:
     """Entra o acréscimo dos Parâmetros e a dívida vai para os pagamentos pendentes."""
-    if not o["itens"]:
-        raise HTTPException(422, "Adicione pelo menos um produto.")
+    if not any(not eh_pago(i) for i in o["itens"]):
+        raise HTTPException(422, "Adicione pelo menos um produto retirado.")
+    recalcula(o)
+    if o["subtotal"] < 0.005:
+        raise HTTPException(422, "O que foi pago no caixa cobre tudo: não há valor a cobrar.")
     pct = (await ler_parametros())["percentual_acrescimo_cobranca"]
     o.update(situacao="pendente", percentual_acrescimo=pct, fechado_em=datetime.now(timezone.utc),
              fechado_por_id=usuario["_id"], fechado_por_nome=usuario["nome"])

@@ -51,11 +51,22 @@ async def _vencer_links() -> None:
                                         {"$set": {"situacao": "vencida"}})
 
 
-def mensagem_pessoa(o: dict, link: str | None) -> str:
-    ola = f"Olá, {o['pessoa_nome']}!" if o.get("pessoa_nome") else "Olá!"
-    linhas = "\n".join(f"• {i['quantidade']}x {i['produto_nome']}" for i in o["itens"])
-    texto = (f"{ola} No mercadinho {o['mercadinho_nome']} houve retirada de produtos e o pagamento não foi concluído:\n"
-             f"{linhas}\nTotal: {brl(o['total'])}.")
+def mensagem_pessoa(o: dict, link: str | None, p: dict | None = None) -> str:
+    """Sem valor unitário. Se a pessoa tem responsável (ex.: menor de idade), a mensagem vai para o responsável."""
+    p = p or {}
+    resp = p.get("responsavel_nome")
+    if resp:
+        ola = f"Olá, {resp}!"
+        quem = f" por {o['pessoa_nome']}" if o.get("pessoa_nome") else " por pessoa sob sua responsabilidade"
+    else:
+        ola = f"Olá, {o['pessoa_nome']}!" if o.get("pessoa_nome") else "Olá!"
+        quem = ""
+    linhas = "\n".join(f"• {i['quantidade']}x {i['produto_nome']}" for i in o["itens"] if i.get("tipo") != "pago")
+    texto = (f"{ola} No mercadinho {o['mercadinho_nome']} houve retirada de produtos{quem} e o pagamento não foi concluído:\n"
+             f"{linhas}\n")
+    if o.get("valor_abatido"):
+        texto += f"Já descontamos {brl(o['valor_abatido'])} do que foi pago no caixa.\n"
+    texto += f"Total: {brl(o['total'])}."
     if o.get("pago"):
         texto += f" Já recebemos {brl(o['pago'])}; falta {brl(o['saldo'])}."
     texto += f" Para regularizar, pague por este link: {link}" if link else " Para regularizar, responda esta mensagem."
@@ -68,10 +79,12 @@ async def _montar(o: dict) -> dict:
     links = [saida(c) async for c in db.cobrancas.find({"orcamento_id": o["_id"]}).sort("criado_em", -1)]
     pags = [saida(x) async for x in db.pagamentos.find({"orcamento_id": o["_id"]}).sort("data", -1)]
     ativo = next((c for c in links if c["situacao"] == "ativa"), None)
-    texto = mensagem_pessoa(o, ativo["url"] if ativo else None)
-    return {**saida(dict(o)), "pessoa_telefone": p.get("telefone"), "pessoa_apartamento": p.get("apartamento"),
+    texto = mensagem_pessoa(o, ativo["url"] if ativo else None, p)
+    fone = p.get("responsavel_telefone") or p.get("telefone")
+    return {**saida(dict(o)), "pessoa_telefone": fone, "responsavel_nome": p.get("responsavel_nome"),
+            "responsavel_parentesco": p.get("responsavel_parentesco"), "pessoa_apartamento": p.get("apartamento"),
             "tem_foto": bool(p.get("foto_id")), "links": links, "pagamentos": pags, "link_ativo": ativo,
-            "whatsapp_texto": texto, "whatsapp_url": whatsapp_url(p.get("telefone"), texto)}
+            "whatsapp_texto": texto, "whatsapp_url": whatsapp_url(fone, texto)}
 
 
 @router.get("/cobranca/pendencias")

@@ -344,3 +344,25 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .pendencia .resposta { margin: 0; }
 .resultado-whatsapp { background: #f0fdf4; border-radius: 10px; padding: .6rem .75rem; margin: .5rem 0; display: grid; gap: .4rem; justify-items: start; }
 .resultado-whatsapp p { margin: 0; }
+
+/* orçamento da ocorrência: duas caixas (levou sem pagar / pagou no caixa), resumo e documento (03/12/2026) */
+.orc-caixas { display: grid; gap: .6rem; align-content: start; }
+.orc-caixas .orc-caixa { min-height: 120px; }
+.orc-caixa.pago { border-color: #16a34a; background: #f0fdf4; }
+.orc-caixa.pago.sobre { background: #dcfce7; }
+.orc-resumo { margin: 0; display: grid; gap: .2rem; }
+.orc-resumo div { display: flex; justify-content: space-between; gap: .5rem; }
+.orc-resumo dt, .orc-resumo dd { margin: 0; }
+.orc-resumo .orc-total { font-weight: 700; }
+.orc-documento { border: 1px solid var(--borda); border-radius: 12px; padding: .8rem; margin: .8rem 0; display: grid; gap: .5rem; }
+.orc-documento h4 { margin: 0; }
+.orc-tabela { width: 100%; border-collapse: collapse; }
+.orc-tabela td { padding: .3rem 0; border-bottom: 1px solid var(--borda); }
+.orc-tabela td:last-child { text-align: right; white-space: nowrap; }
+.orc-tabela tr.pago td { color: #166534; }
+.orc-tabela tfoot td { border-bottom: 0; }
+.orc-tabela tr.destaque td { font-weight: 700; font-size: 1.05rem; }
+.abas-filtro { display: flex; gap: .3rem; flex-wrap: wrap; align-self: end; }
+.caixa-marcar { display: flex; gap: .5rem; align-items: center; font-weight: 600; }
+.caixa-marcar input { width: auto; }
+.dados-pessoa { margin: .3rem 0 .6rem; display: grid; gap: .3rem; }
