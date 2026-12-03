@@ -2,6 +2,9 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
+import { esquecerAbaWhatsApp } from '../componentes/enviarSindico'
+
+beforeEach(() => esquecerAbaWhatsApp())
 
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'sindicos', 'pessoas', 'ocorrencias'] }
 const SINDICOS = [{ mercadinho_id: 'P', mercadinho_nome: 'Meridian', nome: 'Sr. João', telefone: '5561988887777', aguardando: 1 },
@@ -75,7 +78,7 @@ const rotasReenvio = () => ({
 })
 
 test('reenviar no PC abre o WhatsApp Web na aba aberta na hora do clique', async () => {
-  const aba = { closed: false, document: { body: {} }, location: { href: '' } }
+  const aba = { closed: false, document: { body: {} }, location: { href: 'about:blank' }, focus: () => {} }
   const abrir = vi.spyOn(window, 'open').mockImplementation(() => aba)
   const clicar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   global.URL.createObjectURL = vi.fn(() => 'blob:x')
@@ -84,9 +87,28 @@ test('reenviar no PC abre o WhatsApp Web na aba aberta na hora do clique', async
   await userEvent.click(await screen.findByRole('button', { name: 'Reenviar pelo WhatsApp' }))
   expect(await screen.findByText(/WhatsApp Web aberto na conversa do síndico/)).toBeInTheDocument()
   expect(abrir).toHaveBeenCalledTimes(1)
-  expect(abrir.mock.calls[0]).toEqual(['', '_blank'])  // aberta antes de falar com o servidor (senão o navegador bloqueia)
+  expect(abrir.mock.calls[0]).toEqual(['', 'estoqprev_whatsapp'])  // aberta antes de falar com o servidor (senão o navegador bloqueia)
   expect(aba.location.href).toBe(WEB)
   expect(screen.getByRole('link', { name: 'Abrir o WhatsApp Web' })).toHaveAttribute('href', WEB)
+  abrir.mockRestore(); clicar.mockRestore()
+})
+
+test('segundo envio reaproveita a aba do WhatsApp Web que o app já abriu', async () => {
+  const aba = { closed: false, document: { body: {} }, location: { href: 'about:blank' }, focus: vi.fn() }
+  const abrir = vi.spyOn(window, 'open').mockImplementation(() => aba)
+  const clicar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  global.URL.createObjectURL = vi.fn(() => 'blob:x')
+  simularApi(rotasReenvio())
+  renderizar('/sindicos', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Reenviar pelo WhatsApp' }))
+  expect(await screen.findByText(/^WhatsApp Web aberto/)).toBeInTheDocument()
+  aba.location.href = 'https://web.whatsapp.com/'  // a aba agora é o WhatsApp Web
+  await userEvent.click(screen.getByRole('button', { name: 'Reenviar pelo WhatsApp' }))
+  expect(await screen.findByText(/a mesma aba de antes/)).toBeInTheDocument()
+  expect(abrir).toHaveBeenCalledTimes(1)  // não abriu outra aba
+  expect(aba.location.href).toBe(WEB)
+  expect(aba.focus).toHaveBeenCalled()
+  expect(screen.getByRole('link', { name: 'Abrir o WhatsApp Web' })).toHaveAttribute('target', 'estoqprev_whatsapp')
   abrir.mockRestore(); clicar.mockRestore()
 })
 

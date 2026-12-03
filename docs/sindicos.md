@@ -73,15 +73,29 @@ Roteiro rápido (PC, com o WhatsApp Web já conectado no navegador):
 4. Se a aba não abrir, deve aparecer na tela o botão verde **Abrir o WhatsApp Web**. Clique nele.
 5. Repita em **Síndicos → Acompanhamento → Reenviar pelo WhatsApp**.
 
+## Reaproveitar a aba do WhatsApp Web (03/12/2026)
+
+Pedido: antes de abrir, ver se já há um WhatsApp Web aberto, para não abrir outro.
+
+- **Limite do navegador:** por segurança, um site não consegue ver as abas de outros sites. Então o app **não consegue enxergar** um WhatsApp Web que você abriu por conta própria (pelo favorito, por exemplo).
+- **O que o app faz:** reaproveita a aba do WhatsApp Web que **ele mesmo** abriu. Do segundo envio em diante, ele troca a conversa nessa mesma aba e traz ela para a frente, em vez de abrir outra. A aba tem um nome fixo, então isso vale também depois de recarregar a página do app, enquanto aquela aba continuar aberta.
+- **Dica:** abra o WhatsApp Web sempre pelo botão do app (e não por um favorito), e deixe aquela aba aberta.
+- **Se o WhatsApp não deixar:** o WhatsApp Web pode cortar a ligação com quem abriu a aba (proteção do próprio WhatsApp). Nesse caso abre uma aba nova e o WhatsApp mostra "Usar aqui": clique e feche a aba antiga. Não foi possível testar isso num navegador real daqui.
+
+Roteiro rápido (PC):
+1. Feche todas as abas do WhatsApp Web. Envie uma foto ao síndico: abre uma aba do WhatsApp Web.
+2. Volte para o app e envie outra (ou toque em Reenviar). Deve aparecer "WhatsApp Web (a mesma aba de antes) aberto…" e **não** deve abrir aba nova: a aba de antes vem para a frente, já na conversa.
+3. Recarregue a página do app (F5) e envie de novo: deve continuar usando a mesma aba.
+
 Prompt para o Emergent:
 
 ---
 
-Atualize o EstoqPrev com a branch `main` do repositório `marconecostadf/estoqprev`. Não reescreva o código: ele já está pronto e testado. Esta mudança corrige o envio da foto ao síndico: no PC passa a abrir o WhatsApp Web na conversa do síndico com o texto pronto (a foto vai para a área de transferência), com um botão de reserva "Abrir o WhatsApp Web".
+Atualize o EstoqPrev com a branch `main` do repositório `marconecostadf/estoqprev`. Não reescreva o código: ele já está pronto e testado. Esta mudança faz o envio da foto ao síndico, no PC, abrir o WhatsApp Web (na hora do clique, já na conversa do síndico, com a foto copiada para colar) e reaproveitar a aba do WhatsApp Web que o app já abriu, em vez de abrir outra.
 
 1. **Backend:** nada novo para instalar e nenhuma variável nova. Reinicie o backend.
 2. **Frontend:** rode `npm ci` e `npm run build` e publique `frontend/dist`.
-3. **Testes:** `cd backend && python -m pytest` e `cd frontend && npm test` (98 testes). Todos devem passar.
+3. **Testes:** `cd backend && python -m pytest` e `cd frontend && npm test` (99 testes). Todos devem passar.
 4. **Perfis de acesso e planos:** nenhuma função nova. O envio ao síndico continua nas funções `sindicos`, `pessoas` e `ocorrencias`; confira que estão nos perfis de acesso e nos planos. O Administrador já recebe todas.
 5. **Ao terminar os testes, apague todos os dados criados para teste:** troque `MODO_TESTE` para `false`, reinicie o backend e rode, na pasta `backend`:
 
