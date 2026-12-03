@@ -56,7 +56,17 @@ async def test_acompanhamento_e_baixa_identificado(client, admin, base, db):
     p = await nova_pessoa(client, admin)
     outra = await nova_pessoa(client, admin)
     e1 = (await enviar(client, admin, p["id"]))["envio"]
-    e2 = (await enviar(client, admin, p["id"]))["envio"]
+    d2 = await enviar(client, admin, p["id"])  # já registrado: segue o envio e entra no histórico como reenvio
+    assert d2["reenvio"] is True and d2["vezes"] == 2 and d2["envio"]["id"] == e1["id"] and d2["whatsapp_web_url"]
+    assert len(d2["envio"]["reenvios"]) == 1 and d2["envio"]["reenvios"][0]["funcionario_nome"] == "Admin Teste"
+    d3 = await enviar(client, admin, p["id"])
+    assert d3["vezes"] == 3 and await db.envios_sindico.count_documents({"pessoa_id": p["id"]}) == 1
+    assert await db.auditoria.count_documents({"acao": "foto_reenviada_sindico"}) == 2
+    # registro antigo duplicado (de antes desta regra), para testar a baixa junto
+    e2 = {"id": "e2"}
+    await db.envios_sindico.insert_one({"_id": "e2", "pessoa_id": p["id"], "mercadinho_id": "P", "mercadinho_nome": "P",
+                                        "canal": "whatsapp_pc", "funcionario_nome": "Ana", "is_test": True,
+                                        "data": datetime.now(timezone.utc), "situacao": "aguardando"})
     e3 = (await enviar(client, admin, outra["id"]))["envio"]
     await db.envios_sindico.update_one({"_id": e1["id"]}, {"$set": {"data": datetime.now(timezone.utc) - timedelta(days=3)}})
     await db.ocorrencias.insert_one({"_id": "oc1", "numero": 1, "pessoa_id": p["id"], "pessoa_rotulo": p["rotulo"],
@@ -135,3 +145,21 @@ async def test_permissoes_sindicos(client, admin, base, criar_funcionario, db):
     await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["sindicos"]}})
     assert (await client.get("/api/sindicos/envios", headers=h)).status_code == 200
     assert (await client.post(f"/api/pessoas/{p['id']}/envios-sindico", headers=h, json={"canal": "whatsapp_pc"})).status_code == 201
+
+
+async def test_excluir_registro_do_envio(client, admin, base, criar_funcionario, db):
+    p = await nova_pessoa(client, admin)
+    e = (await enviar(client, admin, p["id"]))["envio"]
+    _, h = await criar_funcionario("operador_mercadinho")
+    assert (await client.delete(f"/api/sindicos/envios/{e['id']}", headers=h)).status_code == 403
+    r = await client.delete(f"/api/sindicos/envios/{e['id']}", headers=admin)
+    assert r.status_code == 200 and await db.envios_sindico.count_documents({}) == 0
+    assert (await client.delete(f"/api/sindicos/envios/{e['id']}", headers=admin)).status_code == 404
+    assert await db.auditoria.find_one({"acao": "sindico_envio_excluido", "detalhes.envio": e["id"]})
+    # depois de excluir, um envio novo cria registro novo
+    d = await enviar(client, admin, p["id"])
+    assert d["reenvio"] is False and d["vezes"] == 1
+    # respondido também pode ser excluído; depois da resposta, enviar de novo cria outro registro
+    await client.post(f"/api/sindicos/envios/{d['envio']['id']}/baixa", headers=admin, json={"resultado": "nao_reconheceu"})
+    assert (await enviar(client, admin, p["id"]))["reenvio"] is False
+    assert (await client.delete(f"/api/sindicos/envios/{d['envio']['id']}", headers=admin)).status_code == 200

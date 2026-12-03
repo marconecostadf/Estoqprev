@@ -87,16 +87,32 @@ Roteiro rápido (PC):
 2. Volte para o app e envie outra (ou toque em Reenviar). Deve aparecer "WhatsApp Web (a mesma aba de antes) aberto…" e **não** deve abrir aba nova: a aba de antes vem para a frente, já na conversa.
 3. Recarregue a página do app (F5) e envie de novo: deve continuar usando a mesma aba.
 
+## Reenvio no histórico e excluir registro (03/12/2026)
+
+Pedido: se a ocorrência/pessoa já foi enviada ao síndico e está registrada, seguir com o envio e registrar cada reenvio no histórico, quantas vezes for preciso até a resposta; e botão para excluir o registro de envio da ocorrência ao síndico.
+
+- **Envio repetido não bloqueia:** se a pessoa já tem um envio **aguardando resposta**, o WhatsApp abre normalmente, mas não nasce outro registro: o envio entra no **histórico** desse registro ("Enviado 3 vezes"). A mensagem na tela avisa: "Já estava registrado: este é o 3º envio, guardado no histórico."
+- **Depois da resposta** (baixa dada), um envio novo cria um registro novo.
+- **Histórico:** no Acompanhamento, toque em "Enviado N vezes" para ver cada envio com data, hora, quem enviou e a ocorrência.
+- **Excluir registro:** botão em cada envio do Acompanhamento (aguardando ou respondido), com confirmação "Sim, excluir / Não". Exclui só o registro de envio; a ocorrência e a pessoa continuam. Fica na Auditoria ("Registro de envio ao síndico excluído") com o que havia no registro. Precisa da função `sindicos`.
+
+Roteiro rápido:
+1. Abra uma ocorrência concluída de uma "Pessoa #N" e toque em **Enviar foto ao síndico** duas vezes.
+2. Na segunda, o WhatsApp abre de novo e aparece "Já estava registrado: este é o 2º envio".
+3. Em **Síndicos → Acompanhamento** há **um** registro só, com "Enviado 2 vezes". Toque nele: aparecem os 2 envios com data e hora.
+4. Toque em **Excluir registro** → **Não**: nada muda. De novo → **Sim, excluir**: o registro some. A ocorrência continua lá.
+5. **Auditoria:** filtre por "Registro de envio ao síndico excluído".
+
 Prompt para o Emergent:
 
 ---
 
-Atualize o EstoqPrev com a branch `main` do repositório `marconecostadf/estoqprev`. Não reescreva o código: ele já está pronto e testado. Esta mudança faz o envio da foto ao síndico, no PC, abrir o WhatsApp Web (na hora do clique, já na conversa do síndico, com a foto copiada para colar) e reaproveitar a aba do WhatsApp Web que o app já abriu, em vez de abrir outra.
+Atualize o EstoqPrev com a branch `main` do repositório `marconecostadf/estoqprev`. Não reescreva o código: ele já está pronto e testado. Esta mudança: (1) no PC, o envio da foto ao síndico abre o WhatsApp Web na hora do clique e reaproveita a aba já aberta pelo app; (2) se a pessoa já foi enviada ao síndico e ainda espera resposta, o envio segue e entra no histórico do mesmo registro (sem criar outro); (3) botão **Excluir registro** em cada envio da tela Síndicos.
 
 1. **Backend:** nada novo para instalar e nenhuma variável nova. Reinicie o backend.
 2. **Frontend:** rode `npm ci` e `npm run build` e publique `frontend/dist`.
-3. **Testes:** `cd backend && python -m pytest` e `cd frontend && npm test` (99 testes). Todos devem passar.
-4. **Perfis de acesso e planos:** nenhuma função nova. O envio ao síndico continua nas funções `sindicos`, `pessoas` e `ocorrencias`; confira que estão nos perfis de acesso e nos planos. O Administrador já recebe todas.
+3. **Testes:** `cd backend && python -m pytest` e `cd frontend && npm test` (100 testes). Todos devem passar.
+4. **Perfis de acesso e planos:** nenhuma função nova. A rotina nova "Excluir registro de envio ao síndico" faz parte da função `sindicos`; o envio continua também em `pessoas` e `ocorrencias`. Confira que essas funções estão nos perfis de acesso e nos planos. O Administrador já recebe todas.
 5. **Ao terminar os testes, apague todos os dados criados para teste:** troque `MODO_TESTE` para `false`, reinicie o backend e rode, na pasta `backend`:
 
 ```bash

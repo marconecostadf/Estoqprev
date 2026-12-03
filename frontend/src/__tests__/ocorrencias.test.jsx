@@ -147,7 +147,7 @@ test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada
     'GET /auth/eu': () => [200, U],
     'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
     'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: CONC, pessoa: { ...SUG, mercadinho_nome: 'Meridian' } }],
-    'POST /pessoas/p12/envios-sindico': () => [201, { envio: {}, texto: 'Olá, Sr. João!', whatsapp_url: 'https://wa.me/5561988887777?text=x', whatsapp_web_url: 'https://web.whatsapp.com/send?phone=5561988887777&text=x' }],
+    'POST /pessoas/p12/envios-sindico': () => [201, { envio: {}, reenvio: true, vezes: 3, texto: 'Olá, Sr. João!', whatsapp_url: 'https://wa.me/5561988887777?text=x', whatsapp_web_url: 'https://web.whatsapp.com/send?phone=5561988887777&text=x' }],
     ...arquivosGET,
   })
   renderizar('/ocorrencias?id=oc1', { logadoComo: U })
@@ -155,5 +155,6 @@ test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada
   expect(await screen.findByText(/WhatsApp Web aberto na conversa do síndico/)).toBeInTheDocument()
   expect(chamadas.find((c) => c.caminho === '/pessoas/p12/envios-sindico').corpo).toEqual({ canal: 'whatsapp_pc', ocorrencia_id: 'oc1' })
   expect(aba.location.href).toBe('https://web.whatsapp.com/send?phone=5561988887777&text=x')
+  expect(screen.getByText(/Já estava registrado: este é o 3º envio/)).toBeInTheDocument()  // não bloqueia: segue e registra
   abrir.mockRestore(); clicar.mockRestore()
 })

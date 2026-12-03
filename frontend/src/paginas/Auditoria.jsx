@@ -34,6 +34,7 @@ export const ACOES = {
   sindico_respondeu: 'Baixa: síndico respondeu',
   sindico_baixa_desfeita: 'Baixa do síndico desfeita',
   sindico_alterado: 'Síndico alterado',
+  sindico_envio_excluido: 'Registro de envio ao síndico excluído',
   midia_apagada_prazo: 'Foto e vídeo apagados pelo prazo',
   orcamento_fechado: 'Orçamento fechado (furto/pendente)',
   orcamento_cancelado: 'Orçamento cancelado',

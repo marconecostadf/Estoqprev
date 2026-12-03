@@ -99,11 +99,12 @@ export function enviarFotoDaPessoa(pessoa, ocorrenciaId = null) {
 
 // Mensagem de sucesso, com o que fazer em seguida.
 export function avisoEnvio(r) {
+  const vez = r.reenvio ? ` Já estava registrado: este é o ${r.vezes}º envio, guardado no histórico.` : ''
   if (r.bloqueado) return 'O navegador bloqueou a abertura automática. Clique em "Abrir o WhatsApp Web" abaixo.'
-  if (ehCelular() && r.canal !== 'compartilhar') return 'Abrindo o WhatsApp com a mensagem pronta. Anexe a foto e envie.'
-  if (r.canal === 'compartilhar') return 'Foto enviada para o compartilhar. Escolha o WhatsApp e o síndico.'
+  if (ehCelular() && r.canal !== 'compartilhar') return `Abrindo o WhatsApp com a mensagem pronta. Anexe a foto e envie.${vez}`
+  if (r.canal === 'compartilhar') return `Foto enviada para o compartilhar. Escolha o WhatsApp e o síndico.${vez}`
   const onde = r.reaproveitada ? 'WhatsApp Web (a mesma aba de antes)' : 'WhatsApp Web'
   return r.copiada
-    ? `${onde} aberto na conversa do síndico. A foto já foi copiada: clique na conversa e aperte Ctrl+V para colar, depois Enviar.`
-    : `${onde} aberto na conversa do síndico. A foto foi baixada: arraste o arquivo para a conversa (ou use o clipe) e envie.`
+    ? `${onde} aberto na conversa do síndico. A foto já foi copiada: clique na conversa e aperte Ctrl+V para colar, depois Enviar.${vez}`
+    : `${onde} aberto na conversa do síndico. A foto foi baixada: arraste o arquivo para a conversa (ou use o clipe) e envie.${vez}`
 }
