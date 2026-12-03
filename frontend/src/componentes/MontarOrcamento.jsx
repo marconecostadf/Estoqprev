@@ -5,6 +5,7 @@ import { real } from '../formatos'
 
 // Orçamento: arrastar o produto para uma das caixas (PC) ou tocar nos botões (celular). Preço de venda do mercadinho.
 // Duas caixas: "Levou sem pagar" (é cobrado) e "Pagou no caixa" (abate do valor não pago).
+// "Pagou no caixa" não aceita arrastar: o produto é escolhido numa lista (só o que foi pago e NÃO foi levado).
 // O acréscimo dos Parâmetros já entra no preço de cada produto levado (preco_cobrado); o pago no caixa abate pelo
 // preço normal.
 // Em montagem (situação "aberto"), cada toque grava na hora. Depois de fechado (pendente), as mudanças ficam num
@@ -16,13 +17,15 @@ const chave = (i) => `${i.tipo || 'retirado'}:${i.produto_codigo}`
 const unit = (i) => (pago(i) ? (i.preco_venda || 0) : (i.preco_cobrado ?? i.preco_venda ?? 0))
 const sub = (lista) => Math.round(lista.reduce((t, i) => t + i.quantidade * unit(i), 0) * 100) / 100
 
-function Caixa({ titulo, dica, tipo, itens, daConferencia = [], somar, excluir, testid }) {
+function Caixa({ titulo, dica, tipo, itens, daConferencia = [], somar, excluir, testid, children }) {
   const [sobre, setSobre] = useState(false)
+  const soltar = tipo !== 'pago' // na caixa do pago, escolhe-se o produto na lista
   return (
     <div className={`orc-caixa ${tipo === 'pago' ? 'pago' : ''} ${sobre ? 'sobre' : ''}`} data-testid={testid}
-      onDragOver={(e) => { e.preventDefault(); setSobre(true) }} onDragLeave={() => setSobre(false)}
-      onDrop={(e) => { e.preventDefault(); setSobre(false); const c = e.dataTransfer.getData('text/plain'); if (c) somar(c, 1, tipo) }}>
+      onDragOver={soltar ? (e) => { e.preventDefault(); setSobre(true) } : undefined} onDragLeave={soltar ? () => setSobre(false) : undefined}
+      onDrop={soltar ? (e) => { e.preventDefault(); setSobre(false); const c = e.dataTransfer.getData('text/plain'); if (c) somar(c, 1, tipo) } : undefined}>
       <h4>{titulo}</h4>
+      {children}
       {itens.length === 0 && daConferencia.length === 0 && <p className="sutil">{dica}</p>}
       <ul className="mini">
         {daConferencia.map((i, k) => (
@@ -56,6 +59,7 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
   const [confirmar, setConfirmar] = useState(false)
   const [motivo, setMotivo] = useState('')
   const [salvando, setSalvando] = useState(false)
+  const [escolhaPago, setEscolhaPago] = useState('')
   const [editados, setEditados] = useState(null) // rascunho (orçamento já fechado)
   useEffect(() => { api(`/orcamentos/${o.id}/produtos`).then(setProdutos).catch((e) => setErro(e.message)) }, [o.id])
 
@@ -116,15 +120,14 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
       <div className="orc-produtos">
         <label htmlFor={`busca-orc-${o.id}`}>Produtos do mercadinho</label>
         <input id={`busca-orc-${o.id}`} placeholder="Buscar produto" value={busca} onChange={(e) => setBusca(e.target.value)} />
-        <p className="sutil so-pc">Arraste o produto para uma das caixas ao lado, ou use os botões.</p>
-        <p className="sutil">Toque <strong>+</strong> no que a pessoa levou sem pagar e <strong>Pagou</strong> no que ela passou no caixa.</p>
+        <p className="sutil so-pc">Arraste o produto para a caixa "Levou sem pagar", ou toque em +.</p>
+        <p className="sutil">Toque <strong>+</strong> no que a pessoa levou sem pagar.</p>
         <ul className="orc-lista">
           {filtrados.map((p) => (
             <li key={p.produto_codigo} draggable data-testid="produto-orcamento"
               onDragStart={(e) => { e.dataTransfer.setData('text/plain', p.produto_codigo); e.dataTransfer.effectAllowed = 'copy' }}>
               <span><strong>{p.produto_nome}</strong> <span className="sutil">{real(p.preco_cobrado ?? p.preco_venda)}</span></span>
               <span className="acoes">
-                <button type="button" className="pequeno secundario" aria-label={`Pagou no caixa ${p.produto_nome}`} onClick={() => somar(p.produto_codigo, 1, 'pago')}>Pagou</button>
                 <button type="button" className="pequeno" aria-label={`Adicionar ${p.produto_nome}`} onClick={() => somar(p.produto_codigo, 1)}>+</button>
               </span>
             </li>
@@ -135,8 +138,16 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
       <div className="orc-caixas">
         <Caixa titulo="Levou sem pagar" dica="Solte aqui os produtos que a pessoa levou." tipo="retirado" testid="caixa-orcamento"
           itens={retirados} daConferencia={daConferencia} somar={somar} excluir={excluir} />
-        <Caixa titulo="Pagou no caixa (desconta)" dica="Se a pessoa pagou algum produto no caixa, solte aqui: o valor é descontado." tipo="pago" testid="caixa-pago"
-          itens={pagos} somar={somar} excluir={excluir} />
+        <Caixa titulo="Pagou no caixa (desconta)" dica="Só o produto que a pessoa pagou no caixa e NÃO levou. O valor é descontado." tipo="pago" testid="caixa-pago"
+          itens={pagos} somar={somar} excluir={excluir}>
+          <div className="acoes escolher-pago">
+            <select aria-label="Produto pago no caixa" value={escolhaPago} onChange={(e) => setEscolhaPago(e.target.value)}>
+              <option value="">Escolha o produto pago…</option>
+              {produtos.map((p) => <option key={p.produto_codigo} value={p.produto_codigo}>{p.produto_nome} · {real(p.preco_venda)}</option>)}
+            </select>
+            <button type="button" className="pequeno" disabled={!escolhaPago} onClick={() => { somar(escolhaPago, 1, 'pago'); setEscolhaPago('') }}>Lançar pago</button>
+          </div>
+        </Caixa>
         <dl className="orc-resumo" data-testid="resumo-orcamento">
           <div><dt>Levou ({unidades} un)</dt><dd>{real(valorRetirado)}</dd></div>
           {valorAbatido > 0 && <div><dt>Pagou no caixa</dt><dd>−{real(valorAbatido)}</dd></div>}

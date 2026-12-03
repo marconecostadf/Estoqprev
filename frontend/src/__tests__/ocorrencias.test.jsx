@@ -164,7 +164,7 @@ test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada
 const PROD2 = [{ produto_codigo: '1001', produto_nome: 'Coca', preco_venda: 6, preco_cobrado: 6.6 }, { ...PRODUTOS[0], preco_cobrado: 5.5 }]
 const comNomes = (itens) => itens.map((i) => ({ ...i, origem: 'manual', produto_nome: PROD2.find((p) => p.produto_codigo === i.produto_codigo).produto_nome, preco_venda: PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda, preco_cobrado: i.tipo === 'pago' ? PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda : PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_cobrado }))
 
-test('passo 3: preço já com o acréscimo; "Pagou" lança o produto pago no caixa e desconta pelo preço normal', async () => {
+test('passo 3: preço já com o acréscimo; o produto pago no caixa é escolhido na lista e desconta pelo preço normal', async () => {
   let orc = ORC
   const aberta = () => ({ ...BASE, ocorrencia: { ...OC, pessoa_id: 'p13', orcamento_id: 'o1' }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: orc })
   const chamadas = simularApi({
@@ -180,10 +180,13 @@ test('passo 3: preço já com o acréscimo; "Pagou" lança o produto pago no cai
   expect(await screen.findByText('R$ 6,60')).toBeInTheDocument() // Coca 6,00 + 10% na lista de produtos
   await userEvent.click(await screen.findByRole('button', { name: 'Adicionar Coca' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Mais um Coca' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Pagou no caixa Pipoca Bacon' }))
+  expect(screen.queryByRole('button', { name: /Pagou no caixa/ })).not.toBeInTheDocument() // não há atalho na lista
+  expect(screen.getByRole('button', { name: 'Lançar pago' })).toBeDisabled()
+  await userEvent.selectOptions(screen.getByLabelText('Produto pago no caixa'), '2001')
+  await userEvent.click(screen.getByRole('button', { name: 'Lançar pago' }))
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([
     { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
-  expect(within(screen.getByTestId('caixa-pago')).getByText(/Pipoca Bacon/)).toBeInTheDocument()
+  expect(within(screen.getByTestId('caixa-pago')).getByTestId('item-pago')).toHaveTextContent('Pipoca Bacon')
   const resumo = screen.getByTestId('resumo-orcamento')
   expect(resumo).toHaveTextContent('Levou (2 un)R$ 13,20')
   expect(resumo).toHaveTextContent('Pagou no caixa−R$ 5,00')

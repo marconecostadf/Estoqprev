@@ -366,3 +366,4 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .caixa-marcar { display: flex; gap: .5rem; align-items: center; font-weight: 600; }
 .caixa-marcar input { width: auto; }
 .dados-pessoa { margin: .3rem 0 .6rem; display: grid; gap: .3rem; }
+.escolher-pago select { flex: 1; min-width: 0; }
