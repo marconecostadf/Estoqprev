@@ -20,7 +20,7 @@ import Recebimento from './paginas/Recebimento'
 import AprovacaoAcesso from './paginas/AprovacaoAcesso'
 import ValidadeTransferencias from './paginas/ValidadeTransferencias'
 import Conferencia from './paginas/Conferencia'
-import AcertoEstoque from './paginas/AcertoEstoque'
+import LevantamentoQuebras from './paginas/LevantamentoQuebras'
 import CriticaPerdas from './paginas/CriticaPerdas'
 import Pessoas from './paginas/Pessoas'
 import Cobranca from './paginas/Cobranca'
@@ -47,7 +47,8 @@ export default function App() {
         <Route path="/recebimento" element={<Protegida permissao="recebimento"><Recebimento /></Protegida>} />
         <Route path="/validade" element={<Protegida permissao="validade"><ValidadeTransferencias /></Protegida>} />
         <Route path="/conferencia" element={<Protegida permissao="conferencia"><Conferencia /></Protegida>} />
-        <Route path="/acerto-estoque" element={<Protegida permissao="acerto_estoque"><AcertoEstoque /></Protegida>} />
+        <Route path="/levantamento-quebras" element={<Protegida permissao="acerto_estoque"><LevantamentoQuebras /></Protegida>} />
+        <Route path="/acerto-estoque" element={<Navigate to="/levantamento-quebras" replace />} />
         <Route path="/critica-perdas" element={<Protegida permissao="critica_perdas"><CriticaPerdas /></Protegida>} />
         <Route path="/ocorrencias" element={<Protegida permissao="ocorrencias"><Ocorrencias /></Protegida>} />
         <Route path="/sindicos" element={<Protegida permissao="sindicos"><Sindicos /></Protegida>} />

@@ -11,7 +11,7 @@ const TIPOS_MOV = {
   validade_alterada: 'Validade alterada', saida_envio: 'Envio para mercadinho', entrada_compra: 'Entrada de compra',
   transferencia_saida: 'Transferência para mercadinho', devolucao_mercadinho: 'Devolução de mercadinho',
   conferencia_entrada: 'Conferência: sobra', conferencia_saida: 'Conferência: falta',
-  acerto_entrada: 'Acerto: para mais', acerto_saida: 'Acerto: para menos',
+  acerto_entrada: 'Levantamento: para mais', acerto_saida: 'Levantamento: para menos',
 }
 
 function Cartao({ titulo, link, alerta, children, testid }) {

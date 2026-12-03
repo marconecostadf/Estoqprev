@@ -41,8 +41,8 @@ TIPOS = {
     "devolucao_mercadinho": "Devolução de mercadinho",
     "conferencia_entrada": "Conferência: sobra",
     "conferencia_saida": "Conferência: falta",
-    "acerto_entrada": "Acerto: para mais",
-    "acerto_saida": "Acerto: para menos",
+    "acerto_entrada": "Levantamento: para mais",
+    "acerto_saida": "Levantamento: para menos",
 }
 
 

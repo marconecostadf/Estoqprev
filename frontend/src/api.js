@@ -23,13 +23,13 @@ function mensagemDe(corpo, status) {
   return 'Ocorreu um erro. Tente novamente.'
 }
 
-export async function api(caminho, { metodo = 'GET', corpo, formulario } = {}) {
+export async function api(caminho, { metodo = 'GET', corpo, formulario, keepalive } = {}) {
   const headers = formulario ? {} : { 'Content-Type': 'application/json' }
   const t = token.ler()
   if (t) headers.Authorization = `Bearer ${t}`
   let resp
   try {
-    resp = await fetch(BASE + caminho, { method: metodo, headers, body: formulario || (corpo ? JSON.stringify(corpo) : undefined) })
+    resp = await fetch(BASE + caminho, { method: metodo, headers, body: formulario || (corpo ? JSON.stringify(corpo) : undefined), ...(keepalive ? { keepalive: true } : {}) })
   } catch {
     throw new ErroApi(0, 'Sem conexão com o servidor.')
   }
