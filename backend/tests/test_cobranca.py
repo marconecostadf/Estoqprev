@@ -85,11 +85,14 @@ async def test_orcamento_preco_de_venda_e_acrescimo(client, admin, base, db):
     o = (await client.get(f"/api/pessoas/{p['id']}/orcamento", headers=admin)).json()
     prods = (await client.get(f"/api/orcamentos/{o['id']}/produtos", headers=admin)).json()
     assert {(x["produto_nome"], x["preco_venda"]) for x in prods} == {("TESTE Coca", 6.0), ("TESTE Pipoca Bacon", 5.0)}
+    assert {(x["produto_nome"], x["preco_cobrado"]) for x in prods} == {("TESTE Coca", 6.6), ("TESTE Pipoca Bacon", 5.5)}
     r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=admin,
                          json={"itens": [{"produto_codigo": "1001", "quantidade": 2}, {"produto_codigo": "2001", "quantidade": 1},
                                          {"produto_codigo": "1001", "quantidade": 1}]})
     o = r.json()
-    assert o["subtotal"] == 23.0 and o["unidades"] == 4 and o["situacao"] == "aberto"
+    # o acréscimo (10%) já entra no preço de cada produto: Coca 6,60 e Pipoca 5,50
+    assert o["total"] == 25.3 and o["acrescimo"] == 2.3 and o["unidades"] == 4 and o["situacao"] == "aberto"
+    assert {(i["produto_codigo"], i["preco_cobrado"]) for i in o["itens"]} == {("1001", 6.6), ("2001", 5.5)}
     f = (await client.post(f"/api/orcamentos/{o['id']}/fechar", headers=admin)).json()
     assert f["situacao"] == "pendente" and f["percentual_acrescimo"] == 10.0 and f["acrescimo"] == 2.3 and f["total"] == 25.3 and f["saldo"] == 25.3
     r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=admin, json={"itens": []})
@@ -183,7 +186,7 @@ async def test_furto_da_conferencia_vira_pendente_e_recuperado(client, admin, ba
     assert r.status_code == 201, r.text
     await client.post(f"/api/conferencias/{cid}/finalizar", headers=admin)
     o = (await client.get(f"/api/pessoas/{p['id']}/orcamento", headers=admin)).json()
-    assert o["itens"][0]["origem"] == "conferencia" and o["subtotal"] == 12.0
+    assert o["itens"][0]["origem"] == "conferencia" and o["total"] == 13.2  # 2 x 6,00 com 10% no preço
     await client.post(f"/api/orcamentos/{o['id']}/fechar", headers=admin)
     crit = (await client.get("/api/critica", headers=admin)).json()
     por = {l["motivo"]: l["quantidade"] for l in crit["linhas"]}

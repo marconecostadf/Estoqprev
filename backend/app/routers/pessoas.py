@@ -171,16 +171,24 @@ def eh_pago(i: dict) -> bool:
     return i.get("tipo") == "pago"
 
 
+def preco_com_acrescimo(preco: float | None, pct: float | None) -> float:
+    """Preço do produto já com o acréscimo da cobrança (03/12/2026: o acréscimo entra direto no preço, não numa linha)."""
+    return round((preco or 0) * (1 + (pct or 0) / 100) + 1e-9, 2)
+
+
 def recalcula(o: dict) -> dict:
-    """Retirado (levou sem pagar) menos o que foi pago no caixa = não pago (subtotal). O acréscimo (percentual guardado
-    no orçamento) entra só sobre o não pago. Saldo = total - pagamentos da Cobrança."""
-    ret = round(sum(valor(i["quantidade"], i.get("preco_venda") or 0) for i in o["itens"] if not eh_pago(i)), 2)
-    abat = round(sum(valor(i["quantidade"], i.get("preco_venda") or 0) for i in o["itens"] if eh_pago(i)), 2)
-    sub = max(round(ret - abat, 2), 0.0)
+    """Cada produto retirado vale o preço de venda com o acréscimo (percentual guardado no orçamento) já embutido.
+    O que foi pago no caixa abate pelo preço normal (o que a pessoa pagou). Total = retirado - pago no caixa.
+    `acrescimo` só informa quanto do total veio do acréscimo. Saldo = total - pagamentos da Cobrança."""
     pct = o.get("percentual_acrescimo") or 0
-    acr = round(sub * pct / 100, 2)
+    for i in o["itens"]:
+        i["preco_cobrado"] = (i.get("preco_venda") or 0) if eh_pago(i) else preco_com_acrescimo(i.get("preco_venda"), pct)
+    ret = round(sum(valor(i["quantidade"], i["preco_cobrado"]) for i in o["itens"] if not eh_pago(i)), 2)
+    base = round(sum(valor(i["quantidade"], i.get("preco_venda") or 0) for i in o["itens"] if not eh_pago(i)), 2)
+    abat = round(sum(valor(i["quantidade"], i["preco_cobrado"]) for i in o["itens"] if eh_pago(i)), 2)
+    total = max(round(ret - abat, 2), 0.0)
     o["valor_retirado"], o["valor_abatido"] = ret, abat
-    o["subtotal"], o["acrescimo"], o["total"] = sub, acr, round(sub + acr, 2)
+    o["subtotal"], o["acrescimo"], o["total"] = total, round(ret - base, 2), total
     o["saldo"] = round(o["total"] - (o.get("pago") or 0), 2)
     o["unidades"] = sum(i["quantidade"] for i in o["itens"] if not eh_pago(i))
     return o
@@ -194,7 +202,8 @@ async def orcamento_aberto(pessoa: dict, usuario: dict) -> dict:
         return o
     o = marca_teste({"_id": str(uuid.uuid4()), "pessoa_id": pessoa["_id"], "pessoa_nome": pessoa.get("nome"),
                      "mercadinho_id": pessoa["mercadinho_id"], "mercadinho_nome": pessoa.get("mercadinho_nome"),
-                     "situacao": "aberto", "itens": [], "pago": 0.0, "percentual_acrescimo": None,
+                     "situacao": "aberto", "itens": [], "pago": 0.0,
+                     "percentual_acrescimo": (await ler_parametros())["percentual_acrescimo_cobranca"],
                      "criado_em": datetime.now(timezone.utc), "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"]})
     recalcula(o)
     await db.orcamentos.insert_one(o)
@@ -448,6 +457,7 @@ async def produtos_orcamento(oid: str, busca: str | None = None, _: dict = Depen
     """Produtos da tabela de preços do mercadinho da pessoa, com o preço de venda."""
     o = await _orcamento(oid)
     db = get_db()
+    pct = o.get("percentual_acrescimo") if o["situacao"] != "aberto" else (await ler_parametros())["percentual_acrescimo_cobranca"]
     filtro: dict = {"mercadinho_id": o["mercadinho_id"]}
     nomes = {}
     async for e in db.estoque_mercadinho.find({"mercadinho_id": o["mercadinho_id"]}, {"produto_codigo": 1, "nome": 1}):
@@ -460,7 +470,7 @@ async def produtos_orcamento(oid: str, busca: str | None = None, _: dict = Depen
             prod = await db.produtos.find_one({"codigo": cod}, {"nome": 1})
             nome = (prod or {}).get("nome") or cod
         itens.append({"produto_codigo": cod, "produto_nome": nome, "preco_venda": pr.get("preco_venda"),
-                      "categoria": pr.get("categoria")})
+                      "preco_cobrado": preco_com_acrescimo(pr.get("preco_venda"), pct), "categoria": pr.get("categoria")})
     if busca and busca.strip():
         b = busca.strip()
         t = re.compile(re.escape(b), re.I)
@@ -499,6 +509,8 @@ async def definir_itens(oid: str, dados: ItensOrcamento, usuario: dict = Depends
         novos.append({"produto_codigo": cod, "produto_nome": nome, "quantidade": q, "preco_venda": pv,
                       "origem": "manual", "tipo": tipo})
     antes = _resumo_itens(o) if pendente else None
+    if not pendente:  # em montagem, o preço acompanha o percentual atual dos Parâmetros
+        o["percentual_acrescimo"] = (await ler_parametros())["percentual_acrescimo_cobranca"]
     o["itens"] = [i for i in o["itens"] if i.get("origem") == "conferencia"] + novos
     recalcula(o)
     if not pendente:

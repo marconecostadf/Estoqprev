@@ -161,10 +161,10 @@ test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada
 
 // ---------- orçamento da ocorrência (03/12/2026) ----------
 
-const PROD2 = [{ produto_codigo: '1001', produto_nome: 'Coca', preco_venda: 6 }, ...PRODUTOS]
-const comNomes = (itens) => itens.map((i) => ({ ...i, origem: 'manual', produto_nome: PROD2.find((p) => p.produto_codigo === i.produto_codigo).produto_nome, preco_venda: PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda }))
+const PROD2 = [{ produto_codigo: '1001', produto_nome: 'Coca', preco_venda: 6, preco_cobrado: 6.6 }, { ...PRODUTOS[0], preco_cobrado: 5.5 }]
+const comNomes = (itens) => itens.map((i) => ({ ...i, origem: 'manual', produto_nome: PROD2.find((p) => p.produto_codigo === i.produto_codigo).produto_nome, preco_venda: PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda, preco_cobrado: i.tipo === 'pago' ? PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda : PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_cobrado }))
 
-test('passo 3: "Pagou" lança o produto pago no caixa e desconta do não pago', async () => {
+test('passo 3: preço já com o acréscimo; "Pagou" lança o produto pago no caixa e desconta pelo preço normal', async () => {
   let orc = ORC
   const aberta = () => ({ ...BASE, ocorrencia: { ...OC, pessoa_id: 'p13', orcamento_id: 'o1' }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: orc })
   const chamadas = simularApi({
@@ -177,6 +177,7 @@ test('passo 3: "Pagou" lança o produto pago no caixa e desconta do não pago', 
   })
   renderizar('/ocorrencias?id=oc1', { logadoComo: U })
   expect(await screen.findByText('Orçamento')).toBeInTheDocument()
+  expect(await screen.findByText('R$ 6,60')).toBeInTheDocument() // Coca 6,00 + 10% na lista de produtos
   await userEvent.click(await screen.findByRole('button', { name: 'Adicionar Coca' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Mais um Coca' }))
   await userEvent.click(screen.getByRole('button', { name: 'Pagou no caixa Pipoca Bacon' }))
@@ -184,9 +185,9 @@ test('passo 3: "Pagou" lança o produto pago no caixa e desconta do não pago', 
     { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
   expect(within(screen.getByTestId('caixa-pago')).getByText(/Pipoca Bacon/)).toBeInTheDocument()
   const resumo = screen.getByTestId('resumo-orcamento')
-  expect(resumo).toHaveTextContent('Levou (2 un)R$ 12,00')
+  expect(resumo).toHaveTextContent('Levou (2 un)R$ 13,20')
   expect(resumo).toHaveTextContent('Pagou no caixa−R$ 5,00')
-  expect(resumo).toHaveTextContent('Não pagoR$ 7,00')
+  expect(resumo).toHaveTextContent('Total a cobrarR$ 8,20')
   await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
 })

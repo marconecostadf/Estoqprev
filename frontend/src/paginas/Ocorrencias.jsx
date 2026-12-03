@@ -411,20 +411,19 @@ function OrcamentoConcluido({ d, setD }) {
       <table className="orc-tabela">
         <tbody>
           {levou.map((i, k) => (
-            <tr key={`r${k}`}><td>{i.quantidade}x {i.produto_nome}</td><td>{real(i.quantidade * i.preco_venda)}</td></tr>
+            <tr key={`r${k}`}><td>{i.quantidade}x {i.produto_nome} <span className="sutil">({real(i.preco_cobrado ?? i.preco_venda)} cada)</span></td><td>{real(i.quantidade * (i.preco_cobrado ?? i.preco_venda))}</td></tr>
           ))}
           {pagos.map((i, k) => (
             <tr key={`p${k}`} className="pago"><td>{i.quantidade}x {i.produto_nome} <span className="etiqueta verde">pagou no caixa</span></td><td>−{real(i.quantidade * i.preco_venda)}</td></tr>
           ))}
         </tbody>
         <tfoot>
-          {orc.valor_abatido > 0 && <tr><td>Não pago</td><td>{real(orc.subtotal)}</td></tr>}
-          <tr><td>Acréscimo ({orc.percentual_acrescimo || 0}%)</td><td>{real(orc.acrescimo)}</td></tr>
           <tr className="destaque"><td>Total</td><td>{real(orc.total)}</td></tr>
           {orc.pago > 0 && <tr><td>Já pago</td><td>{real(orc.pago)}</td></tr>}
           {orc.situacao === 'pendente' && <tr className="destaque"><td>Falta pagar</td><td>{real(orc.saldo)}</td></tr>}
         </tfoot>
       </table>
+      <p className="sutil">Preços já com o acréscimo de {orc.percentual_acrescimo || 0}%.</p>
       {orc.situacao === 'pendente' && (
         <div className="acoes">
           <button type="button" className="secundario" onClick={() => { setOk(''); setAlterando(true) }}>Alterar orçamento</button>

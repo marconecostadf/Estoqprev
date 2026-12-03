@@ -28,16 +28,19 @@ async def itens(client, h, orc, lista, motivo=None, esperado=200):
     return r.json()
 
 
-async def test_item_pago_no_caixa_abate_e_acrescimo_so_no_nao_pago(client, admin, base):
+async def test_item_pago_no_caixa_abate_e_acrescimo_no_preco(client, admin, base):
     oc, orc = await ocorrencia_com_pessoa(client, admin)
     o = await itens(client, admin, orc, [it(COCA, 2), it(PIPOCA, 1, "pago")])
-    assert (o["valor_retirado"], o["valor_abatido"], o["subtotal"], o["unidades"]) == (12.0, 5.0, 7.0, 2)
+    assert (o["valor_retirado"], o["valor_abatido"], o["subtotal"], o["unidades"]) == (13.2, 5.0, 8.2, 2)
+    # o acréscimo (10%) vai direto no preço do produto levado; o pago no caixa abate pelo preço normal
+    assert [(i["produto_codigo"], i["preco_cobrado"]) for i in o["itens"]] == [(COCA, 6.6), (PIPOCA, 5.0)]
+    assert o["acrescimo"] == 1.2 and o["total"] == 8.2
     d = (await client.post(f"/api/ocorrencias/{oc}/concluir", headers=admin)).json()
-    assert d["orcamento"]["total"] == 7.7 and d["ocorrencia"]["total"] == 7.7  # 7,00 + 10%
+    assert d["orcamento"]["total"] == 8.2 and d["ocorrencia"]["total"] == 8.2  # 2 x 6,60 - 5,00
     # na Cobrança: só os retirados na lista, e o desconto aparece
     c = (await client.get(f"/api/cobranca/orcamentos/{orc}", headers=admin)).json()
     assert "2x TESTE Coca" in c["whatsapp_texto"] and "Pipoca" not in c["whatsapp_texto"]
-    assert "Já descontamos R$ 5,00 do que foi pago no caixa" in c["whatsapp_texto"] and "Total: R$ 7,70" in c["whatsapp_texto"]
+    assert "Já descontamos R$ 5,00 do que foi pago no caixa" in c["whatsapp_texto"] and "Total: R$ 8,20" in c["whatsapp_texto"]
 
 
 async def test_nao_fecha_sem_retirado_ou_quando_o_pago_cobre_tudo(client, admin, base):
@@ -53,21 +56,21 @@ async def test_nao_fecha_sem_retirado_ou_quando_o_pago_cobre_tudo(client, admin,
 async def test_alterar_e_excluir_depois_de_concluida_com_historico(client, admin, base, db, asaas_simulado):  # noqa: F811
     criados, cancelados = asaas_simulado
     oc, orc = await ocorrencia_com_pessoa(client, admin)
-    await itens(client, admin, orc, [it(COCA, 3), it(PIPOCA, 2)])  # 18 + 10 = 28 -> 30,80
+    await itens(client, admin, orc, [it(COCA, 3), it(PIPOCA, 2)])  # 3 x 6,60 + 2 x 5,50 = 30,80
     await client.post(f"/api/ocorrencias/{oc}/concluir", headers=admin)
     r = await client.post(f"/api/cobranca/orcamentos/{orc}/pagamentos", headers=admin, json={"valor": 10, "forma": "dinheiro"})
     assert r.json()["saldo"] == 20.8
     r = await client.post(f"/api/cobranca/orcamentos/{orc}/link", headers=admin, json={})
     assert r.status_code == 201 and criados[-1]["valor"] == 20.8
 
-    # exclui a pipoca retirada, baixa a Coca para 2 e lança 1 Pipoca paga no caixa: 12 - 5 = 7 -> 7,70... menor que o pago
+    # exclui a pipoca retirada, baixa a Coca para 2 e lança 1 Pipoca paga no caixa: 13,20 - 5,00 = 8,20, menor que o pago
     await itens(client, admin, orc, [it(COCA, 2), it(PIPOCA, 1, "pago")], esperado=422)
     # nada mudou
     await itens(client, admin, orc, [it(COCA, 3), it(PIPOCA, 2)], esperado=422)
     # só pago
     await itens(client, admin, orc, [it(PIPOCA, 1, "pago")], esperado=422)
 
-    o = await itens(client, admin, orc, [it(COCA, 2)], motivo="Pipoca não foi levada")  # 12 -> 13,20
+    o = await itens(client, admin, orc, [it(COCA, 2)], motivo="Pipoca não foi levada")  # 2 x 6,60 = 13,20
     assert o["situacao"] == "pendente" and o["total"] == 13.2 and o["saldo"] == 3.2 and o["percentual_acrescimo"] == 10
     assert [(i["produto_codigo"], i["quantidade"]) for i in o["itens"]] == [(COCA, 2)]
     h = o["alteracoes"][0]
@@ -81,7 +84,7 @@ async def test_alterar_e_excluir_depois_de_concluida_com_historico(client, admin
     # o preço do item já lançado não muda, mesmo que a tabela mude
     await db.precos_mercadinho.update_many({"produto_codigo": COCA}, {"$set": {"preco_venda": 9.0}})
     o = await itens(client, admin, orc, [it(COCA, 3)])
-    assert o["subtotal"] == 18.0 and len(o["alteracoes"]) == 2
+    assert o["total"] == 19.8 and len(o["alteracoes"]) == 2
 
     # saldo zerado = não dá mais para alterar
     await client.post(f"/api/cobranca/orcamentos/{orc}/pagamentos", headers=admin, json={"valor": o["saldo"], "forma": "pix"})
@@ -90,10 +93,10 @@ async def test_alterar_e_excluir_depois_de_concluida_com_historico(client, admin
 
 async def test_alteracao_que_iguala_o_pago_quita(client, admin, base):
     oc, orc = await ocorrencia_com_pessoa(client, admin)
-    await itens(client, admin, orc, [it(PIPOCA, 2)])  # 10 -> 11,00
+    await itens(client, admin, orc, [it(PIPOCA, 2)])  # 2 x 5,50 = 11,00
     await client.post(f"/api/ocorrencias/{oc}/concluir", headers=admin)
     await client.post(f"/api/cobranca/orcamentos/{orc}/pagamentos", headers=admin, json={"valor": 5.5, "forma": "dinheiro"})
-    o = await itens(client, admin, orc, [it(PIPOCA, 1)])  # 5 -> 5,50 = já pago
+    o = await itens(client, admin, orc, [it(PIPOCA, 1)])  # 5,50 = já pago
     assert o["situacao"] == "pago" and o["saldo"] == 0
 
 
