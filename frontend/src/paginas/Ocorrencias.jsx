@@ -77,7 +77,7 @@ function DataHora({ o, setD, extra }) {
 }
 
 function Passos({ atual }) {
-  const nomes = ['O que aconteceu', 'Quem é', 'O que levou']
+  const nomes = ['O que aconteceu', 'Quem é', 'Orçamento']
   return (
     <ol className="passos-ocorrencia" aria-label="Passos">
       {nomes.map((n, i) => (
@@ -263,6 +263,72 @@ function Passo2({ d, acao }) {
   )
 }
 
+/** Dados de quem levou e, se for o caso, do responsável pela dívida (ex.: menor de idade na foto, um maior no contato). */
+function DadosPessoa({ d, setD }) {
+  const p = d.pessoa
+  const vazio = (v) => v || ''
+  const [editando, setEditando] = useState(false)
+  const [f, setF] = useState({})
+  const [outro, setOutro] = useState(false)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [salvando, setSalvando] = useState(false)
+  if (!p) return null
+  function abrir() {
+    setF({ nome: vazio(p.nome), telefone: vazio(p.telefone), apartamento: vazio(p.apartamento), observacao: vazio(p.observacao),
+      responsavel_nome: vazio(p.responsavel_nome), responsavel_telefone: vazio(p.responsavel_telefone), responsavel_parentesco: vazio(p.responsavel_parentesco) })
+    setOutro(!!(p.responsavel_nome || p.responsavel_telefone)); setErro(''); setOk(''); setEditando(true)
+  }
+  const campo = (k) => ({ value: f[k] || '', onChange: (e) => setF({ ...f, [k]: e.target.value }) })
+  async function salvar(e) {
+    e.preventDefault(); setErro(''); setSalvando(true)
+    const corpo = outro ? f : { ...f, responsavel_nome: '', responsavel_telefone: '', responsavel_parentesco: '' }
+    try {
+      setD(await api(`/ocorrencias/${d.ocorrencia.id}/pessoa-dados`, { metodo: 'PUT', corpo }))
+      setEditando(false); setOk('Dados salvos.')
+    } catch (err) { setErro(err.message) } finally { setSalvando(false) }
+  }
+  if (!editando) {
+    const contato = [p.telefone && `tel. ${p.telefone}`, p.apartamento && `apto ${p.apartamento}`].filter(Boolean).join(' · ')
+    return (
+      <div className="dados-pessoa" data-testid="dados-pessoa">
+        <div className="sutil">{contato || 'Sem telefone nem apartamento.'}{p.observacao ? ` · ${p.observacao}` : ''}</div>
+        {p.responsavel_nome || p.responsavel_telefone
+          ? <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone ? ` · tel. ${p.responsavel_telefone}` : ''} <span className="sutil">· a cobrança vai para o responsável</span></div>
+          : null}
+        <button type="button" className="link" onClick={abrir}>Editar dados da pessoa</button>
+        <Aviso ok={ok} />
+      </div>
+    )
+  }
+  return (
+    <form className="formulario dados-pessoa" onSubmit={salvar} aria-label="Dados da pessoa">
+      <div className="linha-campos">
+        <label>Nome de quem levou<input {...campo('nome')} placeholder="se souber" /></label>
+        <label>Telefone (WhatsApp)<input {...campo('telefone')} inputMode="tel" placeholder="(61) 99999-9999" /></label>
+        <label>Apartamento<input {...campo('apartamento')} /></label>
+      </div>
+      <label className="caixa-marcar">
+        <input type="checkbox" checked={outro} onChange={(e) => setOutro(e.target.checked)} />
+        Quem responde pela dívida é outra pessoa (ex.: quem levou é menor de idade)
+      </label>
+      {outro && (
+        <div className="linha-campos">
+          <label>Nome do responsável<input {...campo('responsavel_nome')} /></label>
+          <label>Telefone do responsável<input {...campo('responsavel_telefone')} inputMode="tel" placeholder="(61) 99999-9999" /></label>
+          <label>Parentesco<input {...campo('responsavel_parentesco')} placeholder="ex.: mãe, pai" /></label>
+        </div>
+      )}
+      <label>Observação<input {...campo('observacao')} placeholder="ex.: menor de idade, mora no bloco C" /></label>
+      <Aviso erro={erro} />
+      <div className="acoes">
+        <button type="submit" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar dados'}</button>
+        <button type="button" className="secundario" onClick={() => setEditando(false)}>Cancelar</button>
+      </div>
+    </form>
+  )
+}
+
 function Passo3({ d, setD, acao, concluir }) {
   return (
     <div className="cartao">
@@ -274,6 +340,7 @@ function Passo3({ d, setD, acao, concluir }) {
         </div>
         <button type="button" className="secundario pequeno" onClick={() => acao(`/ocorrencias/${d.ocorrencia.id}/voltar`)}>← Trocar pessoa</button>
       </div>
+      <DadosPessoa d={d} setD={setD} />
       <MontarOrcamento orcamento={d.orcamento} aoMudar={(orc) => setD({ ...d, orcamento: orc })} aoFechar={concluir}
         rotuloFechar="Concluir ocorrência" rotuloConfirmar="Confirmar: vai para a Cobrança" />
     </div>
@@ -313,21 +380,87 @@ function EnviarSindico({ pessoa, ocorrenciaId }) {
   )
 }
 
+const SIT_ORC = { pendente: ['Falta pagar', 'amarelo'], pago: ['Pago', 'verde'], cancelado: ['Cancelado', 'cinza'] }
+
+/** O orçamento da ocorrência concluída: itens, contas e o botão para alterar (enquanto houver saldo a pagar). */
+function OrcamentoConcluido({ d, setD }) {
+  const orc = d.orcamento
+  const [alterando, setAlterando] = useState(false)
+  const [ok, setOk] = useState('')
+  if (!orc) return null
+  const levou = orc.itens.filter((i) => i.tipo !== 'pago')
+  const pagos = orc.itens.filter((i) => i.tipo === 'pago')
+  const alteracoes = orc.alteracoes || []
+  const [sit, cor] = SIT_ORC[orc.situacao] || [orc.situacao, 'cinza']
+  if (alterando) {
+    return (
+      <div className="orc-documento">
+        <h4>Alterar orçamento</h4>
+        <MontarOrcamento orcamento={orc} aoCancelar={() => setAlterando(false)}
+          aoMudar={(novo) => { setD({ ...d, orcamento: novo, ocorrencia: { ...d.ocorrencia, total: novo.total } }); setAlterando(false); setOk('Orçamento alterado. A Cobrança já está com o valor novo.') }} />
+      </div>
+    )
+  }
+  return (
+    <div className="orc-documento" data-testid="orcamento-concluido">
+      <div className="cabecalho">
+        <h4>Orçamento</h4>
+        <span className={`etiqueta ${cor}`}>{sit}</span>
+      </div>
+      <Aviso ok={ok} />
+      <table className="orc-tabela">
+        <tbody>
+          {levou.map((i, k) => (
+            <tr key={`r${k}`}><td>{i.quantidade}x {i.produto_nome}</td><td>{real(i.quantidade * i.preco_venda)}</td></tr>
+          ))}
+          {pagos.map((i, k) => (
+            <tr key={`p${k}`} className="pago"><td>{i.quantidade}x {i.produto_nome} <span className="etiqueta verde">pagou no caixa</span></td><td>−{real(i.quantidade * i.preco_venda)}</td></tr>
+          ))}
+        </tbody>
+        <tfoot>
+          {orc.valor_abatido > 0 && <tr><td>Não pago</td><td>{real(orc.subtotal)}</td></tr>}
+          <tr><td>Acréscimo ({orc.percentual_acrescimo || 0}%)</td><td>{real(orc.acrescimo)}</td></tr>
+          <tr className="destaque"><td>Total</td><td>{real(orc.total)}</td></tr>
+          {orc.pago > 0 && <tr><td>Já pago</td><td>{real(orc.pago)}</td></tr>}
+          {orc.situacao === 'pendente' && <tr className="destaque"><td>Falta pagar</td><td>{real(orc.saldo)}</td></tr>}
+        </tfoot>
+      </table>
+      {orc.situacao === 'pendente' && (
+        <div className="acoes">
+          <button type="button" className="secundario" onClick={() => { setOk(''); setAlterando(true) }}>Alterar orçamento</button>
+          <Link to="/cobranca">Ir para a Cobrança</Link>
+        </div>
+      )}
+      {alteracoes.length > 0 && (
+        <details className="sutil">
+          <summary>Orçamento alterado {alteracoes.length === 1 ? '1 vez' : `${alteracoes.length} vezes`}</summary>
+          <ul className="mini">
+            {alteracoes.map((a, i) => (
+              <li key={i}>{dataHora(a.em)}: {a.por_nome} mudou o total de {real(a.antes.total)} para {real(a.depois.total)}{a.motivo ? ` (${a.motivo})` : ''}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
 function Concluida({ d, setD, novaOcorrencia }) {
   const o = d.ocorrencia
   return (
     <div className="cartao">
       <h3>Ocorrência #{o.numero}</h3>
       <DataHora o={o} setD={setD} extra={o.observacao ? ` · ${o.observacao}` : ''} />
-      <p>
-        {d.pessoa && <Link to={`/pessoas?id=${d.pessoa.id}`}><strong>{d.pessoa.rotulo}</strong></Link>}
-        {o.total != null && <> · {real(o.total)} enviados para a Cobrança</>}
-      </p>
-      {d.orcamento && (
-        <ul className="mini">
-          {d.orcamento.itens.map((i) => <li key={i.produto_codigo}>{i.quantidade}x {i.produto_nome}</li>)}
-        </ul>
+      {d.pessoa && (
+        <div className="pessoa-escolhida">
+          {d.pessoa.tem_foto ? <Midia pessoaId={d.pessoa.id} className="mini" /> : null}
+          <div>
+            <Link to={`/pessoas?id=${d.pessoa.id}`}><strong>{d.pessoa.rotulo}</strong></Link>
+            <DadosPessoa d={d} setD={setD} />
+          </div>
+        </div>
       )}
+      <OrcamentoConcluido d={d} setD={setD} />
       {d.pessoa && <EnviarSindico pessoa={d.pessoa} ocorrenciaId={o.id} />}
       <Galeria o={o} />
       {novaOcorrencia && <div className="acoes"><button type="button" onClick={novaOcorrencia}>Nova ocorrência</button></div>}
@@ -402,12 +535,20 @@ function Assistente({ id, mercadinhos, aoTrocarId, aoSair }) {
 }
 
 const SITUACAO = { aberta: ['Em andamento', 'amarelo'], concluida: ['Concluída', 'verde'] }
+const FILTROS = [['', 'Todas'], ['aberta', 'Em andamento'], ['concluida', 'Concluídas']]
+
+function Pagamento({ o }) {
+  if (o.orcamento_situacao === 'pago') return <span className="etiqueta verde">Pago</span>
+  if (o.orcamento_situacao === 'pendente' && o.saldo > 0) return <span className="etiqueta vermelho">Falta {real(o.saldo)}</span>
+  return null
+}
 
 export default function Ocorrencias() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const [dados, setDados] = useState(null)
   const [merc, setMerc] = useState('')
+  const [sit, setSit] = useState('')
   const [erro, setErro] = useState('')
   const id = params.get('id')
   const nova = params.get('nova') === '1'
@@ -436,7 +577,7 @@ export default function Ocorrencias() {
         <h2>Ocorrências</h2>
         <button onClick={() => setParams({ nova: '1' })}>Nova ocorrência</button>
       </div>
-      <p className="sutil">Cada furto visto nas câmeras: fotos, vídeos, quem foi e o que levou. O sistema sugere quem é pelo rosto, e você confirma.</p>
+      <p className="sutil">Cada furto visto nas câmeras: fotos, vídeos, quem foi e o orçamento do que levou. O sistema sugere quem é pelo rosto, e você confirma.</p>
       <Aviso erro={erro} />
       <div className="filtros">
         <div>
@@ -446,17 +587,26 @@ export default function Ocorrencias() {
             {(dados?.mercadinhos || []).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
           </select>
         </div>
+        <div className="abas-filtro" role="group" aria-label="Situação">
+          {FILTROS.map(([v, n]) => (
+            <button key={v} type="button" className={`pequeno ${sit === v ? '' : 'secundario'}`} aria-pressed={sit === v} onClick={() => setSit(v)}>{n}</button>
+          ))}
+        </div>
       </div>
+      {dados && dados.ocorrencias.length > 0 && dados.ocorrencias.every((o) => sit && o.situacao !== sit) && <p className="sutil">Nenhuma ocorrência nesta situação.</p>}
       {dados && dados.ocorrencias.length === 0 && <p className="cartao">Nenhuma ocorrência ainda. Toque em "Nova ocorrência" para registrar a primeira.</p>}
       <ul className="lista">
-        {(dados?.ocorrencias || []).map((o) => (
+        {(dados?.ocorrencias || []).filter((o) => !sit || o.situacao === sit).map((o) => (
           <li key={o.id}>
             <button className="cartao ocorrencia-linha" onClick={() => setParams({ id: o.id })} data-testid="ocorrencia">
               <span>
                 <strong>#{o.numero}</strong> · {dataHora(o.data_hora)} · {o.mercadinho_nome}
                 <div className="sutil">{o.pessoa_rotulo || 'Pessoa ainda não escolhida'} · {o.fotos} foto{o.fotos === 1 ? '' : 's'}{o.videos ? ` · ${o.videos} vídeo${o.videos === 1 ? '' : 's'}` : ''}{o.total != null ? ` · ${real(o.total)}` : ''}</div>
               </span>
-              <span className={`etiqueta ${SITUACAO[o.situacao]?.[1] || 'cinza'}`}>{SITUACAO[o.situacao]?.[0] || o.situacao}</span>
+              <span className="acoes">
+                <Pagamento o={o} />
+                <span className={`etiqueta ${SITUACAO[o.situacao]?.[1] || 'cinza'}`}>{SITUACAO[o.situacao]?.[0] || o.situacao}</span>
+              </span>
             </button>
           </li>
         ))}

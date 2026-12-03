@@ -24,7 +24,7 @@ from ..db import get_db, marca_teste
 from ..security import exige
 from ..util import saida
 from .parametros import ler_parametros
-from .pessoas import (_pessoa, _pessoa_saida, apagar_midias_ocorrencia, assinaturas_do_mercadinho, fechar_orcamento,
+from .pessoas import (PessoaEdicao, _pessoa, _pessoa_saida, alterar_pessoa, apagar_midias_ocorrencia, assinaturas_do_mercadinho, fechar_orcamento,
                       guardar_assinaturas, inserir_numerado, recalcula, rotulo, saldo_pendente)
 
 router = APIRouter(prefix="/ocorrencias", tags=["ocorrências"])
@@ -138,6 +138,12 @@ async def listar(mercadinho_id: str | None = None, situacao: str | None = None, 
     if situacao:
         filtro["situacao"] = situacao
     itens = [_resumo(o) async for o in db.ocorrencias.find(filtro).sort("data_hora", -1).limit(200)]
+    orcs = {o["ocorrencia_id"]: o async for o in db.orcamentos.find(
+        {"ocorrencia_id": {"$in": [i["id"] for i in itens]}}, {"ocorrencia_id": 1, "saldo": 1, "situacao": 1})}
+    for i in itens:  # quanto ainda falta pagar (a lista mostra "falta R$ X" ou "pago")
+        orc = orcs.get(i["id"]) or {}
+        i["orcamento_situacao"] = orc.get("situacao")
+        i["saldo"] = orc.get("saldo") if orc.get("situacao") in ("pendente", "pago") else None
     mercs = [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1)]
     return {"ocorrencias": itens, "mercadinhos": mercs, "reconhecimento": rostos.disponivel()}
 
@@ -227,6 +233,18 @@ async def trocar_data_hora(oid: str, dados: NovaDataHora, usuario: dict = Depend
                                                         "$push": {"trocas_data_hora": troca}})
     await registrar("ocorrencia_data_trocada", usuario, "ocorrencia", oid,
                     {"numero": o.get("numero"), "de": antiga.isoformat(), "para": nova.isoformat()})
+    return await _detalhe(await _ocorrencia(oid))
+
+
+@router.put("/{oid}/pessoa-dados")
+async def dados_da_pessoa(oid: str, dados: PessoaEdicao, usuario: dict = Depends(pode)):
+    """Nome, telefone, apartamento, observação e o responsável (quando a pessoa da foto é, por exemplo, menor de idade
+    e quem responde pela dívida é um maior). Vale com a ocorrência aberta ou concluída."""
+    o = await _ocorrencia(oid)
+    if not o.get("pessoa_id"):
+        raise HTTPException(409, "Escolha quem é a pessoa primeiro.")
+    p = await _pessoa(o["pessoa_id"])
+    await alterar_pessoa(p, dados.model_dump(exclude_none=True), usuario, origem=f"ocorrência #{o.get('numero')}")
     return await _detalhe(await _ocorrencia(oid))
 
 

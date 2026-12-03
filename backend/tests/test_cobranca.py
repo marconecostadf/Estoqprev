@@ -93,7 +93,8 @@ async def test_orcamento_preco_de_venda_e_acrescimo(client, admin, base, db):
     f = (await client.post(f"/api/orcamentos/{o['id']}/fechar", headers=admin)).json()
     assert f["situacao"] == "pendente" and f["percentual_acrescimo"] == 10.0 and f["acrescimo"] == 2.3 and f["total"] == 25.3 and f["saldo"] == 25.3
     r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=admin, json={"itens": []})
-    assert r.status_code == 409  # fechado não muda
+    # fechado pode ser alterado enquanto houver saldo (03/12/2026), mas não pode ficar sem produto retirado
+    assert r.status_code == 422 and "pelo menos um produto retirado" in r.json()["detail"]
 
 
 async def test_whatsapp_com_lista_sem_valor_unitario(client, admin, base, asaas_simulado):
