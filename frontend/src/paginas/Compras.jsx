@@ -5,10 +5,12 @@ import { dataHora, real } from '../formatos'
 
 const ESTADOS = {
   a_comprar: ['A comprar', 'cinza'],
+  nao_encontrado: ['Não encontrado', 'vermelho'],
   indo_buscar: ['Indo buscar', 'destaque'],
   comprado: ['Comprado', 'verde'],
 }
-const ORDEM = { a_comprar: 0, indo_buscar: 1, comprado: 2 }
+const ORDEM = { a_comprar: 0, nao_encontrado: 1, indo_buscar: 2, comprado: 3 }
+const EM_ABERTO = ['a_comprar', 'nao_encontrado', 'indo_buscar']
 
 function endereçoTempoReal() {
   const base = import.meta.env.VITE_API_URL || window.location.origin
@@ -93,7 +95,10 @@ function Item({ item, executar, ocupado }) {
   const [ajustando, setAjustando] = useState(false)
   const [novaQtd, setNovaQtd] = useState(String(item.quantidade))
   const [rotulo, classe] = ESTADOS[item.situacao] || ['', 'cinza']
-  const avancar = (corpo = {}) => executar(`/compras/itens/${item.id}/avancar`, { ...corpo, de: item.situacao })
+  const vouBuscar = () => executar(`/compras/itens/${item.id}/avancar`, { de: item.situacao })
+  const comprar = (corpo) => executar(`/compras/itens/${item.id}/comprado`, { ...corpo, de: item.situacao })
+  const naoEncontrado = () => executar(`/compras/itens/${item.id}/nao-encontrado`, { de: item.situacao })
+  const aberto = EM_ABERTO.includes(item.situacao)
   return (
     <li className={`cartao item-compra estado-${item.situacao}`} data-testid="item-compra">
       <div className="item">
@@ -112,15 +117,18 @@ function Item({ item, executar, ocupado }) {
       <div className="estado">
         <span className={`etiqueta ${classe}`}>{rotulo}</span>
         {item.situacao === 'indo_buscar' && <span> por <strong>{item.indo_buscar_por_nome}</strong></span>}
+        {item.situacao === 'nao_encontrado' && (
+          <span> por <strong>{item.nao_encontrado_por_nome}</strong>{item.nao_encontrado_em ? ` em ${dataHora(item.nao_encontrado_em)}` : ''} · tente em outro mercado</span>
+        )}
         {item.situacao === 'comprado' && (
           <span> por <strong>{item.comprado_por_nome}</strong> · {item.quantidade_comprada} un a {real(item.custo_real_unitario)}
             {item.excedente_central > 0 ? ` · ${item.excedente_central} un para o central` : ''}</span>
         )}
       </div>
 
-      {comprando && item.situacao === 'indo_buscar' ? (
+      {comprando && aberto ? (
         <FormComprado item={item} ocupado={ocupado} aoCancelar={() => setComprando(false)}
-          aoConfirmar={async (corpo) => { if (await avancar(corpo)) setComprando(false) }} />
+          aoConfirmar={async (corpo) => { if (await comprar(corpo)) setComprando(false) }} />
       ) : ajustando ? (
         <form className="acoes nao-imprimir" onSubmit={async (e) => {
           e.preventDefault()
@@ -133,17 +141,90 @@ function Item({ item, executar, ocupado }) {
         </form>
       ) : (
         <div className="acoes nao-imprimir">
-          {item.situacao === 'a_comprar' && <button disabled={ocupado} onClick={() => avancar()}>Vou buscar</button>}
-          {item.situacao === 'indo_buscar' && <button disabled={ocupado} onClick={() => setComprando(true)}>Comprado</button>}
+          {item.situacao !== 'indo_buscar' && aberto && <button disabled={ocupado} onClick={vouBuscar}>Vou buscar</button>}
+          {aberto && <button disabled={ocupado} onClick={() => setComprando(true)}>Comprado</button>}
+          {item.situacao !== 'nao_encontrado' && aberto && (
+            <button className="nao-achou" disabled={ocupado} onClick={naoEncontrado}>Não encontrado</button>
+          )}
           {item.situacao !== 'a_comprar' && (
             <button className="secundario" disabled={ocupado} onClick={() => executar(`/compras/itens/${item.id}/voltar`)}>Voltar</button>
           )}
-          {item.situacao !== 'comprado' && (
+          {aberto && (
             <button className="secundario" onClick={() => { setNovaQtd(String(item.quantidade)); setAjustando(true) }}>Ajustar quantidade</button>
           )}
         </div>
       )}
     </li>
+  )
+}
+
+// Monta a compra para o estoque central: pesquisa o produto pelo nome (ou código) e informa a quantidade.
+function CompraCentral({ aoIncluir, aoErrar }) {
+  const [busca, setBusca] = useState('')
+  const [achados, setAchados] = useState(null)
+  const [escolhido, setEscolhido] = useState(null)
+  const [qtd, setQtd] = useState('')
+  const [incluidos, setIncluidos] = useState([])
+
+  async function pesquisar(e) {
+    e.preventDefault()
+    if (!busca.trim()) return
+    try { setAchados(await api(`/compras/produtos?busca=${encodeURIComponent(busca.trim())}`)) } catch (err) { aoErrar(err.message) }
+  }
+  async function incluir(e) {
+    e.preventDefault()
+    try {
+      const item = await api('/compras/itens-central', { metodo: 'POST',
+        corpo: { produto_codigo: escolhido.codigo, quantidade: parseInt(qtd, 10) } })
+      aoIncluir(item)
+      setIncluidos((l) => [...l, `${item.produto_nome}: ${item.quantidade} un`])
+      setEscolhido(null); setQtd(''); setBusca(''); setAchados(null)
+    } catch (err) { aoErrar(err.message) }
+  }
+  return (
+    <section className="cartao nao-imprimir" aria-label="Comprar para o estoque central">
+      <h3>Comprar para o estoque central</h3>
+      <p className="sutil">Pesquise o produto pelo nome, escolha e informe a quantidade. Tudo o que for comprado entra no estoque central.</p>
+      {!escolhido && (
+        <form className="linha-campos" onSubmit={pesquisar}>
+          <div>
+            <label htmlFor="central-busca">Nome do produto</label>
+            <input id="central-busca" placeholder="Nome, código ou código de barras" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          </div>
+          <div><button type="submit" className="secundario">Pesquisar</button></div>
+        </form>
+      )}
+      {!escolhido && achados && (achados.length === 0
+        ? <p className="sutil">Nenhum produto encontrado com esse nome.</p>
+        : (
+          <ul className="lista" data-testid="achados">
+            {achados.map((p) => (
+              <li key={p.codigo} className="item">
+                <span><strong>{p.nome}</strong> <span className="sutil">Cód. {p.codigo}</span></span>
+                <button type="button" onClick={() => setEscolhido(p)}>Escolher</button>
+              </li>
+            ))}
+          </ul>
+        ))}
+      {escolhido && (
+        <form onSubmit={incluir}>
+          <p><strong>{escolhido.nome}</strong> <span className="sutil">Cód. {escolhido.codigo}</span></p>
+          <div className="linha-campos">
+            <div>
+              <label htmlFor="central-qtd">Quantidade</label>
+              <input id="central-qtd" type="number" min="1" inputMode="numeric" autoFocus value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+            </div>
+            <div className="acoes">
+              <button type="submit">Incluir na lista</button>
+              <button type="button" className="secundario" onClick={() => setEscolhido(null)}>Trocar produto</button>
+            </div>
+          </div>
+        </form>
+      )}
+      {incluidos.length > 0 && (
+        <p className="sutil" data-testid="incluidos">Incluídos agora: {incluidos.join(' · ')}</p>
+      )}
+    </section>
   )
 }
 
@@ -154,7 +235,6 @@ export default function Compras() {
   const [ok, setOk] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [filtro, setFiltro] = useState('todos')
-  const [novo, setNovo] = useState({ produto_codigo: '', quantidade: '' })
 
   const carregar = useCallback(() => api('/compras/lista').then((r) => { setGeracao(r.geracao); setItens(ordenar(r.itens)) })
     .catch((e) => setErro(e.message)), [])
@@ -180,18 +260,6 @@ export default function Compras() {
     } finally { setOcupado(false) }
   }
 
-  async function incluirCentral(e) {
-    e.preventDefault()
-    setErro(''); setOk('')
-    try {
-      const item = await api('/compras/itens-central', { metodo: 'POST',
-        corpo: { produto_codigo: novo.produto_codigo.trim(), quantidade: parseInt(novo.quantidade, 10) } })
-      atualizarItem(item)
-      setNovo({ produto_codigo: '', quantidade: '' })
-      setOk(`${item.produto_nome} incluído na lista, direto para o estoque central.`)
-    } catch (err) { setErro(err.message) }
-  }
-
   const visiveis = (itens || []).filter((i) => filtro === 'todos' || i.situacao === filtro)
   const contagem = (s) => (itens || []).filter((i) => i.situacao === s).length
   return (
@@ -209,30 +277,20 @@ export default function Compras() {
       {itens && itens.length > 0 && (
         <div className="abas nao-imprimir" role="tablist">
           {[['todos', `Todos (${itens.length})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],
-            ['indo_buscar', `Indo buscar (${contagem('indo_buscar')})`], ['comprado', `Comprados (${contagem('comprado')})`]].map(([k, t]) => (
+            ['nao_encontrado', `Não encontrados (${contagem('nao_encontrado')})`], ['indo_buscar', `Indo buscar (${contagem('indo_buscar')})`], ['comprado', `Comprados (${contagem('comprado')})`]].map(([k, t]) => (
             <button key={k} role="tab" aria-selected={filtro === k} className={filtro === k ? 'aba ativa' : 'aba'} onClick={() => setFiltro(k)}>{t}</button>
           ))}
         </div>
+      )}
+      {filtro === 'nao_encontrado' && visiveis.length > 0 && (
+        <p className="sutil nao-imprimir">Itens que não foram achados. Em outro mercado, use "Vou buscar" ou "Comprado" normalmente.</p>
       )}
       <ul className="lista">
         {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} />)}
       </ul>
 
-      <form className="cartao nao-imprimir" onSubmit={incluirCentral} aria-label="Comprar para o estoque central">
-        <h3>Comprar para o estoque central</h3>
-        <p className="sutil">Inclui na lista um produto que não foi pedido pelos mercadinhos. Tudo o que for comprado entra no estoque central.</p>
-        <div className="linha-campos">
-          <div>
-            <label htmlFor="central-codigo">Código do produto</label>
-            <input id="central-codigo" value={novo.produto_codigo} onChange={(e) => setNovo({ ...novo, produto_codigo: e.target.value })} required />
-          </div>
-          <div>
-            <label htmlFor="central-qtd">Quantidade</label>
-            <input id="central-qtd" type="number" min="1" value={novo.quantidade} onChange={(e) => setNovo({ ...novo, quantidade: e.target.value })} required />
-          </div>
-          <div><button type="submit">Incluir na lista</button></div>
-        </div>
-      </form>
+      <CompraCentral aoIncluir={(item) => { atualizarItem(item); setErro(''); setOk(`${item.produto_nome} incluído na lista, direto para o estoque central.`) }}
+        aoErrar={(m) => { setOk(''); setErro(m) }} />
     </section>
   )
 }
