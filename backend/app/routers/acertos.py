@@ -9,14 +9,23 @@ Regras combinadas com o Marcone:
   diferença), "Menor" (contou menos que o saldo) e "Maior" (contou mais). Ao mudar a quantidade o produto vai
   para a aba certa. O que foi mexido é salvo ao sair da tela (vários produtos de uma vez).
 
+- 03/12/2026 (pedido revisado): o levantamento tem a escolha do local: um mercadinho ou o Estoque central.
+  Só o central tem o saldo ajustado ao concluir; no mercadinho o levantamento só registra (o estoque dele é a
+  cópia do TouchPay; a quantidade do sistema é a "Qtd. Atual" do último picklist, como na Conferência física).
+- Abatimento pelas ocorrências: os produtos que entram numa ocorrência (o que a pessoa levou sem pagar) abatem
+  a falta ("Menor") do levantamento mais recente do MESMO mercadinho; o que sobrar abate do levantamento
+  anterior, e assim por diante. É calculado na hora: se a ocorrência for alterada ou descartada, ou o orçamento
+  cancelado, o abatimento acompanha.
+
 A diferença de cada produto é a quantidade informada menos o saldo no momento em que o produto foi salvo.
 Assim, uma entrada ou um envio feitos entre salvar e concluir não são apagados pelo levantamento.
-Só um levantamento aberto por vez. Nomes internos (acertos, acerto_itens, permissão acerto_estoque) mantidos
+Um levantamento aberto por local. Nomes internos (acertos, acerto_itens, permissão acerto_estoque) mantidos
 para não perder os dados já gravados.
 """
 import re
 import uuid
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -26,7 +35,7 @@ from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
 from ..security import exige
 from ..util import saida
-from .central import entrar_no_central, sair_do_central
+from .central import LOCAL as LOCAL_CENTRAL, entrar_no_central, sair_do_central
 from .parametros import ler_parametros
 
 router = APIRouter(prefix="/acertos", tags=["acerto de estoque"])
@@ -40,6 +49,28 @@ class ItemAcerto(BaseModel):
 
 class ItensAcerto(BaseModel):
     itens: list[ItemAcerto] = Field(min_length=1)
+
+
+class NovoLevantamento(BaseModel):
+    local: Literal["central", "mercadinho"] = "central"
+    mercadinho_id: str | None = None
+
+
+ABERTOS = ["aberto", "fechando"]
+
+
+def _local(a: dict) -> str:
+    return a.get("local") or "central"  # os acertos antigos são todos do central
+
+
+def _filtro_local(a: dict) -> dict:
+    if _local(a) == "central":
+        return {"local": {"$in": [None, "central"]}}
+    return {"local": "mercadinho", "mercadinho_id": a["mercadinho_id"]}
+
+
+def nome_local(a: dict) -> str:
+    return LOCAL_CENTRAL if _local(a) == "central" else a.get("mercadinho_nome") or "Mercadinho"
 
 
 async def _acerto(aid: str, aberto: bool = False) -> dict:
@@ -78,6 +109,72 @@ async def _saldo(codigo: str) -> int:
     return total
 
 
+async def _produtos_do_mercadinho(mid: str) -> dict[str, dict]:
+    """Produtos ativos do mercadinho com a quantidade do sistema: a do último picklist ("Qtd. Atual"); na falta,
+    a soma do "Produtos a vencer"; sem nenhuma, 0."""
+    db = get_db()
+    res: dict[str, dict] = {}
+    async for e in db.estoque_mercadinho.find({"mercadinho_id": mid, "ativo": True}):
+        res[e["produto_codigo"]] = {"produto_codigo": e["produto_codigo"], "produto_nome": e.get("nome"),
+                                    "codigo_barras": e.get("codigo_barras"), "saldo": e.get("estoque_local")}
+    async for v in db.validades_mercadinho.find({"mercadinho_id": mid}):
+        d = res.setdefault(v["produto_codigo"], {"produto_codigo": v["produto_codigo"], "produto_nome": v.get("nome"),
+                                                 "codigo_barras": None, "saldo": None, "_vencer": 0})
+        if "_vencer" in d:
+            d["_vencer"] += v.get("quantidade") or 0
+    for d in res.values():
+        vencer = d.pop("_vencer", None)
+        if d["saldo"] is None:
+            d["saldo"] = vencer or 0
+    faltam = [c for c, d in res.items() if not d["produto_nome"] or not d["codigo_barras"]]
+    if faltam:
+        async for p in db.produtos.find({"codigo": {"$in": faltam}}):
+            d = res[p["codigo"]]
+            d["produto_nome"] = d["produto_nome"] or p.get("nome")
+            d["codigo_barras"] = d["codigo_barras"] or p.get("codigo_barras")
+    return res
+
+
+async def _produtos_do_local(a: dict) -> dict[str, dict]:
+    return await _produtos_do_central() if _local(a) == "central" else await _produtos_do_mercadinho(a["mercadinho_id"])
+
+
+async def _saldo_local(a: dict, codigo: str) -> int:
+    if _local(a) == "central":
+        return await _saldo(codigo)
+    p = (await _produtos_do_mercadinho(a["mercadinho_id"])).get(codigo)
+    return p["saldo"] if p else 0
+
+
+async def abatimentos(mercadinho_id: str) -> dict[str, int]:
+    """{item do levantamento: unidades achadas em ocorrências} para os levantamentos do mercadinho.
+
+    Soma o que foi levado sem pagar nas ocorrências do mercadinho (orçamento não cancelado) e abate da falta
+    de cada produto, começando pelo levantamento mais recente."""
+    db = get_db()
+    ocorrencias = [o["_id"] async for o in db.ocorrencias.find({"mercadinho_id": mercadinho_id}, {"_id": 1})]
+    if not ocorrencias:
+        return {}
+    achados: dict[str, int] = {}
+    async for o in db.orcamentos.find({"ocorrencia_id": {"$in": ocorrencias}, "situacao": {"$ne": "cancelado"}}):
+        for i in o.get("itens", []):
+            if i.get("tipo") != "pago":
+                achados[i["produto_codigo"]] = achados.get(i["produto_codigo"], 0) + (i.get("quantidade") or 0)
+    if not achados:
+        return {}
+    res: dict[str, int] = {}
+    async for lev in db.acertos.find({"local": "mercadinho", "mercadinho_id": mercadinho_id,
+                                      "situacao": {"$in": ["aberto", "fechando", "fechado"]}}).sort("criado_em", -1):
+        async for i in db.acerto_itens.find({"acerto_id": lev["_id"], "diferenca": {"$lt": 0},
+                                             "produto_codigo": {"$in": list(achados)}}):
+            resta = achados[i["produto_codigo"]]
+            if resta > 0:
+                usado = min(resta, -i["diferenca"])
+                res[i["_id"]] = usado
+                achados[i["produto_codigo"]] = resta - usado
+    return res
+
+
 def aba_de(diferenca: int | None) -> str:
     if diferenca is None or diferenca == 0:
         return "todos"
@@ -85,56 +182,79 @@ def aba_de(diferenca: int | None) -> str:
 
 
 async def montar(a: dict) -> dict:
-    """Todos os produtos do central com a aba de cada um. Aberto: inclui os ainda não mexidos (quantidade começa
-    no saldo). Fechado/cancelado: só os que foram salvos."""
+    """Todos os produtos do local com a aba de cada um. Aberto: inclui os ainda não mexidos (quantidade começa
+    no saldo). Fechado/cancelado: só os que foram salvos. No mercadinho, a falta mostra o que já foi achado em
+    ocorrências."""
     db = get_db()
+    achados = await abatimentos(a["mercadinho_id"]) if _local(a) == "mercadinho" else {}
     salvos = [saida(i) async for i in db.acerto_itens.find({"acerto_id": a["_id"]})]
     por_codigo = {i["produto_codigo"]: i for i in salvos}
     produtos: list[dict] = []
     for i in salvos:
-        produtos.append({**i, "saldo": i["saldo_ao_salvar"], "salvo": True, "aba": aba_de(i["diferenca"])})
+        d = {**i, "saldo": i["saldo_ao_salvar"], "salvo": True, "aba": aba_de(i["diferenca"])}
+        if d["aba"] == "menor":
+            d["achado_ocorrencia"] = achados.get(i["id"], 0)
+            d["quebra_restante"] = -i["diferenca"] - d["achado_ocorrencia"]
+        produtos.append(d)
     if a["situacao"] == "aberto":
-        for c, p in (await _produtos_do_central()).items():
+        for c, p in (await _produtos_do_local(a)).items():
             if c not in por_codigo:
                 produtos.append({**p, "quantidade": p["saldo"], "diferenca": 0, "salvo": False, "aba": "todos"})
     produtos.sort(key=lambda p: (p.get("produto_nome") or "").lower())
     menor = [p for p in produtos if p["aba"] == "menor"]
     maior = [p for p in produtos if p["aba"] == "maior"]
-    anterior = await db.acertos.find_one({"situacao": "fechado", "_id": {"$ne": a["_id"]},
+    anterior = await db.acertos.find_one({**_filtro_local(a), "situacao": "fechado", "_id": {"$ne": a["_id"]},
                                           "fechado_em": {"$lt": a.get("criado_em")}}, sort=[("fechado_em", -1)])
     return {
-        "acerto": saida(dict(a)), "produtos": produtos,
+        "acerto": saida(dict(a)) | {"local": _local(a), "local_nome": nome_local(a)}, "produtos": produtos,
         "ultima_contagem": anterior["fechado_em"] if anterior else None,
         "resumo": {
             "salvos": len(salvos), "todos": len(produtos) - len(menor) - len(maior),
             "menor": len(menor), "maior": len(maior),
             "para_menos": -sum(p["diferenca"] for p in menor), "para_mais": sum(p["diferenca"] for p in maior),
+            "achado_ocorrencia": sum(p.get("achado_ocorrencia", 0) for p in menor),
         },
     }
 
 
 @router.get("")
 async def listar(_: dict = Depends(pode)):
-    """O levantamento aberto (se houver), os últimos concluídos e a data da última contagem."""
+    """Os locais (Estoque central e mercadinhos ativos), cada um com o levantamento aberto e a data da última
+    contagem, e os últimos concluídos."""
     db = get_db()
-    aberto = await db.acertos.find_one({"situacao": {"$in": ["aberto", "fechando"]}})
-    fechados = [saida(a) async for a in db.acertos.find({"situacao": "fechado"}).sort("fechado_em", -1).limit(20)]
-    return {"aberto": saida(aberto) if aberto else None, "fechados": fechados,
-            "ultima_contagem": fechados[0]["fechado_em"] if fechados else None}
+    locais = [{"local": "central", "mercadinho_id": None, "nome": LOCAL_CENTRAL}]
+    async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1):
+        locais.append({"local": "mercadinho", "mercadinho_id": m["_id"], "nome": m["nome"]})
+    for l in locais:
+        f = _filtro_local(l)
+        aberto = await db.acertos.find_one({**f, "situacao": {"$in": ABERTOS}})
+        ultimo = await db.acertos.find_one({**f, "situacao": "fechado"}, sort=[("fechado_em", -1)])
+        l["aberto"] = saida(aberto) if aberto else None
+        l["ultima_contagem"] = ultimo["fechado_em"] if ultimo else None
+    fechados = [saida(a) | {"local_nome": nome_local(a)}
+                async for a in db.acertos.find({"situacao": "fechado"}).sort("fechado_em", -1).limit(20)]
+    return {"locais": locais, "fechados": fechados}
 
 
 @router.post("", status_code=201)
-async def criar(usuario: dict = Depends(pode)):
+async def criar(dados: NovoLevantamento | None = None, usuario: dict = Depends(pode)):
     db = get_db()
-    if await db.acertos.find_one({"situacao": {"$in": ["aberto", "fechando"]}}):
-        raise HTTPException(409, "Já existe um levantamento aberto. Continue o que está aberto ou cancele-o.")
+    dados = dados or NovoLevantamento()
+    doc = {"local": dados.local, "mercadinho_id": None, "mercadinho_nome": None}
+    if dados.local == "mercadinho":
+        m = await db.mercadinhos.find_one({"_id": dados.mercadinho_id, "ativo": True}) if dados.mercadinho_id else None
+        if not m:
+            raise HTTPException(422, "Escolha um mercadinho ativo.")
+        doc.update(mercadinho_id=m["_id"], mercadinho_nome=m["nome"])
+    if await db.acertos.find_one({**_filtro_local(doc), "situacao": {"$in": ABERTOS}}):
+        raise HTTPException(409, f"Já existe um levantamento aberto em {nome_local(doc)}. Continue o que está aberto ou cancele-o.")
     ultimo = await db.acertos.find_one({}, sort=[("numero", -1)])
     a = marca_teste({
-        "_id": str(uuid.uuid4()), "numero": (ultimo or {}).get("numero", 0) + 1, "situacao": "aberto",
+        **doc, "_id": str(uuid.uuid4()), "numero": (ultimo or {}).get("numero", 0) + 1, "situacao": "aberto",
         "criado_em": datetime.now(timezone.utc), "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"],
     })
     await db.acertos.insert_one(a)
-    await registrar("acerto_aberto", usuario, "acerto", a["_id"], {"numero": a["numero"]})
+    await registrar("acerto_aberto", usuario, "acerto", a["_id"], {"numero": a["numero"], "local": nome_local(a)})
     return await montar(a)
 
 
@@ -146,7 +266,7 @@ async def ver(aid: str, _: dict = Depends(pode)):
 @router.get("/{aid}/buscar")
 async def buscar(aid: str, busca: str, _: dict = Depends(pode)):
     """Acha um produto do cadastro geral para incluir no levantamento (por nome, código ou código de barras)."""
-    await _acerto(aid, aberto=True)
+    a = await _acerto(aid, aberto=True)
     termo = busca.strip()
     if len(termo) < 2:
         return []
@@ -155,31 +275,28 @@ async def buscar(aid: str, busca: str, _: dict = Depends(pode)):
     res = []
     async for p in db.produtos.find({"$or": [{"nome": rx}, {"codigo": rx}, {"codigo_barras": rx}]}).sort("nome", 1).limit(20):
         res.append({"produto_codigo": p["codigo"], "produto_nome": p.get("nome"),
-                    "codigo_barras": p.get("codigo_barras"), "saldo": await _saldo(p["codigo"])})
+                    "codigo_barras": p.get("codigo_barras"), "saldo": await _saldo_local(a, p["codigo"])})
     return res
 
 
 @router.put("/{aid}/itens")
 async def salvar_itens(aid: str, dados: ItensAcerto, usuario: dict = Depends(pode)):
     """Salva de uma vez as quantidades mexidas na tela (é chamado ao sair). O saldo ainda não muda."""
-    await _acerto(aid, aberto=True)
+    a = await _acerto(aid, aberto=True)
     db = get_db()
     agora = datetime.now(timezone.utc)
     ultimos = {i.produto_codigo.strip(): i.quantidade for i in dados.itens}  # se repetir, vale o último
+    do_local = await _produtos_do_local(a)
+    cadastro = {p["codigo"]: p async for p in db.produtos.find({"codigo": {"$in": list(ultimos)}})}
+    faltando = [c for c in ultimos if c not in do_local and c not in cadastro]
+    if faltando:  # valida tudo antes de gravar
+        raise HTTPException(422, f"Produto {', '.join(faltando)} não encontrado.")
     for codigo, quantidade in ultimos.items():
-        produto = await db.produtos.find_one({"codigo": codigo})
-        lote = await db.lotes_central.find_one({"produto_codigo": codigo}, sort=[("quantidade", -1)])
-        central = await db.produtos_central.find_one({"produto_codigo": codigo})
-        if not (produto or lote or central):
-            raise HTTPException(422, f"Produto {codigo} não encontrado.")
-    for codigo, quantidade in ultimos.items():
-        produto = await db.produtos.find_one({"codigo": codigo})
-        lote = await db.lotes_central.find_one({"produto_codigo": codigo}, sort=[("quantidade", -1)])
-        central = await db.produtos_central.find_one({"produto_codigo": codigo})
-        nome = (produto or {}).get("nome") or (lote or {}).get("produto_nome") or (central or {}).get("nome")
-        saldo = await _saldo(codigo)
+        local, produto = do_local.get(codigo) or {}, cadastro.get(codigo) or {}
+        saldo = local.get("saldo") or 0
         campos = {
-            "produto_nome": nome, "codigo_barras": (produto or {}).get("codigo_barras"),
+            "produto_nome": local.get("produto_nome") or produto.get("nome"),
+            "codigo_barras": local.get("codigo_barras") or produto.get("codigo_barras"),
             "saldo_ao_salvar": saldo, "quantidade": quantidade, "diferenca": quantidade - saldo,
             "conferido_por_id": usuario["_id"], "conferido_por_nome": usuario["nome"], "conferido_em": agora,
         }
@@ -211,12 +328,24 @@ async def _custo(codigo: str) -> float:
 
 @router.post("/{aid}/fechar")
 async def fechar(aid: str, usuario: dict = Depends(pode)):
-    """Aplica no saldo do central a diferença de cada produto conferido."""
+    """Conclui o levantamento. No central, aplica no saldo a diferença de cada produto salvo; no mercadinho só
+    registra (o ajuste do estoque dele é feito no TouchPay)."""
     a = await _acerto(aid, aberto=True)
     db = get_db()
     itens = [i async for i in db.acerto_itens.find({"acerto_id": aid})]
     if not itens:
         raise HTTPException(422, "Mexa em pelo menos um produto antes de concluir o levantamento.")
+    if _local(a) == "mercadinho":
+        menos = -sum(i["diferenca"] for i in itens if i["diferenca"] < 0)
+        mais = sum(i["diferenca"] for i in itens if i["diferenca"] > 0)
+        r = await db.acertos.update_one({"_id": aid, "situacao": "aberto"}, {"$set": {
+            "situacao": "fechado", "fechado_em": datetime.now(timezone.utc), "fechado_por_id": usuario["_id"],
+            "fechado_por_nome": usuario["nome"], "ajustes": 0, "unidades_para_mais": mais, "unidades_para_menos": menos}})
+        if not r.modified_count:
+            raise HTTPException(409, "Este levantamento já está sendo concluído.")
+        await registrar("acerto_fechado", usuario, "acerto", aid, {"numero": a["numero"], "local": nome_local(a),
+                                                                  "conferidos": len(itens), "para_mais": mais, "para_menos": menos})
+        return await montar(await _acerto(aid))
     r = await db.acertos.update_one({"_id": aid, "situacao": "aberto"}, {"$set": {"situacao": "fechando"}})
     if not r.modified_count:
         raise HTTPException(409, "Este levantamento já está sendo concluído.")

@@ -3,9 +3,10 @@ import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { dataHora } from '../formatos'
 
-// Levantamento de quebras do estoque central (antes "Acerto de estoque").
+// Levantamento de quebras (antes "Acerto de estoque"): escolhe o local (um mercadinho ou o Estoque central).
 // A quantidade já abre editável, com − e +. Ao mudar, o produto vai para a aba Menor ou Maior.
 // O que foi mexido é salvo ao sair da tela (botão Voltar, trocar de tela, fechar ou esconder o app).
+// No mercadinho, a falta mostra o que já foi achado nas ocorrências do mesmo mercadinho.
 
 const sinal = (n) => (n > 0 ? `+${n}` : String(n))
 const abaDe = (dif) => (!dif ? 'todos' : dif < 0 ? 'menor' : 'maior')
@@ -30,28 +31,43 @@ function Cabecalho({ ultima }) {
 
 function Inicio({ abrir, setErro }) {
   const [dados, setDados] = useState(null)
+  const [escolha, setEscolha] = useState('')
   useEffect(() => { api('/acertos').then(setDados).catch((e) => setErro(e.message)) }, [setErro])
+
+  if (!dados) return <p>Carregando…</p>
+  const chave = (l) => l.mercadinho_id || 'central'
+  const local = dados.locais.find((l) => chave(l) === escolha)
 
   async function novo() {
     setErro('')
-    try { abrir((await api('/acertos', { metodo: 'POST' })).acerto.id) } catch (err) { setErro(err.message) }
+    const corpo = local.local === 'central' ? { local: 'central' } : { local: 'mercadinho', mercadinho_id: local.mercadinho_id }
+    try { abrir((await api('/acertos', { metodo: 'POST', corpo })).acerto.id) } catch (err) { setErro(err.message) }
   }
 
-  if (!dados) return <p>Carregando…</p>
   return (
     <>
       <div className="cartao">
-        <h3>Estoque central</h3>
-        <Cabecalho ultima={dados.ultima_contagem} />
-        {dados.aberto ? (
-          <div className="item" data-testid="levantamento-aberto">
-            <span><strong>Levantamento nº {dados.aberto.numero}</strong> <span className="sutil">· aberto em {dataHora(dados.aberto.criado_em)} · {dados.aberto.criado_por_nome}</span></span>
-            <button onClick={() => abrir(dados.aberto.id)}>Continuar</button>
-          </div>
-        ) : (
+        <label htmlFor="local">Onde vai contar?</label>
+        <select id="local" value={escolha} onChange={(e) => setEscolha(e.target.value)}>
+          <option value="">Escolha o mercadinho ou o Estoque central</option>
+          {dados.locais.map((l) => <option key={chave(l)} value={chave(l)}>{l.nome}{l.aberto ? ' (em andamento)' : ''}</option>)}
+        </select>
+        {local && (
           <>
-            <button onClick={novo}>Novo levantamento</button>
-            <p className="sutil">Abre a lista de produtos do estoque central. O saldo só muda quando você concluir o levantamento.</p>
+            <Cabecalho ultima={local.ultima_contagem} />
+            {local.aberto ? (
+              <div className="item" data-testid="levantamento-aberto">
+                <span><strong>Levantamento nº {local.aberto.numero}</strong> <span className="sutil">· aberto em {dataHora(local.aberto.criado_em)} · {local.aberto.criado_por_nome}</span></span>
+                <button onClick={() => abrir(local.aberto.id)}>Continuar</button>
+              </div>
+            ) : (
+              <>
+                <button onClick={novo}>Novo levantamento</button>
+                <p className="sutil">{local.local === 'central'
+                  ? 'Abre a lista de produtos do estoque central. O saldo só muda quando você concluir o levantamento.'
+                  : 'Abre a lista de produtos do mercadinho, com a quantidade do último picklist. Aqui o levantamento só registra: o estoque do mercadinho é ajustado no TouchPay.'}</p>
+              </>
+            )}
           </>
         )}
       </div>
@@ -61,7 +77,7 @@ function Inicio({ abrir, setErro }) {
           <ul className="lista">
             {dados.fechados.map((a) => (
               <li key={a.id} className="item">
-                <span>Levantamento nº {a.numero} <span className="sutil">· {dataHora(a.fechado_em)} · {a.fechado_por_nome} · Menor −{a.unidades_para_menos || 0} / Maior +{a.unidades_para_mais || 0} un</span></span>
+                <span>Levantamento nº {a.numero} · {a.local_nome} <span className="sutil">· {dataHora(a.fechado_em)} · {a.fechado_por_nome} · Menor −{a.unidades_para_menos || 0} / Maior +{a.unidades_para_mais || 0} un</span></span>
                 <button className="secundario" onClick={() => abrir(a.id)}>Ver</button>
               </li>
             ))}
@@ -104,6 +120,9 @@ function Linha({ p, quantidade, mudar, aberto }) {
         </div>
       ) : (
         <p>Contado: <strong>{quantidade} un</strong>{dif !== 0 ? ` (${sinal(dif)})` : ''}{p.aplicado !== undefined && p.aplicado !== p.diferenca ? ` · aplicado ${sinal(p.aplicado)}` : ''}</p>
+      )}
+      {p.achado_ocorrencia > 0 && (
+        <p className="sutil" data-testid="achado">Achado em ocorrência: {p.achado_ocorrencia} un · Quebra que falta achar: <strong>{p.quebra_restante} un</strong></p>
       )}
       {p.salvo && p.conferido_por_nome && <p className="sutil">Salvo por {p.conferido_por_nome} em {dataHora(p.conferido_em)}</p>}
     </li>
@@ -182,7 +201,7 @@ function Levantamento({ id, sair, setErro, setOk }) {
         await salvar()
         const r = await api(`/acertos/${id}/fechar`, { metodo: 'POST' })
         setMudancas({}); setDados(r); setConfirmar(null)
-        setOk(`Levantamento concluído. Saldo do central ajustado em ${r.acerto.ajustes} produto(s).`)
+        setOk(r.acerto.local === 'central' ? `Levantamento concluído. Saldo do central ajustado em ${r.acerto.ajustes} produto(s).` : 'Levantamento concluído.')
       } else {
         pendentes.current = {}
         await api(`/acertos/${id}/cancelar`, { metodo: 'POST' })
@@ -198,15 +217,16 @@ function Levantamento({ id, sair, setErro, setOk }) {
     <>
       <div className="cartao">
         <div className="item">
-          <h3>Levantamento nº {a.numero} · Estoque central</h3>
+          <h3>Levantamento nº {a.numero} · {a.local_nome}</h3>
           <button className="secundario" onClick={voltar}>Voltar</button>
         </div>
         <Cabecalho ultima={dados.ultima_contagem} />
         <p className="sutil">
-          {aberto ? `Aberto em ${dataHora(a.criado_em)} por ${a.criado_por_nome}. O que você mexer é salvo ao sair da tela. O saldo só muda ao concluir.`
+          {aberto ? `Aberto em ${dataHora(a.criado_em)} por ${a.criado_por_nome}. O que você mexer é salvo ao sair da tela.${a.local === 'central' ? ' O saldo só muda ao concluir.' : ''}`
             : a.situacao === 'fechado' ? `Concluído em ${dataHora(a.fechado_em)} por ${a.fechado_por_nome}.` : 'Cancelado.'}
         </p>
         <p>Menor: <strong>−{unidades('menor')} un</strong> · Maior: <strong>+{unidades('maior')} un</strong>
+          {dados.resumo.achado_ocorrencia > 0 && <> · Achado em ocorrências: <strong>{dados.resumo.achado_ocorrencia} un</strong></>}
           {aberto && naoSalvos > 0 && <span className="sutil"> · {naoSalvos} produto(s) a salvar ao sair</span>}</p>
       </div>
 
@@ -240,9 +260,11 @@ function Levantamento({ id, sair, setErro, setOk }) {
         <div className="cartao">
           {confirmar === 'fechar' ? (
             <>
-              <p>Concluir ajusta o saldo do central: Menor −{unidades('menor')} un e Maior +{unidades('maior')} un. Os produtos sem diferença não mudam.</p>
+              {a.local === 'central'
+                ? <p>Concluir ajusta o saldo do central: Menor −{unidades('menor')} un e Maior +{unidades('maior')} un. Os produtos sem diferença não mudam.</p>
+                : <p>Concluir fecha a contagem de {a.local_nome}: Menor −{unidades('menor')} un e Maior +{unidades('maior')} un. As faltas continuam sendo abatidas pelas ocorrências.</p>}
               <div className="acoes">
-                <button onClick={() => concluir('fechar')}>Sim, concluir e ajustar o saldo</button>
+                <button onClick={() => concluir('fechar')}>{a.local === 'central' ? 'Sim, concluir e ajustar o saldo' : 'Sim, concluir'}</button>
                 <button className="secundario" onClick={() => setConfirmar(null)}>Voltar</button>
               </div>
             </>

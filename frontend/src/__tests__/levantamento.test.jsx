@@ -3,11 +3,20 @@ import userEvent from '@testing-library/user-event'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
 
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'acerto_estoque'] }
-const LEV = { id: 'a1', numero: 2, situacao: 'aberto', criado_em: '2026-12-03T10:00:00Z', criado_por_nome: 'Admin Teste' }
+const LEV = { id: 'a1', numero: 2, situacao: 'aberto', local: 'central', local_nome: 'Estoque central', criado_em: '2026-12-03T10:00:00Z', criado_por_nome: 'Admin Teste' }
 const COCA = { produto_codigo: '1001', produto_nome: 'TESTE Coca', codigo_barras: '789', saldo: 20, quantidade: 20, diferenca: 0, salvo: false, aba: 'todos' }
 const BACON = { produto_codigo: '2001', produto_nome: 'TESTE Pipoca Bacon', codigo_barras: null, saldo: 4, quantidade: 4, diferenca: 0, salvo: false, aba: 'todos' }
-const resumo = { salvos: 0, todos: 2, menor: 0, maior: 0, para_menos: 0, para_mais: 0 }
+const resumo = { salvos: 0, todos: 2, menor: 0, maior: 0, para_menos: 0, para_mais: 0, achado_ocorrencia: 0 }
 const ESTADO = { acerto: LEV, produtos: [COCA, BACON], ultima_contagem: '2026-11-30T15:30:00Z', resumo }
+const locais = ({ central = null, p = null, ultima = null } = {}) => ({
+  locais: [{ local: 'central', mercadinho_id: null, nome: 'Estoque central', aberto: central, ultima_contagem: ultima },
+    { local: 'mercadinho', mercadinho_id: 'P', nome: 'Mercadinho P', aberto: p, ultima_contagem: null }],
+  fechados: [],
+})
+
+async function escolher(nome) {
+  await userEvent.selectOptions(await screen.findByLabelText('Onde vai contar?'), screen.getByRole('option', { name: new RegExp(`^${nome}`) }))
+}
 
 test('sem permissão: acesso negado', async () => {
   simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
@@ -16,24 +25,27 @@ test('sem permissão: acesso negado', async () => {
 })
 
 test('menu mostra Levantamento de quebras e o endereço antigo do Acerto leva para ele', async () => {
-  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /acertos': () => [200, { aberto: null, fechados: [], ultima_contagem: null }] })
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /acertos': () => [200, locais()] })
   renderizar('/acerto-estoque', { logadoComo: U })
   expect(await screen.findByRole('heading', { name: 'Levantamento de quebras' })).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Levantamento de quebras' })).toBeInTheDocument()
   expect(screen.queryByText('Acerto de estoque')).not.toBeInTheDocument()
+  await escolher('Estoque central')
   expect(screen.getByTestId('cabecalho-datas')).toHaveTextContent('Última contagem: nenhuma ainda')
 })
 
 test('quantidade editável com − e +, produto muda de aba e tudo é salvo de uma vez ao voltar', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
-    'GET /acertos': () => [200, { aberto: null, fechados: [], ultima_contagem: '2026-11-30T15:30:00Z' }],
+    'GET /acertos': () => [200, locais({ ultima: '2026-11-30T15:30:00Z' })],
     'POST /acertos': () => [201, ESTADO],
     'GET /acertos/a1': () => [200, ESTADO],
     'PUT /acertos/a1/itens': () => [200, ESTADO],
   })
   renderizar('/levantamento-quebras', { logadoComo: U })
+  await escolher('Estoque central')
   await userEvent.click(await screen.findByRole('button', { name: 'Novo levantamento' }))
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ local: 'central' })
   expect(await screen.findByRole('tab', { name: 'Todos os produtos (2)' })).toHaveAttribute('aria-selected', 'true')
   const cab = screen.getByTestId('cabecalho-datas')
   expect(cab).toHaveTextContent(`Última contagem: ${new Date('2026-11-30T15:30:00Z').toLocaleString('pt-BR')}`)
@@ -68,17 +80,18 @@ test('quantidade editável com − e +, produto muda de aba e tudo é salvo de u
   const puts = chamadas.filter((c) => c.metodo === 'PUT')
   expect(puts).toHaveLength(1)
   expect(puts[0].corpo).toEqual({ itens: [{ produto_codigo: '1001', quantidade: 17 }, { produto_codigo: '2001', quantidade: 6 }] })
-  expect(await screen.findByRole('button', { name: 'Novo levantamento' })).toBeInTheDocument()
+  expect(await screen.findByLabelText('Onde vai contar?')).toBeInTheDocument()
 })
 
 test('trocar de tela também salva o que foi mexido', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
-    'GET /acertos': () => [200, { aberto: LEV, fechados: [], ultima_contagem: null }],
+    'GET /acertos': () => [200, locais({ central: LEV })],
     'GET /acertos/a1': () => [200, ESTADO],
     'PUT /acertos/a1/itens': () => [200, ESTADO],
   })
   renderizar('/levantamento-quebras', { logadoComo: U })
+  await escolher('Estoque central')
   await userEvent.click(await screen.findByRole('button', { name: 'Continuar' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Aumentar TESTE Pipoca Bacon' }))
   expect(screen.getByRole('tab', { name: 'Maior (1)' })).toBeInTheDocument()
@@ -92,12 +105,13 @@ test('concluir salva o pendente e depois ajusta o saldo', async () => {
     produtos: [{ ...COCA, quantidade: 19, diferenca: -1, salvo: true, aba: 'menor' }] }
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
-    'GET /acertos': () => [200, { aberto: LEV, fechados: [], ultima_contagem: null }],
+    'GET /acertos': () => [200, locais({ central: LEV })],
     'GET /acertos/a1': () => [200, ESTADO],
     'PUT /acertos/a1/itens': () => [200, ESTADO],
     'POST /acertos/a1/fechar': () => [200, fechado],
   })
   renderizar('/levantamento-quebras', { logadoComo: U })
+  await escolher('Estoque central')
   await userEvent.click(await screen.findByRole('button', { name: 'Continuar' }))
   const concluir = await screen.findByRole('button', { name: 'Concluir levantamento' })
   expect(concluir).toBeDisabled()
@@ -110,4 +124,32 @@ test('concluir salva o pendente e depois ajusta o saldo', async () => {
   expect(ordem).toEqual(['PUT /acertos/a1/itens', 'POST /acertos/a1/fechar'])
   await userEvent.click(screen.getByRole('tab', { name: 'Menor (1)' }))
   expect(screen.getByTestId('item-menor')).toHaveTextContent('Contado: 19 un (-1)')
+})
+
+test('mercadinho: escolhe o local, mostra o que foi achado em ocorrência e concluir não mexe no saldo', async () => {
+  const levP = { ...LEV, id: 'm1', local: 'mercadinho', local_nome: 'Mercadinho P', mercadinho_id: 'P' }
+  const coca = { ...COCA, saldo: 10, quantidade: 7, diferenca: -3, salvo: true, aba: 'menor', achado_ocorrencia: 2, quebra_restante: 1,
+    conferido_por_nome: 'Ana', conferido_em: '2026-12-03T10:05:00Z' }
+  const estado = { acerto: levP, produtos: [coca, { ...BACON, saldo: 8, quantidade: 8 }], ultima_contagem: null,
+    resumo: { ...resumo, salvos: 1, todos: 1, menor: 1, para_menos: 3, achado_ocorrencia: 2 } }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /acertos': () => [200, locais()],
+    'POST /acertos': () => [201, estado],
+    'GET /acertos/m1': () => [200, estado],
+    'POST /acertos/m1/fechar': () => [200, { ...estado, acerto: { ...levP, situacao: 'fechado', fechado_em: '2026-12-03T11:00:00Z', fechado_por_nome: 'Ana' } }],
+  })
+  renderizar('/levantamento-quebras', { logadoComo: U })
+  await escolher('Mercadinho P')
+  expect(screen.getByText(/só registra: o estoque do mercadinho é ajustado no TouchPay/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Novo levantamento' }))
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ local: 'mercadinho', mercadinho_id: 'P' })
+  expect(await screen.findByRole('heading', { name: 'Levantamento nº 2 · Mercadinho P' })).toBeInTheDocument()
+  expect(screen.getByText(/Achado em ocorrências:/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('tab', { name: 'Menor (1)' }))
+  expect(screen.getByTestId('achado')).toHaveTextContent('Achado em ocorrência: 2 un · Quebra que falta achar: 1 un')
+  await userEvent.click(screen.getByRole('button', { name: 'Concluir levantamento' }))
+  expect(screen.getByText(/As faltas continuam sendo abatidas pelas ocorrências/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Sim, concluir' }))
+  expect(await screen.findByText('Levantamento concluído.')).toBeInTheDocument()
 })

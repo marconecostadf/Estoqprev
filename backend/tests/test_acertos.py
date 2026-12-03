@@ -54,7 +54,8 @@ async def test_abas_salvar_varios_e_saldo_so_muda_ao_concluir(client, admin, bas
     # ao sair da tela, salva tudo de uma vez
     res = await salvar_varios(client, admin, aid, {"1001": 17, "2001": 6, "2002": 5})
     assert abas(res) == {"1001": ("menor", 17, 20), "2001": ("maior", 6, 4), "2002": ("maior", 5, 0)}
-    assert res["resumo"] == {"salvos": 3, "todos": 0, "menor": 1, "maior": 2, "para_menos": 3, "para_mais": 7}
+    assert res["resumo"] == {"salvos": 3, "todos": 0, "menor": 1, "maior": 2, "para_menos": 3, "para_mais": 7,
+                             "achado_ocorrencia": 0}
     coca = next(p for p in res["produtos"] if p["produto_codigo"] == "1001")
     assert coca["diferenca"] == -3 and coca["conferido_por_nome"] == "Admin Teste" and coca["salvo"] is True
     assert (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 20  # nada mudou ainda
@@ -83,9 +84,10 @@ async def test_abas_salvar_varios_e_saldo_so_muda_ao_concluir(client, admin, bas
     r = await client.put(f"/api/acertos/{aid}/itens", headers=admin, json={"itens": [{"produto_codigo": "1001", "quantidade": 1}]})
     assert r.status_code == 409
     lista = (await client.get("/api/acertos", headers=admin)).json()
-    assert lista["ultima_contagem"] == lista["fechados"][0]["fechado_em"]
+    central = lista["locais"][0]
+    assert central["nome"] == "Estoque central" and central["ultima_contagem"] == lista["fechados"][0]["fechado_em"]
     prox = await novo(client, admin)
-    assert prox["ultima_contagem"] == lista["ultima_contagem"] and prox["acerto"]["numero"] == a["numero"] + 1
+    assert prox["ultima_contagem"] == central["ultima_contagem"] and prox["acerto"]["numero"] == a["numero"] + 1
     assert await db.conferencia_itens.count_documents({}) == 0
     acoes = {x["acao"] async for x in db.auditoria.find({})}
     assert {"acerto_aberto", "acerto_fechado"} <= acoes
@@ -113,7 +115,7 @@ async def test_diferenca_conta_do_saldo_ao_salvar(client, admin, base, db):
 async def test_um_aberto_por_vez_buscar_cancelar_e_permissao(client, admin, base, criar_funcionario, db):
     aid = (await novo(client, admin))["acerto"]["id"]
     assert (await client.post("/api/acertos", headers=admin)).status_code == 409
-    assert (await client.get("/api/acertos", headers=admin)).json()["aberto"]["id"] == aid
+    assert (await client.get("/api/acertos", headers=admin)).json()["locais"][0]["aberto"]["id"] == aid
     assert (await client.post(f"/api/acertos/{aid}/fechar", headers=admin)).status_code == 422  # nada salvo
     achados = (await client.get(f"/api/acertos/{aid}/buscar?busca=Água", headers=admin)).json()
     assert [p["produto_codigo"] for p in achados] == ["3001"] and achados[0]["saldo"] == 0
@@ -123,7 +125,7 @@ async def test_um_aberto_por_vez_buscar_cancelar_e_permissao(client, admin, base
                              json={"itens": [{"produto_codigo": "1001", "quantidade": -1}]})).status_code == 422
     assert (await client.post(f"/api/acertos/{aid}/cancelar", headers=admin)).status_code == 200
     assert await db.lotes_central.count_documents({"produto_codigo": "3001"}) == 0
-    assert (await client.get("/api/acertos", headers=admin)).json()["aberto"] is None
+    assert (await client.get("/api/acertos", headers=admin)).json()["locais"][0]["aberto"] is None
     await novo(client, admin)  # depois de cancelar pode abrir outro
 
     _, h = await criar_funcionario("operador_central")
