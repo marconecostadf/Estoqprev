@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
 
@@ -78,7 +78,6 @@ test('nova entrada: busca o produto, sugere o custo e registra', async () => {
   renderizar('/estoque-central', { logadoComo: U })
   await userEvent.click(await screen.findByRole('tab', { name: 'Nova entrada' }))
   await userEvent.type(screen.getByLabelText('Produto'), 'coca')
-  await userEvent.click(screen.getByRole('button', { name: 'Procurar' }))
   await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
   const form = screen.getByRole('form', { name: 'Nova entrada' })
   expect(within(form).getByLabelText(/Custo de compra/)).toHaveValue('9,59')
@@ -92,12 +91,53 @@ test('nova entrada: busca o produto, sugere o custo e registra', async () => {
     produto_codigo: '1001', quantidade: 12, custo_unitario: 9.59, motivo: 'Saldo inicial', validade: '2027-03-10' })
 })
 
+test('pesquisa dinâmica: o saldo filtra a cada letra digitada, sem botão Buscar', async () => {
+  const chamadas = backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await screen.findByRole('button', { name: /TESTE Coca/ })
+  expect(screen.queryByRole('button', { name: 'Buscar' })).not.toBeInTheDocument()
+  await userEvent.type(screen.getByLabelText('Buscar produto'), 'co')
+  await waitFor(() => expect(chamadas.some((c) => c.caminho === '/central/saldo?busca=co')).toBe(true))
+  // janela com até 5 produtos; escolher abre o produto
+  const janela = await screen.findByRole('listbox', { name: 'Produtos encontrados' })
+  expect(within(janela).getAllByRole('option').length).toBeLessThanOrEqual(5)
+  await userEvent.click(within(janela).getByRole('button', { name: /TESTE Coca/ }))
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Buscar produto')).toHaveValue('1001')
+  expect(screen.getByRole('button', { name: /TESTE Coca/ })).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('nova entrada: janela mostra no máximo 5 produtos', async () => {
+  const muitos = Array.from({ length: 8 }, (_, i) => ({ codigo: `10${i}`, nome: `TESTE Produto ${i}`, preco_venda: 1, custo_sugerido: 0.6 }))
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /central/saldo': () => [200, { produtos: [], total_unidades: 0, valor_total: 0, prazo_alerta_dias: 30 }],
+    'GET /central/produtos': () => [200, muitos],
+  })
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Nova entrada' }))
+  await userEvent.type(screen.getByLabelText('Produto'), 'tes')
+  const janela = await screen.findByRole('listbox', { name: 'Produtos encontrados' })
+  expect(within(janela).getAllByRole('option')).toHaveLength(5)
+})
+
+test('nova entrada e ajuste sem motivo', async () => {
+  const chamadas = backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  await userEvent.click(screen.getAllByRole('button', { name: 'Ajustar' })[2])
+  const form = screen.getByRole('form', { name: 'Ajuste de lote' })
+  await userEvent.type(within(form).getByLabelText('Quantidade que ficou no lote (0 zera o lote)'), '7')
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Ajuste registrado: -3 unidade(s)')
+  expect(chamadas.find((c) => c.caminho === '/central/ajustes').corpo).toEqual({ lote_id: 'l3', quantidade_final: 7, motivo: '' })
+})
+
 test('nova entrada exige validade ou "sem validade" e aceita produto sem validade', async () => {
   const chamadas = backend()
   renderizar('/estoque-central', { logadoComo: U })
   await userEvent.click(await screen.findByRole('tab', { name: 'Nova entrada' }))
   await userEvent.type(screen.getByLabelText('Produto'), 'coca')
-  await userEvent.click(screen.getByRole('button', { name: 'Procurar' }))
   await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
   const form = screen.getByRole('form', { name: 'Nova entrada' })
   await userEvent.type(within(form).getByLabelText(/Quantidade/), '5')

@@ -67,12 +67,12 @@ class Entrada(BaseModel):
     quantidade: int = Field(gt=0)
     validade: date | None = None
     custo_unitario: float = Field(gt=0)
-    motivo: str
+    motivo: str | None = None
 
 
 class NovaValidade(BaseModel):
     validade: date | None = None  # None = produto passa a ficar sem validade
-    motivo: str
+    motivo: str | None = None
     conferido_sem_vencidos: bool = False
 
 
@@ -86,14 +86,12 @@ class Ajuste(BaseModel):
     lote_id: str
     quantidade: int | None = None  # positivo aumenta, negativo diminui
     quantidade_final: int | None = Field(default=None, ge=0)  # 04/12/2026: quanto ficou no lote (0 zera)
-    motivo: str
+    motivo: str | None = None
 
 
-def _motivo(m: str) -> str:
-    m = (m or "").strip()
-    if not m:
-        raise HTTPException(422, "O motivo é obrigatório.")
-    return m
+def _motivo(m: str | None) -> str | None:
+    """Motivo opcional desde 04/12/2026 (pedido do Marcone); vazio vira None."""
+    return (m or "").strip() or None
 
 
 async def _produto(codigo: str) -> dict:
