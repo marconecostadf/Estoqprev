@@ -150,6 +150,21 @@ async def test_ajuste_nao_deixa_lote_negativo_e_exige_motivo(client, admin, prod
     assert (await db.lotes_central.find_one({}))["quantidade"] == 2
 
 
+async def test_ajuste_pela_quantidade_que_ficou_aceita_zero(client, admin, produtos, db):
+    """04/12/2026: a tela informa quanto ficou no lote; 0 zera o lote."""
+    lote = (await entrar(client, admin, qtd=10, validade=dia(60))).json()["lote"]
+    r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade_final": 12, "motivo": "Contagem"})
+    assert r.status_code == 201 and r.json()["lote"]["quantidade"] == 12 and r.json()["movimentacao"]["tipo"] == "ajuste_entrada"
+    r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade_final": 12, "motivo": "x"})
+    assert r.status_code == 422 and "já tem 12" in r.json()["detail"]
+    assert (await client.post("/api/central/ajustes", headers=admin,
+                              json={"lote_id": lote["id"], "quantidade_final": -1, "motivo": "x"})).status_code == 422
+    r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade_final": 0, "motivo": "Quebra"})
+    assert r.status_code == 201 and r.json()["lote"]["quantidade"] == 0
+    m = r.json()["movimentacao"]
+    assert m["tipo"] == "ajuste_saida" and m["quantidade"] == 12 and m["motivo"] == "Quebra"
+
+
 async def test_lote_zerado_some_do_saldo_e_nova_entrada_cria_lote_novo(client, admin, produtos, db):
     lote = (await entrar(client, admin, qtd=2, validade=dia(60))).json()["lote"]
     await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade": -2, "motivo": "Perda"})
