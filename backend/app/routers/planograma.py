@@ -311,6 +311,23 @@ async def produtos_central(_: dict = Depends(pode)):
              "marcado_exclusao": bool(d.get("marcado_exclusao")), "marcado_em": d.get("marcado_em")} for d in docs]
 
 
+@router.get("/mercadinhos")
+async def resumo_mercadinhos(_: dict = Depends(pode)):
+    """Quantos produtos cada mercadinho tem na sua lista e quando o planograma e a validade foram enviados."""
+    db = get_db()
+    contagem: dict[str, dict] = {}
+    async for c in db.produtos_mercadinho.aggregate([
+            {"$match": {"ativo": True}},
+            {"$group": {"_id": "$mercadinho_id", "produtos": {"$sum": 1},
+                        "com_validade": {"$sum": {"$cond": [{"$ifNull": ["$validade", False]}, 1, 0]}}}}]):
+        contagem[c["_id"]] = c
+    cur = db.mercadinhos.find({"ativo": True}, {"nome": 1, "ultimo_planograma_em": 1, "ultima_validade_planograma_em": 1})
+    return [{"id": m["_id"], "nome": m["nome"], "produtos": contagem.get(m["_id"], {}).get("produtos", 0),
+             "com_validade": contagem.get(m["_id"], {}).get("com_validade", 0),
+             "ultimo_planograma_em": m.get("ultimo_planograma_em"),
+             "ultima_validade_em": m.get("ultima_validade_planograma_em")} async for m in cur.sort("nome", 1)]
+
+
 @router.get("/mercadinho/{mercadinho_id}")
 async def lista_mercadinho(mercadinho_id: str, _: dict = Depends(pode)):
     cur = get_db().produtos_mercadinho.find({"mercadinho_id": mercadinho_id, "ativo": True}).sort("nome", 1)
