@@ -72,7 +72,8 @@ test('comprado com excedente pede validade e envia valor real', async () => {
   await userEvent.type(qtd, '20')
   expect(screen.getByTestId('excedente')).toHaveTextContent('6 un vão para o estoque central')
   await userEvent.type(screen.getByLabelText('Valor pago por unidade (R$)'), '8,50')
-  await userEvent.type(screen.getByLabelText('Validade'), '2027-01-30')
+  await userEvent.type(screen.getByLabelText('Validade'), '30012027')
+  expect(screen.getByLabelText('Validade')).toHaveValue('30/01/2027')
   await userEvent.click(screen.getByRole('button', { name: 'Confirmar comprado' }))
   expect(await screen.findByText(/20 un a R\$ 8,50 · 6 un para o central/)).toBeInTheDocument()
   expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({
@@ -189,7 +190,7 @@ test('filtra a lista pelo mercadinho escolhido', async () => {
   await userEvent.selectOptions(filtro, 'central')
   expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Pipoca')
   await userEvent.click(screen.getByRole('tab', { name: 'Comprados (0)' }))
-  expect(screen.getByText('Nenhum item nesta aba para o mercadinho escolhido.')).toBeInTheDocument()
+  expect(screen.getByText('Nenhum item nesta aba para os filtros escolhidos.')).toBeInTheDocument()
   await userEvent.selectOptions(filtro, '')
   expect(screen.getByRole('tab', { name: 'Todos (3)' })).toBeInTheDocument()
 })
@@ -214,4 +215,22 @@ test('com mercadinho no filtro mostra só a quantidade dele e o Peguei compra s�
   expect(chamadas.find((c) => c.metodo === 'POST').corpo).toMatchObject({ quantidade_comprada: 6, de: 'a_comprar', mercadinho_id: 'A' })
   await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), '')
   expect(screen.getAllByTestId('qtd-item').map((q) => q.textContent)).toContain('6 un')
+})
+
+test('filtra por categoria e mostra os produtos dela em ordem alfabética', async () => {
+  const mk = (id, nome, categoria, situacao = 'a_comprar') => ({ ...ITEM, id, produto_codigo: id, produto_nome: nome, categoria, situacao })
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /compras/lista': () => [200, { ...LISTA, itens: [
+    mk('1', 'TESTE Veja', 'Limpeza', 'indo_buscar'), mk('2', 'TESTE Coca', 'Bebidas'), mk('3', 'TESTE Água sanitária', 'Limpeza'),
+    mk('4', 'TESTE Detergente', 'Limpeza'), mk('5', 'TESTE Pipoca', null)] }] })
+  renderizar('/compras', { logadoComo: U })
+  expect(await screen.findAllByTestId('item-compra')).toHaveLength(5)
+  const filtro = screen.getByLabelText('Categoria')
+  expect(within(filtro).getAllByRole('option').map((o) => o.textContent)).toEqual(
+    ['Todas as categorias', 'Bebidas', 'Limpeza', 'Sem categoria'])
+  await userEvent.selectOptions(filtro, 'Limpeza')
+  expect(screen.getAllByTestId('item-compra').map((i) => within(i).getByText(/TESTE/).textContent))
+    .toEqual(['TESTE Água sanitária', 'TESTE Detergente', 'TESTE Veja'])
+  expect(screen.getByRole('tab', { name: 'Todos (3)' })).toBeInTheDocument()
+  await userEvent.selectOptions(filtro, 'Sem categoria')
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Pipoca')
 })
