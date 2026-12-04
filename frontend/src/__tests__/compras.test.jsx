@@ -169,3 +169,27 @@ test('"Não encontrado" vai para a aba própria e continua com "Vou buscar" e "P
   expect(screen.getByTestId('item-compra')).toHaveTextContent('Indo buscar por Ana Teste')
   expect(chamadas.filter((c) => c.metodo === 'POST').at(-1).corpo).toEqual({ de: 'nao_encontrado' })
 })
+
+test('filtra a lista pelo mercadinho escolhido', async () => {
+  const ITEM_B = { ...ITEM, id: 'i2', produto_codigo: '1002', produto_nome: 'TESTE Água',
+    destinos: [{ mercadinho_id: 'B', mercadinho_nome: 'Mercadinho B', quantidade: 5 }], quantidade: 5 }
+  const ITEM_C = { ...ITEM, id: 'i3', produto_codigo: '1003', produto_nome: 'TESTE Pipoca', destino: 'central', destinos: [], quantidade: 3 }
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /compras/lista': () => [200, { ...LISTA, itens: [ITEM, ITEM_B, ITEM_C] }] })
+  renderizar('/compras', { logadoComo: U })
+  expect(await screen.findAllByTestId('item-compra')).toHaveLength(3)
+  const filtro = screen.getByLabelText('Mercadinho')
+  expect(within(filtro).getAllByRole('option').map((o) => o.textContent)).toEqual(
+    ['Todos os mercadinhos', 'Mercadinho A', 'Mercadinho B', 'Mercadinho P', 'Estoque central'])
+  await userEvent.selectOptions(filtro, 'B')
+  expect(screen.getAllByTestId('item-compra')).toHaveLength(1)
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Água')
+  expect(screen.getByRole('tab', { name: 'Todos (1)' })).toBeInTheDocument()
+  await userEvent.selectOptions(filtro, 'A')
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Coca')
+  await userEvent.selectOptions(filtro, 'central')
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Pipoca')
+  await userEvent.click(screen.getByRole('tab', { name: 'Comprados (0)' }))
+  expect(screen.getByText('Nenhum item nesta aba para o mercadinho escolhido.')).toBeInTheDocument()
+  await userEvent.selectOptions(filtro, '')
+  expect(screen.getByRole('tab', { name: 'Todos (3)' })).toBeInTheDocument()
+})
