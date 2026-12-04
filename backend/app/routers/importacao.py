@@ -300,12 +300,21 @@ async def _gravar(tipo: str, g: dict, agora, imp_id: str) -> None:
             "minimo_critico": r.get("minimo_critico"), "atualizado_em": agora, "importacao_id": imp_id}) for r in regs])
         await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultima_tabela_precos_em": agora}})
     else:
-        await db.validades_mercadinho.delete_many({"mercadinho_id": mid})
-        await db.validades_mercadinho.insert_many([marca_teste({
-            "_id": str(uuid.uuid4()), "mercadinho_id": mid, "produto_codigo": r["codigo"], "nome": r.get("nome"),
-            "categoria": r.get("categoria"), "quantidade": r.get("quantidade") or 0, "validade": r["validade"],
-            "atualizado_em": agora, "importacao_id": imp_id}) for r in regs])
-        await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultima_validades_em": agora}})
+        await gravar_registro_validades(mid, regs, agora, imp_id)
+
+
+async def gravar_registro_validades(mid: str, regs: list[dict], agora, imp_id: str) -> None:
+    """Registro de validades do mercadinho (usado em Validade e transferências, painel, conferência e lista de compra).
+    Substitui tudo o que o mercadinho tinha: cada linha do arquivo vira um registro com quantidade e validade."""
+    db = get_db()
+    await db.validades_mercadinho.delete_many({"mercadinho_id": mid})
+    novos = [marca_teste({
+        "_id": str(uuid.uuid4()), "mercadinho_id": mid, "produto_codigo": r["codigo"], "nome": r.get("nome"),
+        "categoria": r.get("categoria"), "quantidade": r.get("quantidade") or 0, "validade": r["validade"],
+        "atualizado_em": agora, "importacao_id": imp_id}) for r in regs if r.get("codigo") and r.get("validade")]
+    if novos:
+        await db.validades_mercadinho.insert_many(novos)
+    await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultima_validades_em": agora}})
 
 
 @router.post("/confirmar")

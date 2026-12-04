@@ -213,6 +213,28 @@ async def test_validade_arquivo_unico_separa_por_mercadinho(client, admin, mercs
     assert await db.importacoes.count_documents({"tipo": "validade_planograma"}) == 3
 
 
+async def test_validade_alimenta_registro_de_vencidos_de_todos_os_mercadinhos(client, admin, mercs, db):
+    """O arquivo do quadro Datas de validade também alimenta Validade e transferências de cada mercadinho,
+    não só a lista (antes, esse registro só tinha o que veio pela tela antiga)."""
+    a, b = mercs["TESTE A"], mercs["TESTE B"]
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA, AGUA]), a)
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), b)
+    # registro antigo de A, que deve ser substituído
+    await db.validades_mercadinho.insert_one({"_id": "velho", "mercadinho_id": a, "produto_codigo": "000", "quantidade": 9,
+                                               "validade": "2020-01-01", "is_test": True})
+    arq = vencer((PONTO_A, COCA, datetime(2020, 1, 10)), (PONTO_A, PIPOCA, datetime(2020, 2, 1)),
+                 (PONTO_B, COCA, datetime(2020, 2, 20)))
+    r = await enviar_validade(client, admin, "confirmar", arq, {"144480": a, "155555": b})
+    assert r.status_code == 200, r.text
+    regs = [v async for v in db.validades_mercadinho.find({})]
+    assert sorted((v["mercadinho_id"], v["produto_codigo"]) for v in regs) == sorted(
+        [(a, COCA[0]), (a, PIPOCA[0]), (b, COCA[0])])  # todas as linhas do arquivo, por mercadinho
+    assert all(v["is_test"] and v["quantidade"] == 3 for v in regs)
+    vencidos = (await client.get("/api/validade", headers=admin, params={"situacao": "vencido", "local": "mercadinhos"})).json()
+    itens = vencidos["itens"] if isinstance(vencidos, dict) else vencidos
+    assert {i["mercadinho_nome"] for i in itens} == {"TESTE A", "TESTE B"}
+
+
 async def test_validade_arquivo_errado(client, admin, mercs):
     r = await enviar_validade(client, admin, "previa", touchpay.planograma([COCA]))
     assert r.json()["ok"] is False and "Produtos a vencer" in r.json()["erros"][0]
