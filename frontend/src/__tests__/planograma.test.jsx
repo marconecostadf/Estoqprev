@@ -100,3 +100,28 @@ test('validade: arquivo único, liga o ponto na primeira vez e mostra o resumo p
   expect(await within(q).findByRole('status')).toHaveTextContent('Validades atualizadas: Meridian (200 produtos).')
   expect(JSON.parse(chamadas.find((c) => c.caminho === '/planograma/validade/confirmar').corpo.vinculos)).toEqual({ 144480: 'm1' })
 })
+
+test('depois de importar, a tela volta ao começo e permite uma nova importação', async () => {
+  const chamadas = backend({
+    'POST /planograma/previa': () => [200, { ok: true, mercadinho: { id: 'm2', nome: 'Lago Sul' }, central: { ja_enviou_nesta_rodada: false },
+      lista_mercadinho: { produtos: 1, ficam: 1, entram: [], saem: [] } }],
+    'POST /planograma/confirmar': () => [200, { mercadinho: { id: 'm2', nome: 'Lago Sul' }, lista_mercadinho: { produtos: 1, entraram: 0, sairam: 0 },
+      rodada: RODADA, central_concluido: null }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  const q = await screen.findByTestId('enviar-planograma')
+  await screen.findByRole('option', { name: 'Lago Sul' })
+  for (let vez = 1; vez <= 2; vez++) {
+    await userEvent.selectOptions(within(q).getByLabelText('Mercadinho deste arquivo'), 'm2')
+    await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo())
+    await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+    await userEvent.click(await within(q).findByRole('button', { name: 'Confirmar importação' }))
+    expect(await within(q).findByRole('status')).toHaveTextContent('Lago Sul: lista atualizada')
+    // voltou ao começo: campo vazio e botão Conferir liberado (não fica travado)
+    expect(within(q).getByLabelText('Arquivo (.xlsx)').files).toHaveLength(0)
+    expect(within(q).getByRole('button', { name: 'Conferir arquivo' })).toBeEnabled()
+  }
+  expect(chamadas.filter((c) => c.caminho === '/planograma/confirmar')).toHaveLength(2)
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  expect(await within(q).findByRole('alert')).toHaveTextContent('Escolha de qual mercadinho é este planograma.')
+})
