@@ -98,12 +98,12 @@ export default function Inicio() {
             </Cartao>
           )}
           {d.importacoes && (
-            <Cartao titulo="Picklist do TouchPay" link={pode('importacao') ? '/importacao' : null} testid="card-importacoes"
+            <Cartao titulo="Planograma dos mercadinhos" link={pode('planograma') ? '/planograma' : null} testid="card-importacoes"
               alerta={d.importacoes.mercadinhos.some((m) => m.alerta) ? 'leve' : null}>
               <ul className="mini">
                 {d.importacoes.mercadinhos.map((m) => (
                   <li key={m.mercadinho_id} className={m.alerta ? 'atrasado' : ''}>
-                    {m.mercadinho_nome}: {m.ultima_importacao_em ? dataHora(m.ultima_importacao_em) : 'nunca importou o picklist'}
+                    {m.mercadinho_nome}: {m.ultima_importacao_em ? dataHora(m.ultima_importacao_em) : 'nunca importou o planograma'}
                     {m.alerta && <span className="etiqueta destaque">mais de {d.importacoes.dias_alerta} dias</span>}
                   </li>
                 ))}
@@ -117,7 +117,7 @@ export default function Inicio() {
                   <li key={m.mercadinho_id}>{m.mercadinho_nome}: <strong>{m.abaixo_do_minimo}</strong> produto(s)</li>
                 ))}
               </ul>
-              <p className="sutil">Produtos com quantidade no último picklist de cada mercadinho.</p>
+              <p className="sutil">Produtos para repor (nível de par − atual) no último planograma de cada mercadinho.</p>
             </Cartao>
           )}
           {d.movimentacoes && (

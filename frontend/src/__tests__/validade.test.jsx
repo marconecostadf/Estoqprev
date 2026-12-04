@@ -29,7 +29,7 @@ test('lista mercadinhos e central com validade em destaque e sugestão de destin
   expect(itens).toHaveLength(3)
   expect(itens[0]).toHaveTextContent('Vencido')
   expect(itens[1]).toHaveTextContent('Validade: 07/12/2026 (7 dias) Vence em breve')
-  expect(itens[1]).toHaveTextContent('Sugestão: Lago (pede 9 no picklist)')
+  expect(itens[1]).toHaveTextContent('Sugestão: Lago (pede 9 no planograma)')
   expect(itens[2]).toHaveTextContent('Estoque central')
   expect(screen.getByTestId('resumo-validade')).toHaveTextContent('R$ 78,00')
   await userEvent.selectOptions(screen.getByLabelText('Onde'), 'central')

@@ -65,7 +65,7 @@ function Inicio({ abrir, setErro }) {
                 <button onClick={novo}>Novo levantamento</button>
                 <p className="sutil">{local.local === 'central'
                   ? 'Abre a lista de produtos do estoque central. O saldo só muda quando você concluir o levantamento.'
-                  : 'Abre a lista de produtos do mercadinho, com a quantidade do último picklist. Aqui o levantamento só registra: o estoque do mercadinho é ajustado no TouchPay.'}</p>
+                  : 'Abre a lista de produtos do mercadinho, com a quantidade do último planograma. Aqui o levantamento só registra: o estoque do mercadinho é ajustado no TouchPay.'}</p>
               </>
             )}
           </>

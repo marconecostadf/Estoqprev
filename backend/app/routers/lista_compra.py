@@ -1,7 +1,7 @@
 """Etapa 2.1 — Rotina de geração da lista de compra.
 
 Regras (especificação + respostas do Marcone, 29/11/2026, "pode seguir" nas recomendações):
-- necessidade = "Quantidade" do picklist do TouchPay (desejada − atual) − enviado ao mercadinho depois do picklist
+- necessidade = "Quantidade" do picklist (desejada − atual; desde 04/12/2026 alimentado pelo planograma) − enviado ao mercadinho depois do picklist
   − separações ainda não enviadas para ele (para não reservar em dobro); arredondada para cima, só > 0;
 - disponível no central = saldo do lote do produto − reservas ativas; lote vencido não é enviado;
 - o central atende primeiro o prioritário, depois os demais pela maior necessidade;
@@ -90,6 +90,7 @@ async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
         pendentes[k] = pendentes.get(k, 0) + s["quantidade"]
     precos = {(p["mercadinho_id"], p["produto_codigo"]): p["preco_venda"]
               async for p in db.precos_mercadinho.find({"mercadinho_id": {"$in": list(mercadinhos)}})}
+    venda_cadastro: dict[str, float | None] = {}
     async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}}):
         m = mercadinhos[e["mercadinho_id"]]
         # necessidade = "Quantidade" do picklist do TouchPay (desejada − atual), menos o que já foi mandado depois dele
@@ -99,8 +100,15 @@ async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
         nec = math.ceil(pedida - enviado - pend - 1e-9)
         if nec <= 0:
             continue
-        # preço de venda: tabela de preços do mercadinho; compra = venda x percentual dos parâmetros
-        e["preco_venda"] = precos.get((m["_id"], e["produto_codigo"]))
+        # preço de venda: tabela de preços do mercadinho; senão o do planograma; senão o cadastro geral.
+        # compra = venda x percentual dos parâmetros
+        venda = precos.get((m["_id"], e["produto_codigo"])) or e.get("preco_planograma")
+        if venda is None:
+            if e["produto_codigo"] not in venda_cadastro:
+                prod = await db.produtos.find_one({"codigo": e["produto_codigo"]}) or {}
+                venda_cadastro[e["produto_codigo"]] = prod.get("preco_venda")
+            venda = venda_cadastro[e["produto_codigo"]]
+        e["preco_venda"] = venda
         preco_compra, _ = custo_de_compra(None, e["preco_venda"], params["percentual_custo"])
         necessidades.setdefault(e["produto_codigo"], []).append({
             "mercadinho": m, "necessidade": nec, "estoque": e, "preco_compra": preco_compra,

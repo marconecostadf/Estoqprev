@@ -1,7 +1,6 @@
-"""Importação dos 3 arquivos do TouchPay (colunas fixas: o TouchPay exporta sempre o mesmo layout).
+"""Importação dos arquivos do TouchPay (colunas fixas: o TouchPay exporta sempre o mesmo layout).
 
-1. Picklist (Estoque > Picklist): o que cada mercadinho precisa (a "Quantidade" já é desejada − atual).
-   O ponto de venda vem no arquivo e é ligado ao mercadinho pelo código do TouchPay.
+1. (Picklist: removido em 04/12/2026. A necessidade de cada mercadinho agora vem do planograma.)
 2. Tabela de preços (Vendas > Tabela de preço): preço de venda de cada produto. Cada mercadinho tem a sua,
    e o arquivo não diz de qual ponto é: o mercadinho é escolhido na importação.
 3. Produtos a vencer (Estoque > Relatórios operacionais > Produtos a vencer): quantidade e validade por ponto.
@@ -32,20 +31,6 @@ MAX_ERROS = 100
 
 # campo: (nome da coluna no TouchPay, tipo, obrigatório)
 LAYOUTS = {
-    "picklist": {
-        "nome": "Picklist", "onde": "TouchPay › Estoque › Picklist",
-        "colunas": {
-            "touchpay_id": ("ID produto", "codigo", False),
-            "codigo": ("Código Produto", "codigo", True),
-            "codigo_barras": ("Cód. barras produto", "codigo", False),
-            "nome": ("Descrição Produto", "texto", True),
-            "categoria": ("Categoria", "texto", False),
-            "quantidade": ("Quantidade", "quantidade", True),
-            "estoque_atual": ("Qtd. Atual", "quantidade", False),
-            "estoque_desejado": ("Qtd. desejada", "quantidade", False),
-            "minimo_critico": ("Mínimo crítico", "quantidade", False),
-        },
-    },
     "precos": {
         "nome": "Tabela de preços", "onde": "TouchPay › Vendas › Tabela de preço",
         "colunas": {
@@ -172,10 +157,6 @@ def interpretar(tipo: str, abas: list[tuple[str, list[list]]]) -> tuple[list[dic
         faltam = _faltando(abas[0][1] if abas else [], colunas)
         return [], [f'Este arquivo não parece ser "{lay["nome"]}" do TouchPay ({lay["onde"]}). '
                     f'Colunas que faltam: {", ".join(faltam)}.']
-    if tipo == "picklist":
-        # A aba "Consolidado" soma os pick lists: só é usada quando não há aba com ponto de venda.
-        com_ponto = [g for g in grupos if g["ponto"]]
-        grupos = com_ponto or grupos[:1]
     if tipo == "validades":
         por_ponto: dict[str, dict] = {}
         for g in grupos:
@@ -183,7 +164,7 @@ def interpretar(tipo: str, abas: list[tuple[str, list[list]]]) -> tuple[list[dic
                 p = ponto_de_venda(r.get("ponto")) or {"codigo": "?", "nome": "?"}
                 por_ponto.setdefault(p["codigo"], {"aba": g["aba"], "ponto": p, "data_arquivo": None, "registros": []})["registros"].append(r)
         grupos = list(por_ponto.values())
-    if tipo != "validades":  # picklist e preços: um produto por linha em cada ponto
+    if tipo != "validades":  # preços: um produto por linha em cada ponto
         for g in grupos:
             vistos: dict[str, int] = {}
             for r in g["registros"]:
@@ -243,13 +224,7 @@ async def _resumo(tipo: str, g: dict) -> dict:
     codigos = [r["codigo"] for r in regs if r.get("codigo")]
     no_cadastro = {p["codigo"] async for p in db.produtos.find({"codigo": {"$in": codigos}}, {"codigo": 1})}
     r = {"produtos": len(set(codigos)), "novos_no_cadastro": len(set(codigos) - no_cadastro)}
-    if tipo == "picklist":
-        r["unidades"] = sum(x.get("quantidade") or 0 for x in regs)
-        r["com_necessidade"] = sum(1 for x in regs if (x.get("quantidade") or 0) > 0)
-        if merc:
-            r["sairam"] = await db.estoque_mercadinho.count_documents(
-                {"mercadinho_id": merc["_id"], "ativo": True, "produto_codigo": {"$nin": codigos}})
-    elif tipo == "precos":
+    if tipo == "precos":
         r["preco_medio"] = round(sum(x["preco_venda"] or 0 for x in regs) / len(regs), 2) if regs else 0
     else:
         prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
@@ -316,24 +291,7 @@ async def _gravar(tipo: str, g: dict, agora, imp_id: str) -> None:
     if g.get("vincular"):
         await db.mercadinhos.update_one({"_id": mid}, {"$set": {"codigo_touchpay": g["ponto"]["codigo"],
                                                                 "nome_touchpay": g["ponto"]["nome"]}})
-    if tipo == "picklist":
-        codigos = []
-        for r in regs:
-            codigos.append(r["codigo"])
-            dados = {"nome": r.get("nome"), "codigo_barras": r.get("codigo_barras") or r["codigo"],
-                     "categoria": r.get("categoria"), "touchpay_id": r.get("touchpay_id"),
-                     "quantidade_pedida": r.get("quantidade") or 0, "estoque_local": r.get("estoque_atual"),
-                     "estoque_desejado": r.get("estoque_desejado"), "minimo_critico": r.get("minimo_critico")}
-            await db.estoque_mercadinho.update_one(
-                {"mercadinho_id": mid, "produto_codigo": r["codigo"]},
-                {"$set": {**dados, "ativo": True, "atualizado_em": agora, "importacao_id": imp_id},
-                 "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "criado_em": agora})}, upsert=True)
-        await db.estoque_mercadinho.update_many(
-            {"mercadinho_id": mid, "ativo": True, "produto_codigo": {"$nin": codigos}},
-            {"$set": {"ativo": False, "quantidade_pedida": 0, "inativado_em": agora, "importacao_id": imp_id}})
-        await db.mercadinhos.update_one({"_id": mid}, {"$set": {
-            "ultima_importacao_em": agora, "data_picklist": g.get("data_arquivo") or agora}})
-    elif tipo == "precos":
+    if tipo == "precos":
         await db.precos_mercadinho.delete_many({"mercadinho_id": mid})
         await db.precos_mercadinho.insert_many([marca_teste({
             "_id": str(uuid.uuid4()), "mercadinho_id": mid, "produto_codigo": r["codigo"], "nome": r.get("nome"),

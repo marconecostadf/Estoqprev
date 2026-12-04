@@ -1,4 +1,4 @@
-"""Importação dos 3 arquivos do TouchPay: Picklist, Tabela de preços e Produtos a vencer."""
+"""Importação dos arquivos do TouchPay: Tabela de preços e Produtos a vencer (o Picklist saiu em 04/12/2026)."""
 import json
 from datetime import date, timedelta
 
@@ -33,6 +33,10 @@ def pick(*itens, ponto=MERIDIAN):
     return touchpay.picklist({ponto: list(itens)})
 
 
+def vencer(ponto=MERIDIAN):
+    return touchpay.validades([(ponto, 4413, "7894900701517", "TESTE COCA", "Bebidas", 3, hoje() + timedelta(days=30))])
+
+
 async def test_sem_permissao(client, criar_funcionario):
     _, h = await criar_funcionario("comprador")
     r = await enviar(client, h, "previa", "picklist", pick((*COCA, 0, 3)))
@@ -41,56 +45,9 @@ async def test_sem_permissao(client, criar_funcionario):
 
 async def test_tipos_dizem_de_onde_extrair(client, admin):
     t = (await client.get("/api/importacao/tipos", headers=admin)).json()
-    assert t["picklist"]["onde"] == "TouchPay › Estoque › Picklist"
+    assert "picklist" not in t
     assert t["precos"]["onde"] == "TouchPay › Vendas › Tabela de preço"
     assert t["validades"]["onde"] == "TouchPay › Estoque › Relatórios operacionais › Produtos a vencer"
-
-
-async def test_picklist_pede_para_ligar_o_ponto_e_depois_reconhece_sozinho(client, admin, mercs, db):
-    arq = pick((*COCA, 0, 3), (*NUTELLA, 2, 6))
-    r = (await enviar(client, admin, "previa", "picklist", arq)).json()
-    assert r["ok"] is False and "144480 - TESTE MERIDIAN VALPARAISO" in r["erros"][0]
-    assert r["pontos"] == [{"codigo": "144480", "nome": "TESTE MERIDIAN VALPARAISO", "mercadinho_id": None,
-                            "mercadinho_nome": None, "produtos": 2}]
-    vinc = {"144480": mercs["TESTE Meridian"]}
-    r = (await enviar(client, admin, "previa", "picklist", arq, vinculos=vinc)).json()
-    assert r["ok"] is True
-    assert r["pontos"][0]["resumo"] == {"produtos": 2, "novos_no_cadastro": 2, "unidades": 7, "com_necessidade": 2, "sairam": 0}
-    assert await db.estoque_mercadinho.count_documents({}) == 0  # prévia não grava
-    r = await enviar(client, admin, "confirmar", "picklist", arq, vinculos=vinc)
-    assert r.status_code == 200, r.text
-    m = await db.mercadinhos.find_one({"_id": mercs["TESTE Meridian"]})
-    assert m["codigo_touchpay"] == "144480" and m["ultima_importacao_em"] and m["data_picklist"]
-    e = await db.estoque_mercadinho.find_one({"produto_codigo": "7898024395232"})
-    assert e["quantidade_pedida"] == 4 and e["estoque_local"] == 2 and e["estoque_desejado"] == 6
-    assert e["categoria"] == "Doces e Guloseimas" and e["touchpay_id"] == "694" and e["is_test"] is True
-    p = await db.produtos.find_one({"codigo": "7894900701517"})
-    assert p["nome"] == "TESTE COCA ZERO 2L" and "preco_venda" not in p  # preço é de cada mercadinho
-    aud = await db.auditoria.find_one({"acao": "importacao_confirmada"})
-    assert aud["detalhes"]["tipo"] == "Picklist" and aud["detalhes"]["mercadinho"] == "TESTE Meridian"
-    # da segunda vez, o ponto já está ligado
-    r = (await enviar(client, admin, "previa", "picklist", pick((*COCA, 1, 3)))).json()
-    assert r["ok"] and r["pontos"][0]["mercadinho_nome"] == "TESTE Meridian" and r["pontos"][0]["resumo"]["sairam"] == 1
-
-
-async def test_novo_picklist_substitui_o_anterior(client, admin, mercs, db):
-    vinc = {"144480": mercs["TESTE Meridian"]}
-    await enviar(client, admin, "confirmar", "picklist", pick((*COCA, 0, 3), (*NUTELLA, 2, 6)), vinculos=vinc)
-    await enviar(client, admin, "confirmar", "picklist", pick((*COCA, 1, 3)))
-    nut = await db.estoque_mercadinho.find_one({"produto_codigo": "7898024395232"})
-    assert nut["ativo"] is False and nut["quantidade_pedida"] == 0
-    assert (await db.estoque_mercadinho.find_one({"produto_codigo": "7894900701517"}))["quantidade_pedida"] == 2
-
-
-async def test_picklist_com_dois_pontos_ignora_o_consolidado(client, admin, mercs, db):
-    await client.put(f"/api/mercadinhos/{mercs['TESTE Meridian']}", headers=admin, json={"codigo_touchpay": "144480"})
-    await client.put(f"/api/mercadinhos/{mercs['TESTE Lago']}", headers=admin, json={"codigo_touchpay": "155555"})
-    arq = touchpay.picklist({MERIDIAN: [(*COCA, 0, 3)], LAGO: [(*COCA, 1, 6)]})
-    r = await enviar(client, admin, "confirmar", "picklist", arq)
-    assert [p["mercadinho_nome"] for p in r.json()["pontos"]] == ["TESTE Meridian", "TESTE Lago"]
-    q = {e["mercadinho_id"]: e["quantidade_pedida"] async for e in db.estoque_mercadinho.find()}
-    assert q == {mercs["TESTE Meridian"]: 3, mercs["TESTE Lago"]: 5}
-    assert await db.importacoes.count_documents({"tipo": "picklist"}) == 2
 
 
 async def test_arquivo_errado_e_valor_invalido(client, admin, mercs):
@@ -137,18 +94,6 @@ async def test_produtos_a_vencer(client, admin, mercs, db):
     assert all(v["mercadinho_id"] == mercs["TESTE Meridian"] for v in vals)
 
 
-async def test_lista_de_compra_usa_picklist_e_tabela_de_precos(client, admin, mercs, db):
-    vinc = {"144480": mercs["TESTE Meridian"]}
-    await enviar(client, admin, "confirmar", "picklist", pick((*COCA, 0, 3), (*NUTELLA, 6, 6)), vinculos=vinc)
-    await enviar(client, admin, "confirmar", "precos", touchpay.precos([("7894900701517", "TESTE COCA", "Bebidas", 12.0)]),
-                 mercadinho_id=mercs["TESTE Meridian"])
-    res = (await client.post("/api/lista-compra/gerar", headers=admin)).json()
-    assert len(res["itens_compra"]) == 1  # Nutella: quantidade 0 no picklist
-    item = res["itens_compra"][0]
-    assert item["produto_codigo"] == "7894900701517" and item["quantidade"] == 3
-    assert item["preco_venda"] == 12.0 and item["preco_compra"] == 7.2  # 12 / 100 * 60
-
-
 async def test_codigo_touchpay_no_cadastro_de_mercadinho(client, admin, mercs):
     r = await client.put(f"/api/mercadinhos/{mercs['TESTE Meridian']}", headers=admin, json={"codigo_touchpay": "144480"})
     assert r.json()["codigo_touchpay"] == "144480"
@@ -156,8 +101,8 @@ async def test_codigo_touchpay_no_cadastro_de_mercadinho(client, admin, mercs):
     assert r.status_code == 409
     r = await client.put(f"/api/mercadinhos/{mercs['TESTE Lago']}", headers=admin, json={"codigo_touchpay": "abc"})
     assert r.status_code == 422
-    r = await client.post("/api/importacao/previa", headers=admin, data={"tipo": "picklist", "vinculos": "{}"},
-                          files={"arquivo": ("x.xlsx", pick((*COCA, 0, 3), ponto=MERIDIAN), "application/octet-stream")})
+    r = await client.post("/api/importacao/previa", headers=admin, data={"tipo": "validades", "vinculos": "{}"},
+                          files={"arquivo": ("x.xlsx", vencer(), "application/octet-stream")})
     assert r.json()["pontos"][0]["mercadinho_nome"] == "TESTE Meridian"
     lista = (await client.get("/api/importacao/mercadinhos", headers=admin)).json()
     assert {m["nome"]: m.get("codigo_touchpay") for m in lista}["TESTE Meridian"] == "144480"
@@ -165,7 +110,7 @@ async def test_codigo_touchpay_no_cadastro_de_mercadinho(client, admin, mercs):
 
 async def test_nao_liga_mercadinho_que_ja_tem_outro_ponto(client, admin, mercs):
     await client.put(f"/api/mercadinhos/{mercs['TESTE Lago']}", headers=admin, json={"codigo_touchpay": "155555"})
-    r = (await enviar(client, admin, "previa", "picklist", pick((*COCA, 0, 3)), vinculos={"144480": mercs["TESTE Lago"]})).json()
+    r = (await enviar(client, admin, "previa", "validades", vencer(), vinculos={"144480": mercs["TESTE Lago"]})).json()
     assert r["ok"] is False and "já está ligado ao ponto 155555" in r["erros"][0]
 
 

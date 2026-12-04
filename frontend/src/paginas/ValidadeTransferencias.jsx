@@ -9,7 +9,7 @@ function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
   const opcoes = [
     ...(item.local === 'mercadinho' ? [{ v: 'central', t: 'Estoque central (devolução)' }] : []),
     ...(vencido ? [] : mercadinhos.filter((m) => m.id !== item.mercadinho_id).map((m) => ({
-      v: m.id, t: `${m.nome}${item.sugestao?.mercadinho_id === m.id ? ` ★ pede ${item.sugestao.pedido} no picklist` : ''}`,
+      v: m.id, t: `${m.nome}${item.sugestao?.mercadinho_id === m.id ? ` ★ pede ${item.sugestao.pedido} no planograma` : ''}`,
     }))),
   ]
   const [destino, setDestino] = useState(vencido ? 'central' : (item.sugestao?.mercadinho_id || opcoes[0]?.v || ''))
@@ -143,7 +143,7 @@ export default function ValidadeTransferencias() {
                 <Validade s={i} />
                 <div className="sutil">
                   {i.custo_unitario ? `Custo ${real(i.custo_unitario)} · valor ${real(i.valor)}` : 'Sem preço na tabela do mercadinho'}
-                  {i.sugestao && i.situacao_validade !== 'vencido' && ` · Sugestão: ${i.sugestao.mercadinho_nome} (pede ${i.sugestao.pedido} no picklist)`}
+                  {i.sugestao && i.situacao_validade !== 'vencido' && ` · Sugestão: ${i.sugestao.mercadinho_nome} (pede ${i.sugestao.pedido} no planograma)`}
                 </div>
                 {aberto === i.id ? (
                   <FormTransferir item={i} mercadinhos={dados.mercadinhos} aoCancelar={() => setAberto(null)}

@@ -151,6 +151,31 @@ async def previa(arquivo: UploadFile = File(...), mercadinho_id: str | None = Fo
             "central": {"ja_enviou_nesta_rodada": ja_enviou}}
 
 
+async def _alimentar_picklist(mid: str, produtos: list[dict], agora, imp_id: str) -> None:
+    """04/12/2026: a importação do Picklist saiu do app. O planograma alimenta a mesma base (estoque_mercadinho)
+    com as mesmas regras: quantidade pedida = nível de par − quantidade atual (atual negativa conta como zero).
+    Assim a lista de compra (desconta o já enviado, o central cobre primeiro, o resto vai para o Comprar no
+    mercado) e as outras rotinas que usavam o picklist continuam iguais. O que não está no planograma sai."""
+    db = get_db()
+    codigos = []
+    for p in produtos:
+        cod = p["codigo_barras"]
+        codigos.append(cod)
+        par, atual = p.get("nivel_par") or 0, p.get("quantidade_atual")
+        await db.estoque_mercadinho.update_one({"mercadinho_id": mid, "produto_codigo": cod}, {
+            "$set": {"nome": p["nome"], "codigo_barras": cod, "categoria": p.get("categoria"),
+                     "touchpay_id": p.get("touchpay_id"), "quantidade_pedida": max(0, par - max(0, atual or 0)),
+                     "estoque_local": atual, "estoque_desejado": p.get("nivel_par"),
+                     "minimo_critico": p.get("minimo_critico"), "preco_planograma": p.get("preco"),
+                     "origem": "planograma", "ativo": True, "atualizado_em": agora, "importacao_id": imp_id},
+            "$unset": {"inativado_em": ""},
+            "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "criado_em": agora})}, upsert=True)
+    await db.estoque_mercadinho.update_many(
+        {"mercadinho_id": mid, "ativo": True, "produto_codigo": {"$nin": codigos}},
+        {"$set": {"ativo": False, "quantidade_pedida": 0, "inativado_em": agora, "importacao_id": imp_id}})
+    await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultima_importacao_em": agora, "data_picklist": agora}})
+
+
 async def _sincronizar_mercadinho(merc: dict, produtos: list[dict], agora, imp_id: str) -> dict:
     db = get_db()
     mid = merc["_id"]
@@ -171,6 +196,7 @@ async def _sincronizar_mercadinho(merc: dict, produtos: list[dict], agora, imp_i
         await db.produtos_mercadinho.update_many(
             {"mercadinho_id": mid, "ativo": True, "produto_codigo": {"$in": saem}},
             {"$set": {"ativo": False, "excluido_em": agora, "importacao_id": imp_id}})
+    await _alimentar_picklist(mid, produtos, agora, imp_id)
     await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultimo_planograma_em": agora}})
     return {"produtos": comp["produtos"], "entraram": len(comp["entram"]), "sairam": len(saem)}
 
@@ -510,7 +536,7 @@ class ConfirmaLimpeza(BaseModel):
 @router.post("/limpar-base")
 async def limpar_base(dados: ConfirmaLimpeza, usuario: dict = Depends(pode)):
     """Botão "Limpar base" (antes da rodada da semana): zera a lista de todos os mercadinhos, com as validades,
-    cancela a rodada aberta e zera a lista do Comprar no mercado (lista de compra atual e reservas do central
+    cancela a rodada aberta e zera a lista do Comprar no mercado (e a base que a alimenta) (lista de compra atual e reservas do central
     ainda não separadas). O estoque central (lista, lotes e quantidades) não é mexido, e compras já feitas
     continuam valendo (entregas e entradas no central)."""
     if dados.confirmacao.strip().upper() != "LIMPAR":
@@ -521,6 +547,10 @@ async def limpar_base(dados: ConfirmaLimpeza, usuario: dict = Depends(pode)):
     await db.mercadinhos.update_many({}, {"$unset": {"ultimo_planograma_em": "", "ultima_validade_planograma_em": ""}})
     r = await db.rodadas_central.update_many({"situacao": ABERTA}, {"$set": {
         "situacao": "cancelada", "cancelada_em": agora, "cancelada_por": usuario["nome"], "motivo": "Limpar base"}})
+    # zera a base que alimenta a lista de compra (antes vinha do picklist)
+    await db.estoque_mercadinho.update_many({"ativo": True}, {"$set": {
+        "ativo": False, "quantidade_pedida": 0, "inativado_em": agora}})
+    await db.mercadinhos.update_many({}, {"$unset": {"ultima_importacao_em": "", "data_picklist": ""}})
     # zera a lista do Comprar no mercado
     itens = [i async for i in db.itens_compra.find({"ativa": True})]
     if itens:

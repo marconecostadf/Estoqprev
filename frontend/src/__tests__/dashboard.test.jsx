@@ -22,7 +22,7 @@ test('dashboard mostra os 7 cartões com os números', async () => {
   expect(screen.getByTestId('card-lista')).toHaveTextContent('3de 5 itens a comprar')
   expect(screen.getByTestId('card-lista')).toHaveTextContent('por Bia')
   expect(screen.getByTestId('card-separacao')).toHaveTextContent('Mercadinho P ★ 8 un')
-  expect(screen.getByTestId('card-importacoes')).toHaveTextContent('Mercadinho A: nunca importou o picklistmais de 2 dias')
+  expect(screen.getByTestId('card-importacoes')).toHaveTextContent('Mercadinho A: nunca importou o planogramamais de 2 dias')
   expect(screen.getByTestId('card-minimo')).toHaveTextContent('Mercadinho P: 4 produto(s)')
   expect(screen.getByTestId('card-movimentacoes')).toHaveTextContent('Entrada manual · TESTE Coca · 10 un')
 })
