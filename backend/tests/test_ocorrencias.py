@@ -5,6 +5,7 @@ coffee.jpg (sem rosto). A "segunda foto" da mesma pessoa é a astronauta espelha
 """
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import cv2
 import numpy as np
@@ -37,13 +38,33 @@ def video_da_astronauta(tmp_path) -> bytes:
     return Path(caminho).read_bytes()
 
 
-AGORA_TXT = lambda: (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()  # noqa: E731
+BRASILIA = ZoneInfo("America/Sao_Paulo")
+# só dá para pesquisar dias que já passaram: a ocorrência padrão é de ontem, 15h (Brasília)
+AGORA_TXT = lambda: (datetime.now(BRASILIA) - timedelta(days=1)).replace(hour=15, minute=0, second=0, microsecond=0).isoformat()  # noqa: E731
 
 
-async def nova_ocorrencia(client, h, *arquivos, mercadinho="P", data_hora=None, esperado=201):
+async def pegar_dia(client, h, mercadinho, data_hora):
+    """A Nova ocorrência só é aceita de quem pegou o dia no calendário: pega o dia (termina o anterior, se houver)."""
+    d = datetime.fromisoformat(data_hora.replace("Z", "+00:00"))
+    d = (d if d.tzinfo else d.replace(tzinfo=BRASILIA)).astimezone(BRASILIA).date()
+    if d >= datetime.now(BRASILIA).date():
+        return
+    atual = (await client.get("/api/pesquisa/meu-dia", headers=h)).json()
+    if atual and (atual["mercadinho_id"], atual["dia"]) == (mercadinho, d.isoformat()):
+        return
+    if atual:
+        assert (await client.post(f"/api/pesquisa/{atual['id']}/terminar", headers=h)).status_code == 200
+    r = await client.post("/api/pesquisa/pegar", headers=h, json={"mercadinho_id": mercadinho, "dia": d.isoformat()})
+    assert r.status_code == 201, r.text
+
+
+async def nova_ocorrencia(client, h, *arquivos, mercadinho="P", data_hora=None, esperado=201, pegar=True):
+    data_hora = data_hora or AGORA_TXT()
+    if pegar:
+        await pegar_dia(client, h, mercadinho, data_hora)
     files = [("arquivos", a) for a in arquivos]
     r = await client.post("/api/ocorrencias", headers=h, files=files,
-                          data={"mercadinho_id": mercadinho, "data_hora": data_hora or AGORA_TXT(), "observacao": "camisa azul"})
+                          data={"mercadinho_id": mercadinho, "data_hora": data_hora, "observacao": "camisa azul"})
     assert r.status_code == esperado, r.text
     return r.json()
 
@@ -159,7 +180,7 @@ async def test_validacoes(client, admin, base):
     await nova_ocorrencia(client, admin, ("x.txt", b"oi", "text/plain"), esperado=422)
     futuro = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
     await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"), data_hora=futuro, esperado=422)
-    await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"), mercadinho="XX", esperado=422)
+    await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"), mercadinho="XX", esperado=422, pegar=False)
     await nova_ocorrencia(client, admin, *[(f"{i}.jpg", CAFE, "image/jpeg") for i in range(11)], esperado=422)
     d = await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"), data_hora="2026-12-01T14:20")
     assert d["ocorrencia"]["data_hora"].startswith("2026-12-01T17:20")  # hora de Brasília
@@ -243,8 +264,7 @@ async def test_permissao(client, admin, base, criar_funcionario, db):
     assert (await client.get(f"/api/orcamentos/{oid}/produtos", headers=h)).status_code == 200
     assert (await client.put(f"/api/orcamentos/{oid}/itens", headers=h, json={"itens": [{"produto_codigo": "2001", "quantidade": 1}]})).status_code == 200
     assert (await client.post("/api/pessoas", headers=h, data={"mercadinho_id": "P"}, files={"foto": ("c.png", PNG, "image/png")})).status_code == 403
-    cards = (await client.get("/api/dashboard", headers=h)).json()
-    assert cards["cameras"]["ocorrencias_abertas"] == 1
+    assert "cameras" not in (await client.get("/api/dashboard", headers=h)).json()  # cartão Câmeras saiu do Início (03/12)
 
 
 async def test_trocar_data_e_hora(client, admin, base, db, criar_funcionario):

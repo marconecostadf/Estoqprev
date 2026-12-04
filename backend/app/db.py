@@ -47,6 +47,10 @@ async def conectar(mongo_url: str | None = None, db_name: str | None = None) -> 
     await _db.produtos_mercadinho.create_index([("mercadinho_id", 1), ("produto_codigo", 1)], unique=True)
     await _db.produtos_central.create_index("produto_codigo", unique=True)
     await _db.rodadas_central.create_index([("situacao", 1)])
+    await _db.pesquisa_dias.create_index([("mercadinho_id", 1), ("dia", 1)], unique=True)
+    await _db.pesquisa_dias.create_index("aberto_por", unique=True, partialFilterExpression={"aberto_por": {"$type": "string"}})
+    await _db.pesquisa_dias.create_index([("dia", -1)])
+    await _db.ocorrencias.create_index([("pesquisa_id", 1)])
     return _db
 
 

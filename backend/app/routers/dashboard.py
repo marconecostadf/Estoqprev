@@ -78,9 +78,4 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
                           "abaixo_do_minimo": abaixo})
         cards["importacoes"] = {"dias_alerta": limite, "mercadinhos": mercs}
 
-    if perms & {"pessoas", "cobranca", "ocorrencias"}:  # atalho para as câmeras (SIM Next ou acesso pela web)
-        cards["cameras"] = {"endereco": params["endereco_cameras"]}
-        if "ocorrencias" in perms:  # ocorrências começadas e não concluídas
-            cards["cameras"]["ocorrencias_abertas"] = await db.ocorrencias.count_documents({"situacao": "aberta"})
-
     return cards

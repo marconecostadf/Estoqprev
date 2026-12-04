@@ -17,9 +17,12 @@ const PRODUTOS = [{ produto_codigo: '2001', produto_nome: 'Pipoca Bacon', preco_
 
 const arquivosGET = { 'GET /ocorrencias/oc1/rostos/r1': () => [200, {}], 'GET /pessoas/p12/midia/foto': () => [200, {}], 'GET /pessoas/p13/midia/foto': () => [200, {}] }
 
-test('passo 1: solta várias fotos, tira uma e envia mercadinho, data e arquivos', async () => {
+const MEU_DIA = { id: 'pd1', mercadinho_id: 'Q', mercadinho_nome: 'Lago', dia: '2026-12-01', situacao: 'em_andamento', inicio: '2026-12-03T11:00:00Z', minutos_trabalhados: 95, eventos: [] }
+
+test('passo 1: a ocorrência é do dia pego; solta várias fotos, tira uma e envia mercadinho, data e arquivos', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
+    'GET /pesquisa/meu-dia': () => [200, MEU_DIA],
     'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
     'POST /ocorrencias': () => [201, { ...BASE, ocorrencia: OC, sugestoes: { r1: [] } }],
     'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: OC, sugestoes: { r1: [] } }],
@@ -28,6 +31,9 @@ test('passo 1: solta várias fotos, tira uma e envia mercadinho, data e arquivos
   renderizar('/ocorrencias?nova=1', { logadoComo: U })
   expect(await screen.findByRole('heading', { name: 'Nova ocorrência' })).toBeInTheDocument()
   expect(screen.getByText('O que aconteceu').closest('li')).toHaveAttribute('aria-current', 'step')
+  expect(screen.getByTestId('dia-da-ocorrencia')).toHaveTextContent('Lago · dia 01/12/2026')
+  expect(screen.queryByLabelText('Mercadinho')).toBeNull()  // mercadinho e data vêm do dia pego
+  await userEvent.type(screen.getByLabelText('Hora do fato'), '14:20')
   await userEvent.click(screen.getByRole('button', { name: /Próximo/ }))
   expect(screen.getByRole('alert')).toHaveTextContent('Adicione pelo menos uma foto ou um vídeo.')
   const f1 = new File(['x'], 'a.jpg', { type: 'image/jpeg' })
@@ -36,11 +42,10 @@ test('passo 1: solta várias fotos, tira uma e envia mercadinho, data e arquivos
   expect(screen.getAllByTestId('miniatura')).toHaveLength(2)
   await userEvent.click(screen.getByRole('button', { name: 'Tirar b.jpg' }))
   expect(screen.getAllByTestId('miniatura')).toHaveLength(1)
-  await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'Q')
   await userEvent.click(screen.getByRole('button', { name: /Próximo/ }))
   const post = chamadas.find((c) => c.metodo === 'POST' && c.caminho === '/ocorrencias')
   expect(post.corpo.mercadinho_id).toBe('Q')
-  expect(post.corpo.data_hora).toMatch(/Z$/)
+  expect(post.corpo.data_hora).toBe(new Date('2026-12-01T14:20').toISOString())
   expect(post.corpo.arquivos.name).toBe('a.jpg')
   expect(await screen.findByText(/Ninguém parecido neste mercadinho/)).toBeInTheDocument()
 })
@@ -96,17 +101,31 @@ test('passo 3: produtos e concluir manda para a Cobrança', async () => {
   expect(screen.getByRole('link', { name: 'Pessoa #13' })).toHaveAttribute('href', '/pessoas?id=p13')
 })
 
-test('início: botão Nova ocorrência no cartão Câmeras e lista de ocorrências', async () => {
+test('Nova ocorrência sem dia pego (ou em pausa) manda pegar um dia na agenda', async () => {
+  let meu = null
   simularApi({
     'GET /auth/eu': () => [200, U],
-    'GET /dashboard': () => [200, { cameras: { endereco: '', ocorrencias_abertas: 2 } }],
+    'GET /pesquisa/meu-dia': () => [200, meu],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+  })
+  const { unmount } = renderizar('/ocorrencias?nova=1', { logadoComo: U })
+  expect(await screen.findByTestId('sem-dia')).toHaveTextContent('pegue antes um dia na agenda')
+  expect(screen.queryByLabelText('Fotos e vídeos')).toBeNull()
+  unmount()
+  meu = { ...MEU_DIA, situacao: 'almoco' }
+  renderizar('/ocorrencias?nova=1', { logadoComo: U })
+  expect(await screen.findByTestId('sem-dia')).toHaveTextContent('Você está no almoço')
+})
+
+test('lista de ocorrências abaixo da agenda', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /pesquisa/agenda': () => [200, { mes: '2026-12', hoje: '2026-12-04', mercadinhos: MERCS, dias: {}, meu_dia: null, admin: false }],
     'GET /ocorrencias': () => [200, { ocorrencias: [{ id: 'oc1', numero: 7, data_hora: OC.data_hora, situacao: 'concluida', mercadinho_nome: 'Meridian', pessoa_rotulo: 'Pessoa #12', fotos: 2, videos: 1, total: 11 }], mercadinhos: MERCS, reconhecimento: true }],
   })
-  renderizar('/', { logadoComo: U })
-  const card = await screen.findByTestId('card-cameras')
-  expect(within(card).getByRole('link', { name: 'Nova ocorrência' })).toHaveAttribute('href', '/ocorrencias?nova=1')
-  expect(within(card).getByRole('link', { name: '2 ocorrências em andamento' })).toBeInTheDocument()
-  await userEvent.click(within(card).getByRole('link', { name: '2 ocorrências em andamento' }))
+  renderizar('/ocorrencias', { logadoComo: U })
+  expect(await screen.findByTestId('agenda')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Nova ocorrência' })).toBeNull()  // só com um dia pego
   const linha = await screen.findByTestId('ocorrencia')
   expect(linha).toHaveTextContent('#7')
   expect(linha).toHaveTextContent('Pessoa #12 · 2 fotos · 1 vídeo · R$ 11,00')

@@ -1,5 +1,7 @@
 # Câmeras (Intelbras SIM Next): ícone no início e arrastar e soltar
 
+> **Atualização 03/12/2026:** o cartão Câmeras saiu do Início e o campo "Endereço das câmeras" saiu dos Parâmetros (não há integração com o SIM Next). As ocorrências agora começam pela agenda da pesquisa: veja `pesquisa-cameras.md`.
+
 Pedido do Marcone em 30/11/2026: abrir as câmeras de dentro do app, alternar com ele e salvar foto e vídeo arrastando.
 
 ## O que dá e o que não dá

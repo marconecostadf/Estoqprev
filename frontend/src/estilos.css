@@ -367,3 +367,41 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .caixa-marcar input { width: auto; }
 .dados-pessoa { margin: .3rem 0 .6rem; display: grid; gap: .3rem; }
 .escolher-pago select { flex: 1; min-width: 0; }
+
+/* Pesquisa nas câmeras: agenda com os mercadinhos dentro de cada dia (03/12/2026) */
+.pesquisa { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
+.meu-dia { display: grid; gap: .5rem; border-left: 6px solid #eab308; }
+.meu-dia h3 { margin: .3rem 0 .1rem; }
+.meu-dia.almoco, .meu-dia.fora_expediente { border-left-color: #9ca3af; }
+.legenda-agenda { display: flex; gap: 1rem; flex-wrap: wrap; }
+.bolinha { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; vertical-align: -1px; }
+.bolinha.verde { background: #22c55e; } .bolinha.amarelo { background: #eab308; } .bolinha.vermelho { background: #ef4444; }
+.mes-agenda { justify-content: center; gap: 1rem; }
+.mes-agenda h3 { margin: 0; min-width: 11rem; text-align: center; }
+.agenda { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.agenda-semana { text-align: center; font-size: .8rem; font-weight: 700; color: var(--sutil); }
+.agenda-dia { background: #fff; border: 1px solid var(--borda); border-radius: 6px; padding: 4px; min-height: 5.5rem; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.agenda-dia.bloqueado { background: #f3f4f6; }
+.agenda-dia.hoje { outline: 2px solid var(--ouro); }
+.agenda-num { font-weight: 700; font-size: .85rem; }
+.agenda-dia-semana { display: none; font-weight: 400; color: var(--sutil); }
+.chip-merc { display: flex; justify-content: space-between; gap: 4px; width: 100%; padding: 2px 5px; border-radius: 4px; font-size: .72rem; font-weight: 600;
+  border: 0; text-align: left; cursor: pointer; min-height: 0; line-height: 1.3; }
+.chip-merc .chip-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-merc .chip-op { font-weight: 400; opacity: .85; white-space: nowrap; }
+.chip-merc.verde { background: #22c55e; color: #fff; }
+.chip-merc.amarelo { background: #facc15; color: #422006; }
+.chip-merc.vermelho { background: #ef4444; color: #fff; }
+.detalhe-dia .eventos { margin: .5rem 0; padding-left: 1.2rem; display: grid; gap: .2rem; }
+.confirmar-pegar { border-left: 6px solid #22c55e; }
+.clicavel { cursor: pointer; }
+.clicavel:hover { background: #f9fafb; }
+@media (max-width: 640px) {
+  /* no celular a agenda vira lista: um dia por linha, só os dias que já passaram */
+  .agenda { grid-template-columns: 1fr; }
+  .agenda-semana, .agenda-vazio, .agenda-dia.bloqueado:not(.hoje) { display: none; }
+  .agenda-dia { min-height: 0; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .agenda-num { width: 100%; }
+  .agenda-dia-semana { display: inline; }
+  .chip-merc { width: auto; flex: 1 1 45%; font-size: .85rem; padding: .45rem .6rem; }
+}

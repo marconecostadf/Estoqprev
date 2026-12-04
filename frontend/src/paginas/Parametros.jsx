@@ -26,7 +26,7 @@ export default function Parametros() {
     try {
       const salvo = await api('/parametros', {
         metodo: 'PUT',
-        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia), endereco_cameras: form.endereco_cameras ?? '', semelhanca_minima: Number(form.semelhanca_minima ?? 75), dias_apagar_nao_identificado: Number(form.dias_apagar_nao_identificado ?? 180) },
+        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia), semelhanca_minima: Number(form.semelhanca_minima ?? 75), dias_apagar_nao_identificado: Number(form.dias_apagar_nao_identificado ?? 180) },
       })
       setForm(salvo)
       setOk('Parâmetros salvos.')
@@ -64,10 +64,6 @@ export default function Parametros() {
         <label>Apagar fotos e rosto de quem nunca foi identificado depois de (dias sem ocorrência nova)
           <input type="number" min={7} max={3650} value={form.dias_apagar_nao_identificado ?? 180} onChange={(e) => setForm({ ...form, dias_apagar_nao_identificado: e.target.value })} />
         </label>
-        <label>Endereço das câmeras pela web (opcional)
-          <input type="url" value={form.endereco_cameras ?? ''} placeholder="https://..." onChange={(e) => setForm({ ...form, endereco_cameras: e.target.value })} />
-        </label>
-        <p className="sutil">Deixe em branco se as câmeras só abrem no SIM Next instalado no computador. Com o endereço, o ícone Câmeras do início abre direto.</p>
         <p className="sutil">O mercadinho prioritário é marcado no cadastro de cada mercadinho, na tela Mercadinhos.</p>
         <button type="submit">Salvar parâmetros</button>
       </form>

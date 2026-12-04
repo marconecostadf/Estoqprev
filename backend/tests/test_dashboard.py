@@ -25,7 +25,7 @@ async def test_dashboard_admin_tem_os_8_cartoes(client, admin, db):
                                                                     "custo_unitario": 2.5, "motivo": "Saldo inicial"})
     await client.post("/api/lista-compra/gerar", headers=admin)
     d = (await client.get("/api/dashboard", headers=admin)).json()
-    assert set(d) == {"validade", "validade_mercadinhos", "central", "movimentacoes", "lista_compra", "separacao", "importacoes", "cameras"}
+    assert set(d) == {"validade", "validade_mercadinhos", "central", "movimentacoes", "lista_compra", "separacao", "importacoes"}
     assert len(d["validade"]["vencidos"]) == 1
     assert d["central"] == {"produtos": 1, "unidades": 4, "valor_total": 10.0}
     assert len(d["movimentacoes"]) == 1
