@@ -463,3 +463,6 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .campo-data .data-escondida { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; padding: 0; border: 0; min-height: 0; }
 .campo-data .data-invalida { flex-basis: 100%; font-size: .85rem; }
 .campo-data input[aria-invalid="true"] { border-color: #dc2626; }
+
+/* 6 últimos dígitos do código na frente do nome do produto (Estoque central) */
+.codigo-curto { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; color: var(--cor-escura); }

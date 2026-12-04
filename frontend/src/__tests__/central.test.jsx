@@ -198,3 +198,18 @@ test('alterar validade exige a conferência e envia a nova data', async () => {
   expect(await screen.findByRole('status')).toHaveTextContent('alterada para 27/02/2027')
   expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ validade: '2027-02-27', motivo: 'Vencidos retirados', conferido_sem_vencidos: true })
 })
+
+test('lista e janela mostram os 6 últimos dígitos do código na frente do nome', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /central/saldo': () => [200, { produtos: [{ produto_codigo: '7891234567890', produto_nome: 'TESTE Biscoito', quantidade: 3, valor_total: 6,
+      situacao: 'ok', lotes: [] }], total_unidades: 3, valor_total: 6, prazo_alerta_dias: 30 }],
+  })
+  renderizar('/estoque-central', { logadoComo: U })
+  const linha = await screen.findByRole('button', { name: /TESTE Biscoito/ })
+  expect(linha).toHaveTextContent(/^567890 TESTE Biscoito/)
+  expect(linha).not.toHaveTextContent('7891234567890')
+  await userEvent.type(screen.getByLabelText('Buscar produto'), 'bis')
+  const janela = await screen.findByRole('listbox', { name: 'Produtos encontrados' })
+  expect(within(janela).getByRole('button', { name: /567890 TESTE Biscoito/ })).toBeInTheDocument()
+})
