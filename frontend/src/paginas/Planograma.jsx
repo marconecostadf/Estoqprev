@@ -110,8 +110,8 @@ function Rodada({ rodada, aoMudar }) {
     setErro(''); setOk(''); setOcupado(true)
     try {
       const c = await api('/planograma/rodada/atualizar-central', { metodo: 'POST' })
-      setOk(`Estoque central atualizado: ${c.incluidos} incluídos, ${c.reativados} reativados, ${c.atualizados} atualizados ` +
-        `e ${c.marcados_exclusao} marcados para exclusão.`)
+      setOk(`Estoque central atualizado: ${c.incluidos} incluídos, ${c.reativados} reativados, ${c.atualizados} atualizados, ` +
+        `${c.excluidos_automaticamente ?? 0} excluídos sem saldo e ${c.marcados_exclusao} com saldo marcados para exclusão.`)
       aoMudar()
     } catch (e) { setErro(e.message) } finally { setOcupado(false) }
   }
@@ -178,7 +178,7 @@ function Exclusoes({ produtos, aoMudar }) {
   return (
     <div className="cartao" data-testid="exclusoes-central">
       <h3>Marcados para exclusão no estoque central</h3>
-      <p className="sutil">Produtos do estoque central que não vieram em nenhum planograma. Só saem quando você confirmar.
+      <p className="sutil">Produtos que não vieram em nenhum planograma mas ainda têm saldo no central (os sem saldo saem sozinhos). Só saem quando você confirmar.
         Produto com saldo também pode ser excluído: confira o saldo e retire o produto do central.</p>
       {marcados.length === 0 && <p className="sutil">Nenhum produto marcado.</p>}
       {marcados.length > 0 && (
@@ -365,6 +365,44 @@ function ListasMercadinhos({ versao }) {
   )
 }
 
+function LimparBase({ aoLimpar }) {
+  const [aberto, setAberto] = useState(false)
+  const [texto, setTexto] = useState('')
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  async function limpar() {
+    setErro(''); setOk(''); setOcupado(true)
+    try {
+      const r = await api('/planograma/limpar-base', { metodo: 'POST', corpo: { confirmacao: texto } })
+      setOk(`Base limpa: ${r.produtos_apagados} produtos apagados das listas dos mercadinhos` +
+        `${r.rodada_cancelada ? ' e a rodada aberta foi cancelada' : ''}. Pode começar a rodada da semana.`)
+      setAberto(false); setTexto('')
+      aoLimpar()
+    } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+  return (
+    <div className="cartao" data-testid="limpar-base">
+      <h3>Limpar base</h3>
+      <p className="sutil">Use antes da rodada da semana. Apaga a lista de todos os mercadinhos, com as validades, e cancela a
+        rodada aberta. O estoque central não é mexido.</p>
+      {!aberto && <div className="acoes"><button className="secundario" onClick={() => { setAberto(true); setOk('') }}>Limpar base</button></div>}
+      {aberto && (
+        <div role="group" aria-label="Confirmar limpeza">
+          <p className="aviso erro">Isto apaga as listas de todos os mercadinhos e não pode ser desfeito. Para confirmar, digite LIMPAR.</p>
+          <label htmlFor="confirma-limpar">Digite LIMPAR</label>
+          <input id="confirma-limpar" value={texto} onChange={(e) => setTexto(e.target.value)} autoComplete="off" />
+          <div className="acoes">
+            <button onClick={limpar} disabled={ocupado || texto.trim().toUpperCase() !== 'LIMPAR'}>{ocupado ? 'Limpando…' : 'Confirmar limpeza'}</button>
+            <button className="secundario" onClick={() => { setAberto(false); setTexto(''); setErro('') }}>Cancelar</button>
+          </div>
+        </div>
+      )}
+      <Aviso erro={erro} ok={ok} />
+    </div>
+  )
+}
+
 export default function Planograma() {
   const [rodada, setRodada] = useState(null)
   const [central, setCentral] = useState([])
@@ -404,6 +442,7 @@ export default function Planograma() {
             <Enviar rodada={rodada} aoEnviar={carregar} />
             <Exclusoes produtos={central} aoMudar={carregar} />
             <ListaCentral produtos={central} />
+            <LimparBase aoLimpar={carregar} />
           </div>
         )
         : (
@@ -411,6 +450,7 @@ export default function Planograma() {
             <Enviar rodada={rodada} aoEnviar={carregar} />
             <Validades mercadinhos={rodada?.mercadinhos || []} aoMudar={carregar} />
             <ListasMercadinhos versao={versao} />
+            <LimparBase aoLimpar={carregar} />
           </div>
         )}
     </section>

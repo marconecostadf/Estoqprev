@@ -93,7 +93,8 @@ async def test_central_so_conclui_com_todos(client, admin, mercs, db):
     assert await db.produtos_central.count_documents({}) == 0
     assert (await client.get("/api/planograma/rodada", headers=admin)).json()["pronta_para_atualizar"] is True
     r = await client.post("/api/planograma/rodada/atualizar-central", headers=admin)
-    assert r.json() == {"incluidos": 3, "reativados": 0, "atualizados": 0, "marcados_exclusao": 0}
+    assert r.json() == {"incluidos": 3, "reativados": 0, "atualizados": 0, "excluidos_automaticamente": 0,
+                        "marcados_exclusao": 0}
     central = (await client.get("/api/planograma/central", headers=admin)).json()
     assert sorted(p["codigo"] for p in central) == sorted([COCA[0], AGUA[0], MIOJO[0]])
     assert all(p["saldo"] == 0 for p in central)
@@ -118,35 +119,36 @@ async def rodada(client, admin, mercs, a, b):
     return (await client.post("/api/planograma/rodada/atualizar-central", headers=admin)).json()
 
 
-async def test_marca_exclusao_e_confirma(client, admin, mercs, db):
+async def test_fora_dos_planogramas_sem_saldo_sai_sozinho_com_saldo_fica_marcado(client, admin, mercs, db):
     await rodada(client, admin, mercs, [COCA, AGUA], [MIOJO, PIPOCA])
     # COCA tem saldo no central; PIPOCA não
     await db.lotes_central.insert_one({"_id": "lote-teste", "produto_codigo": COCA[0], "quantidade": 4, "is_test": True})
     novo_preco = (*AGUA[:3], 2.99, 1)
     res = await rodada(client, admin, mercs, [novo_preco], [MIOJO])
-    assert res == {"incluidos": 0, "reativados": 0, "atualizados": 2, "marcados_exclusao": 2}
+    assert res == {"incluidos": 0, "reativados": 0, "atualizados": 2, "excluidos_automaticamente": 1, "marcados_exclusao": 1}
     central = {p["codigo"]: p for p in (await client.get("/api/planograma/central", headers=admin)).json()}
     assert central[AGUA[0]]["preco_venda"] == 2.99
-    assert central[COCA[0]]["marcado_exclusao"] and central[PIPOCA[0]]["marcado_exclusao"]
-    assert central[COCA[0]]["saldo"] == 4
-    # marcar não exclui
-    assert len(central) == 4
-    r = await client.post("/api/planograma/central/excluir", headers=admin, json={"codigos": [COCA[0], PIPOCA[0], AGUA[0]]})
+    assert PIPOCA[0] not in central  # sem saldo e em nenhum mercadinho: saiu sozinho
+    pip = await db.produtos_central.find_one({"produto_codigo": PIPOCA[0]})
+    assert pip["ativo"] is False and "Automático" in pip["excluido_por"]
+    assert central[COCA[0]]["marcado_exclusao"] and central[COCA[0]]["saldo"] == 4  # com saldo: só marcado
+    r = await client.post("/api/planograma/central/excluir", headers=admin, json={"codigos": [COCA[0], AGUA[0]]})
     # com saldo também sai quando o usuário confirma (ele retira fisicamente); a resposta lista o saldo
-    assert r.json()["excluidos"] == 2
+    assert r.json()["excluidos"] == 1
     assert r.json()["com_saldo"] == [{"codigo": COCA[0], "nome": COCA[1], "saldo": 4}]
     assert r.json()["nao_marcados"] == [AGUA[0]]
     central = {p["codigo"] for p in (await client.get("/api/planograma/central", headers=admin)).json()}
-    assert PIPOCA[0] not in central and COCA[0] not in central
+    assert COCA[0] not in central
     assert (await db.lotes_central.find_one({"_id": "lote-teste"}))["quantidade"] == 4  # lote não é mexido
-    # PIPOCA volta num planograma: é reativada
+    # PIPOCA e COCA voltam num planograma: são reativadas
     res = await rodada(client, admin, mercs, [PIPOCA, COCA], [AGUA, MIOJO])
     assert res["reativados"] == 2 and res["incluidos"] == 0 and res["marcados_exclusao"] == 0
     assert (await db.produtos_central.find_one({"produto_codigo": COCA[0]}))["marcado_exclusao"] is False
 
 
-async def test_manter_tira_a_marca(client, admin, mercs):
+async def test_manter_tira_a_marca(client, admin, mercs, db):
     await rodada(client, admin, mercs, [COCA], [AGUA])
+    await db.lotes_central.insert_one({"_id": "lote-agua", "produto_codigo": AGUA[0], "quantidade": 2, "is_test": True})
     await rodada(client, admin, mercs, [COCA], [COCA])
     rod = (await client.get("/api/planograma/rodada", headers=admin)).json()
     assert rod["marcados_exclusao"] == 1
@@ -238,3 +240,22 @@ async def test_tres_mercadinhos_cada_um_na_sua_lista(client, admin, mercs):
     assert {n: m["produtos"] for n, m in resumo.items()} == {"TESTE A": 2, "TESTE B": 1, "TESTE C": 3}
     assert all(m["ultimo_planograma_em"] for m in resumo.values())
     assert {x["codigo"] for x in (await client.get(f"/api/planograma/mercadinho/{c}", headers=admin)).json()} == {PIPOCA[0], COCA[0], MIOJO[0]}
+
+
+async def test_limpar_base_zera_listas_e_cancela_rodada(client, admin, mercs, db):
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA, AGUA]), mercs["TESTE A"])
+    await db.produtos_central.insert_one({"_id": "pc", "produto_codigo": COCA[0], "nome": COCA[1], "ativo": True, "is_test": True})
+    await db.lotes_central.insert_one({"_id": "lc", "produto_codigo": COCA[0], "quantidade": 3, "is_test": True})
+    r = await client.post("/api/planograma/limpar-base", headers=admin, json={"confirmacao": "sim"})
+    assert r.status_code == 422
+    assert await db.produtos_mercadinho.count_documents({}) == 2
+    r = await client.post("/api/planograma/limpar-base", headers=admin, json={"confirmacao": "limpar"})
+    assert r.json() == {"produtos_apagados": 2, "rodada_cancelada": True}
+    assert await db.produtos_mercadinho.count_documents({}) == 0
+    resumo = (await client.get("/api/planograma/mercadinhos", headers=admin)).json()
+    assert all(m["produtos"] == 0 and m["ultimo_planograma_em"] is None for m in resumo)
+    assert (await client.get("/api/planograma/rodada", headers=admin)).json()["id"] is None
+    # o estoque central fica como está
+    assert await db.produtos_central.count_documents({}) == 1 and await db.lotes_central.count_documents({}) == 1
+    # pode começar a rodada da semana de novo
+    assert (await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), mercs["TESTE A"])).status_code == 200
