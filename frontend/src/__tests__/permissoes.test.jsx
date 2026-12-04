@@ -18,7 +18,7 @@ test.each(['/funcionarios', '/perfis', '/mercadinhos', '/parametros', '/auditori
     const chamadas = simularApi({ 'GET /auth/eu': () => [200, COMPRADOR] })
     renderizar(rota, { logadoComo: COMPRADOR })
     expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
-    expect(chamadas.filter((c) => c.caminho !== '/auth/eu')).toHaveLength(0)
+    expect(chamadas.filter((c) => !['/auth/eu', '/menu/ordem'].includes(c.caminho))).toHaveLength(0)
   })
 
 test('perfil com uma permissão vê só aquela tela', async () => {

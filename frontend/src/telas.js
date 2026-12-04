@@ -19,5 +19,36 @@ export const TELAS = [
   { caminho: '/perfis', nome: 'Perfis e permissões', permissao: 'perfis' },
   { caminho: '/mercadinhos', nome: 'Mercadinhos', permissao: 'mercadinhos' },
   { caminho: '/parametros', nome: 'Parâmetros', permissao: 'parametros' },
+  { caminho: '/ordem-menu', nome: 'Ordem do menu', permissao: 'ordem_menu' },
   { caminho: '/auditoria', nome: 'Auditoria', permissao: 'auditoria' },
 ]
+
+// Grupos do menu quando ninguém arrumou ainda (a tela Ordem do menu pode mudar tudo).
+export const GRUPOS_PADRAO = [
+  { nome: 'Compras', caminhos: ['/lista-compra', '/compras', '/separacao', '/recebimento'] },
+  { nome: 'Estoque', caminhos: ['/estoque-central', '/validade', '/conferencia', '/levantamento-quebras', '/critica-perdas', '/planograma'] },
+  { nome: 'Prevenção de perdas', caminhos: ['/ocorrencias', '/pessoas', '/sindicos', '/cobranca'] },
+  { nome: 'Cadastros e configurações', caminhos: ['/mercadinhos', '/funcionarios', '/aprovacao-acesso', '/perfis', '/parametros', '/ordem-menu', '/auditoria'] },
+]
+
+export const GRUPO_OUTROS = 'Outros'
+
+// Junta os grupos salvos (ou os padrão) com as telas: devolve [{ nome, telas: [...] }].
+// Link de tela que não existe mais é ignorado; tela que não está em grupo nenhum vai para "Outros".
+// Com `telas` filtradas pelo perfil, grupos sem nenhuma tela liberada somem (a não ser com manterVazios).
+export function montarGrupos(salvos, telas = TELAS, { manterVazios = false } = {}) {
+  const base = salvos && salvos.length ? salvos : GRUPOS_PADRAO
+  const porCaminho = new Map(telas.map((t) => [t.caminho, t]))
+  const usados = new Set()
+  const grupos = base.map((g) => ({
+    nome: g.nome,
+    telas: g.caminhos.filter((c) => porCaminho.has(c) && !usados.has(c) && usados.add(c)).map((c) => porCaminho.get(c)),
+  }))
+  const soltas = telas.filter((t) => !usados.has(t.caminho))
+  if (soltas.length) {
+    const outros = grupos.find((g) => g.nome === GRUPO_OUTROS)
+    if (outros) outros.telas.push(...soltas)
+    else grupos.push({ nome: GRUPO_OUTROS, telas: soltas })
+  }
+  return manterVazios ? grupos : grupos.filter((g) => g.telas.length)
+}

@@ -25,6 +25,7 @@ import Pessoas from './paginas/Pessoas'
 import Cobranca from './paginas/Cobranca'
 import Ocorrencias from './paginas/Ocorrencias'
 import Sindicos from './paginas/Sindicos'
+import OrdemMenu from './paginas/OrdemMenu'
 
 export default function App() {
   const { usuario, carregando } = useAuth()
@@ -39,6 +40,7 @@ export default function App() {
         <Route path="/perfis" element={<Protegida permissao="perfis"><Perfis /></Protegida>} />
         <Route path="/mercadinhos" element={<Protegida permissao="mercadinhos"><Mercadinhos /></Protegida>} />
         <Route path="/parametros" element={<Protegida permissao="parametros"><Parametros /></Protegida>} />
+        <Route path="/ordem-menu" element={<Protegida permissao="ordem_menu"><OrdemMenu /></Protegida>} />
         <Route path="/auditoria" element={<Protegida permissao="auditoria"><Auditoria /></Protegida>} />
         <Route path="/lista-compra" element={<Protegida permissao="lista_compra"><ListaCompra /></Protegida>} />
         <Route path="/compras" element={<Protegida permissao="compras"><Compras /></Protegida>} />

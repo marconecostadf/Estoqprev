@@ -138,14 +138,7 @@ export default function Inicio() {
         </div>
       )}
 
-      <h3 className="secao">Acesso rápido</h3>
-      {telas.length === 0 ? (
-        <p className="cartao">Ainda não há telas liberadas para o seu perfil.</p>
-      ) : (
-        <div className="grade">
-          {telas.map((t) => <Link key={t.caminho} to={t.caminho} className="cartao atalho">{t.nome}</Link>)}
-        </div>
-      )}
+      {telas.length === 0 && <p className="cartao">Ainda não há telas liberadas para o seu perfil.</p>}
     </section>
   )
 }

@@ -74,6 +74,11 @@ button.link { background: none; color: var(--cor); padding: 0; min-height: auto;
 .menu a { color: #f3f4f6; text-decoration: none; padding: .7rem .8rem; border-radius: 8px; border-left: 3px solid transparent; }
 .menu a:hover { background: rgba(255,255,255,.08); }
 .menu a.active { background: rgba(224,169,31,.18); color: var(--ouro); border-left-color: var(--ouro); font-weight: 600; }
+.titulo-grupo { display: flex; justify-content: space-between; align-items: center; width: 100%; background: none; border: 0; color: #9ca3af; text-transform: uppercase; letter-spacing: .04em; font-size: .78rem; font-weight: 700; padding: .8rem .8rem .4rem; cursor: pointer; text-align: left; }
+.titulo-grupo:hover, .titulo-grupo.atual { color: var(--ouro); background: none; }
+.links-grupo { display: flex; flex-direction: column; gap: .15rem; }
+.links-grupo[hidden] { display: none; }
+.links-grupo a { padding-left: 1.2rem; }
 .lateral-rodape { padding: 1rem; border-top: 1px solid rgba(224,169,31,.35); display: grid; gap: .6rem; }
 .lateral-rodape .quem { display: grid; font-size: .9rem; }
 .lateral-rodape .quem span { opacity: .75; font-size: .8rem; }
@@ -429,3 +434,15 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .resumo-linha[open] > summary::before { content: '▾'; }
 .resumo-linha > summary > span { flex: 1; }
 .resumo-linha strong { white-space: nowrap; }
+
+/* Tela Ordem do menu */
+.ordem-grupos { display: grid; gap: .8rem; }
+.ordem-grupo .ordem-topo { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin-bottom: .5rem; }
+.ordem-grupo .ordem-topo input { flex: 1; min-width: 10rem; font-weight: 600; }
+.ordem-links { list-style: none; padding: 0; margin: 0; display: grid; gap: .3rem; min-height: 2.2rem; }
+.ordem-link { display: flex; align-items: center; gap: .4rem; padding: .45rem .6rem; border: 1px solid var(--borda); border-radius: 8px; background: #fafafa; cursor: grab; flex-wrap: wrap; }
+.ordem-link .nome { flex: 1; min-width: 8rem; }
+.ordem-link.arrastando { opacity: .4; }
+.ordem-links.alvo, .ordem-link.alvo { outline: 2px dashed var(--ouro); }
+.botao-mini { padding: .3rem .55rem; min-width: 2.2rem; }
+.ordem-link select { max-width: 12rem; }
