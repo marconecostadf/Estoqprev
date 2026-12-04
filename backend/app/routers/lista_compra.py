@@ -123,6 +123,13 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     canceladas = await db.separacoes.update_many(
         {"situacao": "reservada"}, {"$set": {"situacao": "cancelada", "cancelada_em": agora,
                                              "cancelada_por_geracao": geracao_id}})
+    # lista anterior (para o resumo: o que entrou, mudou ou saiu)
+    anterior = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
+    antes: dict[str, dict] = {}
+    if anterior:
+        async for i in db.itens_compra.find({"geracao_id": anterior["_id"]}, {"produto_codigo": 1, "produto_nome": 1, "quantidade": 1}):
+            a = antes.setdefault(i["produto_codigo"], {"codigo": i["produto_codigo"], "nome": i.get("produto_nome"), "quantidade": 0})
+            a["quantidade"] += i["quantidade"]
     await db.geracoes_lista.update_many({"ativa": True}, {"$set": {"ativa": False, "substituida_em": agora}})
     # o que não foi buscado (a comprar ou não encontrado) é recalculado na lista nova
     await db.itens_compra.update_many({"ativa": True, "situacao": {"$in": ["a_comprar", "nao_encontrado"]}},
@@ -224,7 +231,21 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         await db.separacoes.insert_many(separacoes)
     if itens:
         await db.itens_compra.insert_many(itens)
+    # resumo do que mudou em relação à lista anterior (04/12/2026)
+    agora_q = {i["produto_codigo"]: i for i in itens}
+    incluidos = [{"codigo": c, "nome": i["produto_nome"], "quantidade": i["quantidade"]}
+                 for c, i in agora_q.items() if c not in antes]
+    alterados = [{"codigo": c, "nome": i["produto_nome"], "antes": antes[c]["quantidade"], "depois": i["quantidade"]}
+                 for c, i in agora_q.items() if c in antes and antes[c]["quantidade"] != i["quantidade"]]
+    sairam = [a for c, a in antes.items() if c not in agora_q]
+    por_nome = lambda x: x["nome"] or ""  # noqa: E731
+    mudancas = {"tinha_lista_anterior": bool(anterior), "incluidos": sorted(incluidos, key=por_nome),
+                "alterados": sorted(alterados, key=por_nome), "sairam": sorted(sairam, key=por_nome)}
+    transferir = await _para_transferir_pela_validade(db, params["prazo_alerta_validade_dias"])
     resumo = {
+        "produtos_incluidos": len(incluidos), "produtos_alterados": len(alterados), "produtos_sairam": len(sairam),
+        "produtos_do_central": len({s["produto_codigo"] for s in separacoes}),
+        "transferir_validade_produtos": transferir["produtos"], "transferir_validade_unidades": transferir["unidades"],
         "produtos_com_necessidade": len(necessidades),
         "itens_para_comprar": len(itens), "unidades_para_comprar": sum(i["quantidade"] for i in itens),
         "separacoes": len(separacoes), "unidades_do_central": sum(s["quantidade"] for s in separacoes),
@@ -233,11 +254,26 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     geracao = marca_teste({
         "_id": geracao_id, "ativa": True, "data": agora, "funcionario_id": usuario["_id"],
         "funcionario_nome": usuario["nome"], "resumo": resumo, "modo": modo, "modo_nome": MODOS[modo], "vencidos_retidos": vencidos_retidos,
-        "prazo_alerta_dias": params["prazo_alerta_validade_dias"],
+        "prazo_alerta_dias": params["prazo_alerta_validade_dias"], "mudancas": mudancas,
     })
     await db.geracoes_lista.insert_one(geracao)
     await registrar("lista_compra_gerada", usuario, "geracao_lista", geracao_id, resumo)
     return await _montar(db, geracao)
+
+
+async def _para_transferir_pela_validade(db, prazo: int) -> dict:
+    """Produtos dos mercadinhos perto de vencer (ainda não vencidos) que outro mercadinho pede: são os que a tela
+    Validade e transferências sugere transferir. (O central perto de vencer já sai pela separação, com a validade
+    em destaque, e não entra aqui para não contar duas vezes.)"""
+    pedem: dict[str, set] = {}
+    async for e in db.estoque_mercadinho.find({"ativo": True, "quantidade_pedida": {"$gt": 0}}, {"produto_codigo": 1, "mercadinho_id": 1}):
+        pedem.setdefault(e["produto_codigo"], set()).add(e["mercadinho_id"])
+    produtos, unidades = set(), 0
+    async for v in db.validades_mercadinho.find({"quantidade": {"$gt": 0}}):
+        if situacao_validade(v.get("validade"), prazo)[0] == "alerta" and pedem.get(v["produto_codigo"], set()) - {v["mercadinho_id"]}:
+            produtos.add(v["produto_codigo"])
+            unidades += v["quantidade"]
+    return {"produtos": len(produtos), "unidades": unidades}
 
 
 async def _montar(db, geracao: dict) -> dict:

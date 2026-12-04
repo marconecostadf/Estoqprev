@@ -241,3 +241,31 @@ async def test_estoque_critico_so_compra_quem_esta_no_minimo_ou_abaixo(client, a
     assert (compra_de(res, "P"), compra_de(res, "A"), compra_de(res, "B")) == (7, 6, 10)
     assert res["geracao"]["modo"] == "planograma"
     assert (await client.post("/api/lista-compra/gerar", headers=admin, json={"modo": "x"})).status_code == 422
+
+
+async def test_resumo_da_geracao_incluidos_alterados_central_e_transferencia(client, admin, cenario, db):
+    """04/12/2026: no fim da lista, resumo do que entrou, mudou e saiu, do central e da transferência pela validade."""
+    estoque, central = cenario
+    await estoque("P", minimo=10, local=2)                 # 1001: 8
+    await estoque("A", minimo=4, local=0, codigo="2002")   # 2002: 4
+    res = await gerar(client, admin)
+    m = res["geracao"]["mudancas"]
+    assert m["tinha_lista_anterior"] is False and {i["codigo"] for i in m["incluidos"]} == {"1001", "2002"}
+    # segunda lista: 1001 muda (central cobre 3), 2002 sai, 3003 entra
+    await db.estoque_mercadinho.update_one({"_id": "A-2002"}, {"$set": {"quantidade_pedida": 0}})
+    await estoque("B", minimo=5, local=0, codigo="3003")
+    await central(3)
+    # Pipoca vencendo no mercadinho A e pedida pelo B: sugestão de transferência
+    await db.validades_mercadinho.insert_many([
+        {"_id": "v1", "mercadinho_id": "A", "produto_codigo": "3003", "quantidade": 4, "validade": dia(3), "is_test": True},
+        {"_id": "v2", "mercadinho_id": "B", "produto_codigo": "3003", "quantidade": 9, "validade": dia(3), "is_test": True},
+        {"_id": "v3", "mercadinho_id": "A", "produto_codigo": "1001", "quantidade": 7, "validade": dia(-1), "is_test": True}])
+    res = await gerar(client, admin)
+    m, r = res["geracao"]["mudancas"], res["geracao"]["resumo"]
+    assert [i["codigo"] for i in m["incluidos"]] == ["3003"]
+    assert m["alterados"] == [{"codigo": "1001", "nome": "TESTE Coca", "antes": 8, "depois": 5}]
+    assert [i["codigo"] for i in m["sairam"]] == ["2002"]
+    assert (r["produtos_incluidos"], r["produtos_alterados"], r["produtos_sairam"]) == (1, 1, 1)
+    assert r["produtos_do_central"] == 1 and r["unidades_do_central"] == 3
+    # só a do A (o B pede o produto); a do B não tem outro mercadinho pedindo; vencido não conta
+    assert (r["transferir_validade_produtos"], r["transferir_validade_unidades"]) == (1, 4)

@@ -418,3 +418,14 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .opcao-modo > span { display: grid; gap: .1rem; }
 .opcao-modo.escolhida { border-color: var(--ouro); box-shadow: 0 0 0 1px var(--ouro); background: #fffbeb; }
 @media (max-width: 480px) { .gerar-lista > button { justify-self: stretch; } }
+
+/* Lista de compra: resumo da geração (04/12/2026) */
+.resumo-geracao { margin-top: 1rem; display: grid; gap: .25rem; max-width: 720px; }
+.resumo-geracao h3 { margin: 0 0 .25rem; }
+.resumo-linha { border-top: 1px solid var(--borda); padding: .5rem 0; }
+div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; }
+.resumo-linha > summary { list-style: none; color: var(--texto); }
+.resumo-linha > summary::before { content: '▸'; color: var(--sutil); margin-right: .35rem; }
+.resumo-linha[open] > summary::before { content: '▾'; }
+.resumo-linha > summary > span { flex: 1; }
+.resumo-linha strong { white-space: nowrap; }
