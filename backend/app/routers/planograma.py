@@ -31,6 +31,7 @@ from ..auditoria import registrar
 from ..db import get_db, marca_teste
 from ..security import exige
 from .central import situacao_validade
+from .compras import _avisar as avisar_item
 from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de
 from .importacao import interpretar as interpretar_touchpay
 from .parametros import ler_parametros
@@ -509,7 +510,9 @@ class ConfirmaLimpeza(BaseModel):
 @router.post("/limpar-base")
 async def limpar_base(dados: ConfirmaLimpeza, usuario: dict = Depends(pode)):
     """Botão "Limpar base" (antes da rodada da semana): zera a lista de todos os mercadinhos, com as validades,
-    e cancela a rodada aberta. O estoque central (lista, lotes e quantidades) não é mexido."""
+    cancela a rodada aberta e zera a lista do Comprar no mercado (lista de compra atual e reservas do central
+    ainda não separadas). O estoque central (lista, lotes e quantidades) não é mexido, e compras já feitas
+    continuam valendo (entregas e entradas no central)."""
     if dados.confirmacao.strip().upper() != "LIMPAR":
         raise HTTPException(422, 'Para limpar a base, digite LIMPAR.')
     db = get_db()
@@ -518,6 +521,18 @@ async def limpar_base(dados: ConfirmaLimpeza, usuario: dict = Depends(pode)):
     await db.mercadinhos.update_many({}, {"$unset": {"ultimo_planograma_em": "", "ultima_validade_planograma_em": ""}})
     r = await db.rodadas_central.update_many({"situacao": ABERTA}, {"$set": {
         "situacao": "cancelada", "cancelada_em": agora, "cancelada_por": usuario["nome"], "motivo": "Limpar base"}})
-    res = {"produtos_apagados": apagados, "rodada_cancelada": r.modified_count > 0}
+    # zera a lista do Comprar no mercado
+    itens = [i async for i in db.itens_compra.find({"ativa": True})]
+    if itens:
+        await db.itens_compra.update_many({"_id": {"$in": [i["_id"] for i in itens]}},
+                                          {"$set": {"ativa": False, "zerado_em": agora, "zerado_por": "Limpar base"}})
+    await db.geracoes_lista.update_many({"ativa": True}, {"$set": {"ativa": False, "substituida_em": agora,
+                                                                   "zerada_por": "Limpar base"}})
+    reservas = await db.separacoes.update_many({"situacao": "reservada"}, {"$set": {
+        "situacao": "cancelada", "cancelada_em": agora, "cancelada_por": "Limpar base"}})
+    for i in itens:  # quem estiver com o Comprar no mercado aberto vê a lista zerar na hora
+        await avisar_item({**i, "ativa": False})
+    res = {"produtos_apagados": apagados, "rodada_cancelada": r.modified_count > 0,
+           "itens_compra_zerados": len(itens), "reservas_canceladas": reservas.modified_count}
     await registrar("planograma_base_limpa", usuario, "produtos_mercadinho", None, res)
     return res

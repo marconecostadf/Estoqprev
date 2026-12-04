@@ -250,7 +250,7 @@ async def test_limpar_base_zera_listas_e_cancela_rodada(client, admin, mercs, db
     assert r.status_code == 422
     assert await db.produtos_mercadinho.count_documents({}) == 2
     r = await client.post("/api/planograma/limpar-base", headers=admin, json={"confirmacao": "limpar"})
-    assert r.json() == {"produtos_apagados": 2, "rodada_cancelada": True}
+    assert r.json() == {"produtos_apagados": 2, "rodada_cancelada": True, "itens_compra_zerados": 0, "reservas_canceladas": 0}
     assert await db.produtos_mercadinho.count_documents({}) == 0
     resumo = (await client.get("/api/planograma/mercadinhos", headers=admin)).json()
     assert all(m["produtos"] == 0 and m["ultimo_planograma_em"] is None for m in resumo)
@@ -283,3 +283,22 @@ async def test_validade_associar_ponto_a_outro_mercadinho(client, admin, mercs, 
     dois = vencer((PONTO_A, COCA, datetime(2027, 1, 1)), (PONTO_B, COCA, datetime(2027, 1, 1)))
     r = (await enviar_validade(client, admin, "previa", dois, {"144480": b, "155555": b})).json()
     assert r["ok"] is False and "dois pontos" in r["erros"][0]
+
+
+async def test_limpar_base_zera_tambem_o_comprar_no_mercado(client, admin, mercs, db):
+    await db.geracoes_lista.insert_one({"_id": "g1", "ativa": True, "data": "2026-12-03", "is_test": True})
+    await db.itens_compra.insert_many([
+        {"_id": "i1", "geracao_id": "g1", "ativa": True, "situacao": "a_comprar", "produto_codigo": COCA[0], "is_test": True},
+        {"_id": "i2", "geracao_id": "g1", "ativa": True, "situacao": "comprado", "produto_codigo": AGUA[0], "is_test": True},
+        {"_id": "i0", "geracao_id": "g0", "ativa": False, "situacao": "a_comprar", "produto_codigo": COCA[0], "is_test": True}])
+    await db.separacoes.insert_many([
+        {"_id": "s1", "geracao_id": "g1", "situacao": "reservada", "is_test": True},
+        {"_id": "s2", "geracao_id": "g1", "situacao": "enviada", "is_test": True}])
+    r = await client.post("/api/planograma/limpar-base", headers=admin, json={"confirmacao": "LIMPAR"})
+    assert r.status_code == 200, r.text
+    assert r.json()["itens_compra_zerados"] == 2 and r.json()["reservas_canceladas"] == 1
+    lista = (await client.get("/api/compras/lista", headers=admin)).json()
+    assert lista == {"geracao": None, "itens": []}
+    # compra já feita continua valendo (a entrega enviada fica)
+    assert (await db.separacoes.find_one({"_id": "s2"}))["situacao"] == "enviada"
+    assert (await db.separacoes.find_one({"_id": "s1"}))["situacao"] == "cancelada"
