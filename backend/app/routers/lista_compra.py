@@ -51,6 +51,36 @@ async def enviado_apos_excel(mercadinho_id: str, produto_codigo: str, desde: dat
     return total
 
 
+async def enviados_por_produto(mercadinhos: dict[str, dict]) -> dict[tuple, int]:
+    """O mesmo que enviado_apos_excel, para todos os mercadinhos e produtos de uma vez (2 consultas no banco em vez
+    de 2 por produto: é o que deixava a geração da lista lenta)."""
+    db = get_db()
+    desde = {mid: m.get("data_picklist") or m.get("ultima_importacao_em") for mid, m in mercadinhos.items()}
+    total: dict[tuple, int] = {}
+
+    def depois(mid, quando) -> bool:
+        d = desde.get(mid)
+        return quando is not None and (d is None or _utc(quando) > _utc(d))
+
+    async for s in db.separacoes.find({"mercadinho_id": {"$in": list(mercadinhos)}, "situacao": {"$in": list(JA_ENVIADA)}},
+                                      {"mercadinho_id": 1, "produto_codigo": 1, "enviado_em": 1, "quantidade": 1,
+                                       "quantidade_recebida": 1}):
+        if depois(s["mercadinho_id"], s.get("enviado_em")):
+            k = (s["mercadinho_id"], s["produto_codigo"])
+            q = s["quantidade_recebida"] if s.get("quantidade_recebida") is not None else s["quantidade"]
+            total[k] = total.get(k, 0) + q
+    async for t in db.transferencias.find({"destino_mercadinho_id": {"$in": list(mercadinhos)}},
+                                          {"destino_mercadinho_id": 1, "produto_codigo": 1, "data": 1, "quantidade": 1}):
+        if depois(t["destino_mercadinho_id"], t.get("data")):
+            k = (t["destino_mercadinho_id"], t["produto_codigo"])
+            total[k] = total.get(k, 0) + t["quantidade"]
+    return total
+
+
+def _utc(d: datetime) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
 async def _lock(db, dono: str) -> None:
     agora = datetime.now(timezone.utc)
     await db.travas.delete_one({"_id": "gerar_lista", "desde": {"$lt": agora - timedelta(minutes=2)}})  # trava esquecida
@@ -107,27 +137,32 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         pendentes[k] = pendentes.get(k, 0) + s["quantidade"]
     precos = {(p["mercadinho_id"], p["produto_codigo"]): p["preco_venda"]
               async for p in db.precos_mercadinho.find({"mercadinho_id": {"$in": list(mercadinhos)}})}
-    venda_cadastro: dict[str, float | None] = {}
+    enviados = await enviados_por_produto(mercadinhos)
+    linhas = []
     async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}}):
         m = mercadinhos[e["mercadinho_id"]]
         # necessidade = "Quantidade" do picklist do TouchPay (desejada − atual), menos o que já foi mandado depois dele
         if modo == "critico" and not no_critico(e):
             continue
         pedida = e.get("quantidade_pedida") or 0
-        enviado = await enviado_apos_excel(m["_id"], e["produto_codigo"], m.get("data_picklist") or m.get("ultima_importacao_em"))
+        if pedida <= 0:
+            continue
+        enviado = enviados.get((m["_id"], e["produto_codigo"]), 0)
         pend = pendentes.get((m["_id"], e["produto_codigo"]), 0)
         nec = math.ceil(pedida - enviado - pend - 1e-9)
         if nec <= 0:
             continue
         # preço de venda: tabela de preços do mercadinho; senão o do planograma; senão o cadastro geral.
         # compra = venda x percentual dos parâmetros
-        venda = precos.get((m["_id"], e["produto_codigo"])) or e.get("preco_planograma")
-        if venda is None:
-            if e["produto_codigo"] not in venda_cadastro:
-                prod = await db.produtos.find_one({"codigo": e["produto_codigo"]}) or {}
-                venda_cadastro[e["produto_codigo"]] = prod.get("preco_venda")
-            venda = venda_cadastro[e["produto_codigo"]]
-        e["preco_venda"] = venda
+        e["preco_venda"] = precos.get((m["_id"], e["produto_codigo"])) or e.get("preco_planograma")
+        linhas.append((m, e, nec, enviado, pend))
+    # produtos sem preço no mercadinho nem no planograma: preço do cadastro geral, numa consulta só
+    sem_preco = list({e["produto_codigo"] for _, e, *_ in linhas if e["preco_venda"] is None})
+    venda_cadastro = {p["codigo"]: p.get("preco_venda") async for p in
+                      db.produtos.find({"codigo": {"$in": sem_preco}}, {"codigo": 1, "preco_venda": 1})} if sem_preco else {}
+    for m, e, nec, enviado, pend in linhas:
+        if e["preco_venda"] is None:
+            e["preco_venda"] = venda_cadastro.get(e["produto_codigo"])
         preco_compra, _ = custo_de_compra(None, e["preco_venda"], params["percentual_custo"])
         necessidades.setdefault(e["produto_codigo"], []).append({
             "mercadinho": m, "necessidade": nec, "estoque": e, "preco_compra": preco_compra,
