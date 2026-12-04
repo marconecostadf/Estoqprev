@@ -11,7 +11,6 @@ PERMISSOES: dict[str, str] = {
     "mercadinhos": "Cadastro de mercadinhos",
     "parametros": "Parâmetros",
     "auditoria": "Registro de auditoria",
-    "importacao": "Importação de planilhas",
     "planograma": "Importar planograma (lista do mercadinho e estoque central)",
     "estoque_central": "Estoque central",
     "lista_compra": "Lista de compra (gerar e consultar)",

@@ -13,7 +13,6 @@ export const TELAS = [
   { caminho: '/sindicos', nome: 'Síndicos', permissao: 'sindicos' },
   { caminho: '/cobranca', nome: 'Cobrança', permissao: 'cobranca' },
   { caminho: '/estoque-central', nome: 'Estoque central', permissao: 'estoque_central' },
-  { caminho: '/importacao', nome: 'Importar do TouchPay', permissao: 'importacao' },
   { caminho: '/planograma', nome: 'Importar planograma', permissao: 'planograma' },
   { caminho: '/funcionarios', nome: 'Funcionários', permissao: 'funcionarios' },
   { caminho: '/aprovacao-acesso', nome: 'Aprovação de acesso', permissao: 'acessos' },

@@ -256,10 +256,10 @@ async def test_resumo_da_geracao_incluidos_alterados_central_e_transferencia(cli
     await estoque("B", minimo=5, local=0, codigo="3003")
     await central(3)
     # Pipoca vencendo no mercadinho A e pedida pelo B: sugestão de transferência
-    await db.validades_mercadinho.insert_many([
-        {"_id": "v1", "mercadinho_id": "A", "produto_codigo": "3003", "quantidade": 4, "validade": dia(3), "is_test": True},
-        {"_id": "v2", "mercadinho_id": "B", "produto_codigo": "3003", "quantidade": 9, "validade": dia(3), "is_test": True},
-        {"_id": "v3", "mercadinho_id": "A", "produto_codigo": "1001", "quantidade": 7, "validade": dia(-1), "is_test": True}])
+    await db.produtos_mercadinho.insert_many([
+        {"_id": "v1", "mercadinho_id": "A", "produto_codigo": "3003", "ativo": True, "quantidade_validade": 4, "validade": dia(3), "is_test": True},
+        {"_id": "v2", "mercadinho_id": "B", "produto_codigo": "3003", "ativo": True, "quantidade_validade": 9, "validade": dia(3), "is_test": True},
+        {"_id": "v3", "mercadinho_id": "A", "produto_codigo": "1001", "ativo": True, "quantidade_validade": 7, "validade": dia(-1), "is_test": True}])
     res = await gerar(client, admin)
     m, r = res["geracao"]["mudancas"], res["geracao"]["resumo"]
     assert [i["codigo"] for i in m["incluidos"]] == ["3003"]

@@ -14,8 +14,8 @@ async def base(db, cenario):  # noqa: F811
         {"_id": "p2", "codigo": "2001", "nome": "TESTE Pipoca Bacon", "is_test": True},
         {"_id": "p3", "codigo": "2002", "nome": "TESTE Pipoca Natural", "is_test": True},
     ])
-    await db.validades_mercadinho.insert_one({"_id": "v1", "mercadinho_id": "P", "produto_codigo": "2001",
-                                              "nome": "TESTE Pipoca Bacon", "quantidade": 5, "validade": dia(60), "is_test": True})
+    await db.produtos_mercadinho.insert_one({"_id": "v1", "mercadinho_id": "P", "produto_codigo": "2001",
+                                              "nome": "TESTE Pipoca Bacon", "ativo": True, "quantidade_validade": 5, "validade": dia(60), "is_test": True})
     await db.precos_mercadinho.insert_many([
         {"_id": "pr2", "mercadinho_id": "P", "produto_codigo": "2001", "preco_venda": 5.0, "is_test": True},
         {"_id": "pr3", "mercadinho_id": "P", "produto_codigo": "2002", "preco_venda": 4.0, "is_test": True},

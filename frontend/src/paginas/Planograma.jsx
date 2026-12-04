@@ -66,7 +66,7 @@ function Enviar({ rodada, aoEnviar }) {
     <div className="cartao" data-testid="enviar-planograma">
       <h3>Enviar planograma</h3>
       <p className="onde">No TouchPay: <strong>{ONDE.join(' › ')}</strong> (versão Excel)</p>
-      <p className="sutil">Um arquivo por mercadinho. Ele atualiza a lista do mercadinho na hora e conta para a rodada do estoque central.</p>
+      <p className="sutil">Um arquivo por mercadinho. Ele atualiza a lista e o preço de venda do mercadinho na hora e conta para a rodada do estoque central.</p>
       <label htmlFor="plan-merc">Mercadinho deste arquivo</label>
       <select id="plan-merc" value={mercadinhoId} onChange={(e) => { setMercadinhoId(e.target.value); setPrevia(null) }}>
         <option value="">Escolha…</option>
@@ -263,7 +263,7 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
       <h3>Datas de validade</h3>
       <p className="onde">No TouchPay: <strong>Estoque › Relatórios operacionais › Produtos a vencer</strong></p>
       <p className="sutil">Um arquivo só com todos os mercadinhos. O app separa pelo ponto de venda e troca a validade da lista
-        de cada mercadinho que veio no arquivo. O mesmo envio atualiza a tela Validade e transferências. Pode enviar quando quiser.</p>
+        de cada mercadinho que veio no arquivo. A validade fica no registro de cada produto da lista e vale para todas as telas (Validade e transferências, painel e lista de compra). Pode enviar quando quiser.</p>
       <label htmlFor="val-arq">Arquivo de validade (.xlsx)</label>
       <input key={versao} id="val-arq" ref={campo} type="file" accept=".xlsx,.xls"
         onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setVinculos({}); setErro(''); setOk('') }} />
@@ -293,7 +293,7 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
             <li key={p.codigo}>
               <strong>{p.mercadinho_nome}</strong>: {p.resumo.no_arquivo} registros no arquivo, {p.resumo.atualizados} com validade, {p.resumo.sem_validade} ficam sem validade,
               {' '}{p.resumo.vencidos} vencidos e {p.resumo.vencendo} vencendo.
-              <ListaProdutos titulo="Fora da lista do mercadinho (ignorados)" itens={p.resumo.fora_da_lista} />
+              <ListaProdutos titulo="Fora da lista do mercadinho (não são gravados)" itens={p.resumo.fora_da_lista} />
             </li>
           ))}
         </ul>

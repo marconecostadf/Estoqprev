@@ -14,15 +14,15 @@ def dia(n):
 
 @pytest.fixture
 async def base(db, cenario):  # noqa: F811
-    """P e A pedem Coca no picklist (A pede mais); P tem Coca vencendo e vencida; central com lote vencendo."""
+    """P e A pedem Coca no picklist (A pede mais); P tem Coca vencendo e A vencida; central com lote vencendo."""
     estoque, central = cenario
     await estoque("P", minimo=2, local=0, preco_venda=10.0)
     await estoque("A", minimo=9, local=0, preco_venda=12.0)
     await central(20, validade=dia(5), custo=6.0)
-    await db.validades_mercadinho.insert_many([
-        {"_id": "v1", "mercadinho_id": "P", "produto_codigo": "1001", "nome": "TESTE Coca", "quantidade": 6, "validade": dia(7), "is_test": True},
-        {"_id": "v2", "mercadinho_id": "P", "produto_codigo": "1001", "nome": "TESTE Coca", "quantidade": 2, "validade": dia(-1), "is_test": True},
-        {"_id": "v3", "mercadinho_id": "B", "produto_codigo": "1001", "nome": "TESTE Coca", "quantidade": 4, "validade": dia(300), "is_test": True},
+    await db.produtos_mercadinho.insert_many([
+        {"_id": "v1", "mercadinho_id": "P", "produto_codigo": "1001", "nome": "TESTE Coca", "ativo": True, "quantidade_validade": 6, "validade": dia(7), "is_test": True},
+        {"_id": "v2", "mercadinho_id": "A", "produto_codigo": "1001", "nome": "TESTE Coca", "ativo": True, "quantidade_validade": 2, "validade": dia(-1), "is_test": True},
+        {"_id": "v3", "mercadinho_id": "B", "produto_codigo": "1001", "nome": "TESTE Coca", "ativo": True, "quantidade_validade": 4, "validade": dia(300), "is_test": True},
     ])
     return estoque
 
@@ -54,7 +54,7 @@ async def test_mercadinho_para_mercadinho(client, admin, base, db):
     t = r.json()
     assert t["origem_nome"] == "Mercadinho P" and t["destino_nome"] == "Mercadinho A"
     assert t["custo_unitario"] == 6.0 and t["valor"] == 24.0 and t["funcionario_nome"] == "Admin Teste"
-    assert (await db.validades_mercadinho.find_one({"_id": "v1"}))["quantidade"] == 2
+    assert (await db.produtos_mercadinho.find_one({"_id": "v1"}))["quantidade_validade"] == 2
     r = await transferir(client, admin, {"tipo": "mercadinho", "registro_id": "v1"}, {"tipo": "mercadinho", "mercadinho_id": "A"}, 3)
     assert r.status_code == 422 and "só 2" in r.json()["detail"]
     r = await transferir(client, admin, {"tipo": "mercadinho", "registro_id": "v1"}, {"tipo": "mercadinho", "mercadinho_id": "P"}, 1)
@@ -68,8 +68,8 @@ async def test_mercadinho_para_central_devolucao(client, admin, base, db):
     lote = await db.lotes_central.find_one({"_id": "lote-1001"})
     assert lote["quantidade"] == 22 and lote["validade"] == dia(-1)  # fica a validade mais antiga
     mov = await db.movimentacoes_central.find_one({"tipo": "devolucao_mercadinho"})
-    assert mov["quantidade"] == 2 and mov["origem"] == "Devolução de Mercadinho P" and mov["transferencia_id"] == r.json()["id"]
-    assert mov["funcionario_nome"] == "Admin Teste" and mov["custo_unitario"] == 6.0
+    assert mov["quantidade"] == 2 and mov["origem"] == "Devolução de Mercadinho A" and mov["transferencia_id"] == r.json()["id"]
+    assert mov["funcionario_nome"] == "Admin Teste" and mov["custo_unitario"] == 7.2  # preço de A (12) x 60%
 
 
 async def test_central_para_mercadinho(client, admin, base, db):
@@ -85,7 +85,7 @@ async def test_central_para_mercadinho(client, admin, base, db):
 
 
 async def test_vencido_so_volta_para_o_central(client, admin, base, db):
-    r = await transferir(client, admin, {"tipo": "mercadinho", "registro_id": "v2"}, {"tipo": "mercadinho", "mercadinho_id": "A"}, 1)
+    r = await transferir(client, admin, {"tipo": "mercadinho", "registro_id": "v2"}, {"tipo": "mercadinho", "mercadinho_id": "P"}, 1)
     assert r.status_code == 422 and "vencido" in r.json()["detail"]
     await db.lotes_central.update_one({"_id": "lote-1001"}, {"$set": {"validade": dia(-3)}})
     r = await transferir(client, admin, {"tipo": "central", "lote_id": "lote-1001"}, {"tipo": "mercadinho", "mercadinho_id": "A"}, 1)

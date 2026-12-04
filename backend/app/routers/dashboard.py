@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from ..calculos import valor
 from ..db import get_db
+from ..validades_mercadinho import registros_validade
 from ..security import usuario_atual
 from ..util import saida
 from .central import alertas as alertas_validade, situacao_validade
@@ -25,7 +26,7 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
         prazo = params["prazo_alerta_validade_dias"]
         ativos = [m["_id"] async for m in db.mercadinhos.find({"ativo": True}, {"_id": 1})]
         venc, alerta = 0, 0
-        async for v in db.validades_mercadinho.find({"quantidade": {"$gt": 0}, "mercadinho_id": {"$in": ativos}}):
+        async for v in registros_validade(ativos, so_com_quantidade=True):
             sit = situacao_validade(v.get("validade"), prazo)[0]
             venc += sit == "vencido"
             alerta += sit == "alerta"
@@ -63,7 +64,7 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
             g["itens"] += 1
         cards["separacao"] = sorted(por_merc.values(), key=lambda g: (not g["prioritario"], g["mercadinho_nome"] or ""))
 
-    if perms & {"importacao", "lista_compra", "mercadinhos"}:
+    if perms & {"planograma", "lista_compra", "mercadinhos"}:
         agora = datetime.now(timezone.utc)
         limite = params["dias_alerta_importacao"]
         mercs = []

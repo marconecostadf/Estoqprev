@@ -213,26 +213,53 @@ async def test_validade_arquivo_unico_separa_por_mercadinho(client, admin, mercs
     assert await db.importacoes.count_documents({"tipo": "validade_planograma"}) == 3
 
 
-async def test_validade_alimenta_registro_de_vencidos_de_todos_os_mercadinhos(client, admin, mercs, db):
-    """O arquivo do quadro Datas de validade também alimenta Validade e transferências de cada mercadinho,
-    não só a lista (antes, esse registro só tinha o que veio pela tela antiga)."""
+async def test_validade_fica_no_registro_do_produto_e_alimenta_validade_e_transferencias(client, admin, mercs, db):
+    """Base única: a validade e a quantidade ficam no registro do produto na lista do mercadinho, e a tela
+    Validade e transferências lê dali, para todos os mercadinhos do arquivo."""
     a, b = mercs["TESTE A"], mercs["TESTE B"]
     await enviar(client, admin, "confirmar", touchpay.planograma([COCA, AGUA]), a)
     await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), b)
-    # registro antigo de A, que deve ser substituído
-    await db.validades_mercadinho.insert_one({"_id": "velho", "mercadinho_id": a, "produto_codigo": "000", "quantidade": 9,
-                                               "validade": "2020-01-01", "is_test": True})
     arq = vencer((PONTO_A, COCA, datetime(2020, 1, 10)), (PONTO_A, PIPOCA, datetime(2020, 2, 1)),
                  (PONTO_B, COCA, datetime(2020, 2, 20)))
     r = await enviar_validade(client, admin, "confirmar", arq, {"144480": a, "155555": b})
     assert r.status_code == 200, r.text
-    regs = [v async for v in db.validades_mercadinho.find({})]
-    assert sorted((v["mercadinho_id"], v["produto_codigo"]) for v in regs) == sorted(
-        [(a, COCA[0]), (a, PIPOCA[0]), (b, COCA[0])])  # todas as linhas do arquivo, por mercadinho
-    assert all(v["is_test"] and v["quantidade"] == 3 for v in regs)
-    vencidos = (await client.get("/api/validade", headers=admin, params={"situacao": "vencido", "local": "mercadinhos"})).json()
-    itens = vencidos["itens"] if isinstance(vencidos, dict) else vencidos
-    assert {i["mercadinho_nome"] for i in itens} == {"TESTE A", "TESTE B"}
+    regs = {(d["mercadinho_id"], d["produto_codigo"]): d async for d in db.produtos_mercadinho.find({"validade": {"$ne": None}})}
+    assert set(regs) == {(a, COCA[0]), (b, COCA[0])}  # PIPOCA não está na lista de A: não é gravada
+    assert all(d["quantidade_validade"] == 3 and d["is_test"] for d in regs.values())
+    assert "validades_mercadinho" not in await db.list_collection_names()
+    d = (await client.get("/api/validade", headers=admin, params={"situacao": "vencido", "local": "mercadinhos"})).json()
+    assert {i["mercadinho_nome"] for i in d["itens"]} == {"TESTE A", "TESTE B"}
+    # transferência desconta a quantidade do próprio registro
+    reg_a = regs[(a, COCA[0])]
+    r = await client.post("/api/validade/transferir", headers=admin, json={
+        "origem": {"tipo": "mercadinho", "registro_id": reg_a["_id"]}, "destino": {"tipo": "central"}, "quantidade": 2})
+    assert r.status_code == 201, r.text
+    assert (await db.produtos_mercadinho.find_one({"_id": reg_a["_id"]}))["quantidade_validade"] == 1
+    # novo planograma não apaga a validade de quem continua na lista
+    await client.post("/api/planograma/rodada/cancelar", headers=admin)
+    assert (await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), a)).status_code == 200
+    assert (await db.produtos_mercadinho.find_one({"_id": reg_a["_id"]}))["validade"] == "2020-01-10"
+
+
+async def test_preco_de_venda_do_mercadinho_vem_do_planograma(client, admin, mercs, db):
+    a, b = mercs["TESTE A"], mercs["TESTE B"]
+    sem_preco = (PIPOCA[0], PIPOCA[1], PIPOCA[2], None, 1)
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA, sem_preco]), a)
+    await enviar(client, admin, "confirmar", touchpay.planograma([(*COCA[:3], 13.5, 1)]), b)
+    precos = {(p["mercadinho_id"], p["produto_codigo"]): p["preco_venda"] async for p in db.precos_mercadinho.find({})}
+    assert precos == {(a, COCA[0]): 12.0, (b, COCA[0]): 13.5}  # cada mercadinho com o seu; sem preço não grava
+    assert all([p["is_test"] async for p in db.precos_mercadinho.find({})])
+
+
+async def test_tela_importar_do_touchpay_saiu(client, admin, db):
+    assert (await client.get("/api/importacao/tipos", headers=admin)).status_code == 404
+    perfis = (await client.get("/api/perfis", headers=admin)).json()
+    assert "importacao" not in {c["chave"] for c in perfis["catalogo"]}
+    # perfil antigo com a permissão: ela sai ao iniciar o app
+    await db.perfis.insert_one({"_id": "antigo", "nome": "TESTE antigo", "permissoes": ["importacao", "planograma"], "is_test": True})
+    from app.seed import garantir_dados_iniciais
+    await garantir_dados_iniciais()
+    assert (await db.perfis.find_one({"_id": "antigo"}))["permissoes"] == ["planograma"]
 
 
 async def test_validade_arquivo_errado(client, admin, mercs):
@@ -352,8 +379,3 @@ async def test_planograma_alimenta_a_lista_de_compra_com_as_regras_do_picklist(c
     assert await db.estoque_mercadinho.count_documents({"ativo": True}) == 0
     r = await client.post("/api/lista-compra/gerar", headers=admin)
     assert r.json()["itens_compra"] == []
-
-
-async def test_importacao_do_picklist_nao_existe_mais(client, admin):
-    tipos = (await client.get("/api/importacao/tipos", headers=admin)).json()
-    assert "picklist" not in tipos and set(tipos) == {"precos", "validades"}
