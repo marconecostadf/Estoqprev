@@ -407,3 +407,14 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 }
 .destino-importacao { display: flex; gap: 1.5rem; flex-wrap: wrap; border: 1px solid var(--borda); border-radius: 12px; padding: .5rem 1rem; margin-bottom: .75rem; }
 .destino-importacao legend { font-weight: 600; padding: 0 .25rem; }
+
+/* Lista de compra: escolha do que comprar (04/12/2026) */
+.gerar-lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.gerar-lista h3 { margin: 0; }
+.gerar-lista > button { justify-self: start; }
+.escolha-modo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: .5rem; max-width: 720px; }
+.opcao-modo { display: flex; gap: .6rem; align-items: flex-start; border: 1px solid var(--borda); border-radius: 10px; padding: .7rem .8rem; cursor: pointer; background: #fff; }
+.opcao-modo input { width: auto; min-height: auto; margin: .2rem 0 0; accent-color: var(--ouro); flex: none; }
+.opcao-modo > span { display: grid; gap: .1rem; }
+.opcao-modo.escolhida { border-color: var(--ouro); box-shadow: 0 0 0 1px var(--ouro); background: #fffbeb; }
+@media (max-width: 480px) { .gerar-lista > button { justify-self: stretch; } }

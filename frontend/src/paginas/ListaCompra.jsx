@@ -32,15 +32,18 @@ export default function ListaCompra() {
         <h2>Lista de compra</h2>
       </div>
       {!confirmar && (
-        <div className="cartao nao-imprimir" role="group" aria-label="O que comprar">
-          <p><strong>O que comprar</strong></p>
-          <label className="caixa"><input type="radio" name="modo" value="planograma" checked={modo === 'planograma'} onChange={() => setModo('planograma')} />
-            Produtos do planograma <span className="sutil">(tudo abaixo do nível de par)</span></label>
-          <label className="caixa"><input type="radio" name="modo" value="critico" checked={modo === 'critico'} onChange={() => setModo('critico')} />
-            Estoque crítico <span className="sutil">(só o que está no Mínimo crítico ou abaixo)</span></label>
-          <div className="acoes">
-            <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>
+        <div className="cartao nao-imprimir gerar-lista" role="group" aria-label="O que comprar">
+          <h3>O que comprar</h3>
+          <div className="escolha-modo">
+            {[['planograma', 'Produtos do planograma', 'Tudo o que está abaixo do nível de par'],
+              ['critico', 'Estoque crítico', 'Só o que está no Mínimo crítico ou abaixo']].map(([v, t, d]) => (
+              <label key={v} className={`opcao-modo${modo === v ? ' escolhida' : ''}`}>
+                <input type="radio" name="modo" value={v} checked={modo === v} onChange={() => setModo(v)} />
+                <span><strong>{t}</strong><span className="sutil">{d}</span></span>
+              </label>
+            ))}
           </div>
+          <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>
         </div>
       )}
       {confirmar && (
