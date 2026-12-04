@@ -263,7 +263,7 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
       <h3>Datas de validade</h3>
       <p className="onde">No TouchPay: <strong>Estoque › Relatórios operacionais › Produtos a vencer</strong></p>
       <p className="sutil">Um arquivo só com todos os mercadinhos. O app separa pelo ponto de venda e troca a validade da lista
-        de cada mercadinho que veio no arquivo. Pode enviar quando quiser.</p>
+        de cada mercadinho que veio no arquivo. O mesmo envio atualiza a tela Validade e transferências. Pode enviar quando quiser.</p>
       <label htmlFor="val-arq">Arquivo de validade (.xlsx)</label>
       <input key={versao} id="val-arq" ref={campo} type="file" accept=".xlsx,.xls"
         onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setVinculos({}); setErro(''); setOk('') }} />

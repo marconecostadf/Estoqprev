@@ -20,6 +20,8 @@ A chave de comparação é o código de barras (único).
    todos os mercadinhos; a coluna "Estoque" diz o ponto de venda, ligado ao mercadinho pelo código do TouchPay.
    Para cada mercadinho do arquivo, a validade da lista é substituída: produto da lista que não veio fica sem
    validade; produto do arquivo que não está na lista é ignorado (aparece na prévia). Não depende da rodada.
+   O mesmo envio também substitui o registro de validades de cada mercadinho do arquivo (todas as linhas, com
+   quantidade), que é o que a tela Validade e transferências, o painel e a lista de compra usam.
 """
 import uuid
 from datetime import datetime, timezone
@@ -32,7 +34,7 @@ from ..db import get_db, marca_teste
 from ..security import exige
 from .central import situacao_validade
 from .compras import _avisar as avisar_item
-from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de
+from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de, gravar_registro_validades
 from .importacao import interpretar as interpretar_touchpay
 from .parametros import ler_parametros
 
@@ -520,8 +522,11 @@ async def confirmar_validade(arquivo: UploadFile = File(...), vinculos: str | No
             await db.produtos_mercadinho.update_one({"mercadinho_id": merc["_id"], "produto_codigo": cod},
                                                     {"$set": {"validade": val, "validade_em": agora}})
         await db.mercadinhos.update_one({"_id": merc["_id"]}, {"$set": {"ultima_validade_planograma_em": agora}})
+        imp_id = str(uuid.uuid4())
+        # o mesmo arquivo alimenta o registro de validades (Validade e transferências, painel, lista de compra)
+        await gravar_registro_validades(merc["_id"], g["registros"], agora, imp_id)
         await db.importacoes.insert_one(marca_teste({
-            "_id": str(uuid.uuid4()), "tipo": "validade_planograma", "mercadinho_id": merc["_id"],
+            "_id": imp_id, "tipo": "validade_planograma", "mercadinho_id": merc["_id"],
             "mercadinho_nome": merc["nome"], "arquivo": arquivo.filename, "data": agora,
             "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "resumo": p["resumo"]}))
         await registrar("planograma_validade_importada", usuario, "mercadinho", merc["_id"], p["resumo"])
