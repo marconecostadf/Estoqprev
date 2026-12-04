@@ -279,3 +279,21 @@ async def test_busca_produto_por_nome_para_o_central(client, admin, cenario, cri
     assert (await client.get("/api/compras/produtos?busca=789", headers=admin)).json() == []
     _, h = await criar_funcionario("comprador")
     assert (await client.get("/api/compras/produtos?busca=coca", headers=h)).status_code == 403
+
+
+async def test_peguei_com_filtro_compra_so_a_parte_do_mercadinho(client, admin, cenario, db):  # noqa: F811
+    item = await preparar(client, admin, cenario)  # P (prioritário) 8, A 6
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin,
+                          json={"de": "a_comprar", "mercadinho_id": "A", "quantidade_comprada": 6, "valor_real_unitario": 8.0})
+    assert r.status_code == 200, r.text
+    comprado = r.json()
+    assert comprado["situacao"] == "comprado" and comprado["id"] != item["id"] and comprado["separado_de"] == item["id"]
+    assert [d["mercadinho_id"] for d in comprado["destinos"]] == ["A"] and comprado["excedente_central"] == 0
+    entregas = [s async for s in db.separacoes.find({"origem": "compra"})]
+    assert [(s["mercadinho_id"], s["quantidade"]) for s in entregas] == [("A", 6)]
+    itens = {i["id"]: i for i in await lista(client, admin)}
+    resto = itens[item["id"]]
+    assert resto["situacao"] == "a_comprar" and resto["quantidade"] == 8 and [d["mercadinho_id"] for d in resto["destinos"]] == ["P"]
+    # mercadinho que não está no item
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin, json={"mercadinho_id": "B"})
+    assert r.status_code == 200  # um destino só: compra o item inteiro normalmente

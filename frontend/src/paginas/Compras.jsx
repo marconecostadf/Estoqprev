@@ -94,23 +94,27 @@ function Item({ item, executar, ocupado, mercadinho }) {
   const [comprando, setComprando] = useState(false)
   const [ajustando, setAjustando] = useState(false)
   const [novaQtd, setNovaQtd] = useState(String(item.quantidade))
+  // com um mercadinho escolhido no filtro, o item mostra só a parte dele
+  const doFiltro = mercadinho && mercadinho !== 'central' ? (item.destinos || []).find((d) => d.mercadinho_id === mercadinho) : null
+  const destinosVisiveis = doFiltro ? [doFiltro] : (item.destinos || [])
   const [rotulo, classe] = ESTADOS[item.situacao] || ['', 'cinza']
   const vouBuscar = () => executar(`/compras/itens/${item.id}/avancar`, { de: item.situacao })
-  const comprar = (corpo) => executar(`/compras/itens/${item.id}/comprado`, { ...corpo, de: item.situacao })
+  const comprar = (corpo) => executar(`/compras/itens/${item.id}/comprado`,
+    { ...corpo, de: item.situacao, ...(doFiltro && item.destinos.length > 1 ? { mercadinho_id: doFiltro.mercadinho_id } : {}) })
   const naoEncontrado = () => executar(`/compras/itens/${item.id}/nao-encontrado`, { de: item.situacao })
   const aberto = EM_ABERTO.includes(item.situacao)
   return (
     <li className={`cartao item-compra estado-${item.situacao}`} data-testid="item-compra">
       <div className="item">
         <strong>{item.produto_nome}</strong>
-        <strong className="qtd">{item.quantidade} un</strong>
+        <strong className="qtd" data-testid="qtd-item">{doFiltro ? doFiltro.quantidade : item.quantidade} un</strong>
       </div>
       <div className="sutil">Cód. {item.produto_codigo}{item.codigo_barras ? ` · Barras ${item.codigo_barras}` : ''}{item.categoria ? ` · ${item.categoria}` : ''}</div>
       <div>Compra prevista {real(item.preco_compra)}{item.preco_venda ? ` · Venda ${real(item.preco_venda)}` : ''}</div>
       <div className="destinos">
         {item.destino === 'central'
           ? <span className="etiqueta destaque">Direto para o estoque central</span>
-          : (item.destinos || []).map((d) => (
+          : destinosVisiveis.map((d) => (
             <span key={d.mercadinho_id} className={`etiqueta ${d.mercadinho_id === mercadinho ? 'destaque' : 'cinza'}`}>{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}</span>
           ))}
       </div>
@@ -127,7 +131,7 @@ function Item({ item, executar, ocupado, mercadinho }) {
       </div>
 
       {comprando && aberto ? (
-        <FormComprado item={item} ocupado={ocupado} aoCancelar={() => setComprando(false)}
+        <FormComprado item={doFiltro ? { ...item, quantidade: doFiltro.quantidade, destinos: [doFiltro] } : item} ocupado={ocupado} aoCancelar={() => setComprando(false)}
           aoConfirmar={async (corpo) => { if (await comprar(corpo)) setComprando(false) }} />
       ) : ajustando ? (
         <form className="acoes nao-imprimir" onSubmit={async (e) => {

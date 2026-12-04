@@ -8,6 +8,7 @@ export default function ListaCompra() {
   const [dados, setDados] = useState(null)
   const [aba, setAba] = useState('comprar')
   const [confirmar, setConfirmar] = useState(false)
+  const [modo, setModo] = useState('planograma')
   const [gerando, setGerando] = useState(false)
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
@@ -17,7 +18,7 @@ export default function ListaCompra() {
   async function gerar() {
     setErro(''); setOk(''); setGerando(true); setConfirmar(false)
     try {
-      const r = await api('/lista-compra/gerar', { metodo: 'POST' })
+      const r = await api('/lista-compra/gerar', { metodo: 'POST', corpo: { modo } })
       setDados(r)
       const s = r.geracao.resumo
       setOk(`Lista gerada: ${s.itens_para_comprar} produto(s) para comprar (${s.unidades_para_comprar} un) e ${s.unidades_do_central} un separadas do estoque central.`)
@@ -29,8 +30,19 @@ export default function ListaCompra() {
     <section>
       <div className="cabecalho">
         <h2>Lista de compra</h2>
-        {!confirmar && <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>}
       </div>
+      {!confirmar && (
+        <div className="cartao nao-imprimir" role="group" aria-label="O que comprar">
+          <p><strong>O que comprar</strong></p>
+          <label className="caixa"><input type="radio" name="modo" value="planograma" checked={modo === 'planograma'} onChange={() => setModo('planograma')} />
+            Produtos do planograma <span className="sutil">(tudo abaixo do nível de par)</span></label>
+          <label className="caixa"><input type="radio" name="modo" value="critico" checked={modo === 'critico'} onChange={() => setModo('critico')} />
+            Estoque crítico <span className="sutil">(só o que está no Mínimo crítico ou abaixo)</span></label>
+          <div className="acoes">
+            <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>
+          </div>
+        </div>
+      )}
       {confirmar && (
         <div className="cartao aviso-confirmar" role="dialog" aria-label="Confirmar geração">
           <p>Gerar uma lista nova <strong>substitui a atual</strong> e libera as reservas do central que ainda não foram separadas. Continuar?</p>
@@ -44,7 +56,7 @@ export default function ListaCompra() {
       {dados && !g && <p className="cartao">Nenhuma lista gerada ainda. Toque em "Gerar lista".</p>}
       {g && (
         <>
-          <p className="sutil">Gerada em {dataHora(g.data)} por {g.funcionario_nome}.</p>
+          <p className="sutil">Gerada em {dataHora(g.data)} por {g.funcionario_nome}{g.modo_nome ? ` · ${g.modo_nome}` : ''}.</p>
           {g.resumo.vencidos_retidos > 0 && (
             <p className="aviso erro">{g.resumo.vencidos_retidos} produto(s) do central estão vencidos e não foram enviados. Confira na tela Estoque central.</p>
           )}

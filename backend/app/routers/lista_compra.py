@@ -14,7 +14,10 @@ import math
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from ..auditoria import registrar
 from ..calculos import custo_de_compra
@@ -57,18 +60,32 @@ async def _lock(db, dono: str) -> None:
         raise HTTPException(409, "Já tem uma lista sendo gerada agora. Aguarde alguns segundos e tente de novo.")
 
 
+class Geracao(BaseModel):
+    # "planograma": todos os produtos abaixo do nível de par; "critico": só os que estão com a quantidade atual
+    # igual ou abaixo do Mínimo crítico do planograma (04/12/2026)
+    modo: Literal["planograma", "critico"] = "planograma"
+
+
+MODOS = {"planograma": "Produtos do planograma", "critico": "Estoque crítico"}
+
+
+def no_critico(e: dict) -> bool:
+    minimo, atual = e.get("minimo_critico"), e.get("estoque_local")
+    return minimo is not None and max(0, atual or 0) <= minimo
+
+
 @router.post("/gerar", status_code=201)
-async def gerar(usuario: dict = Depends(pode)):
+async def gerar(dados: Geracao | None = None, usuario: dict = Depends(pode)):
     db = get_db()
     geracao_id = str(uuid.uuid4())
     await _lock(db, geracao_id)
     try:
-        return await _gerar(db, geracao_id, usuario)
+        return await _gerar(db, geracao_id, usuario, (dados or Geracao()).modo)
     finally:
         await db.travas.delete_one({"_id": "gerar_lista", "dono": geracao_id})
 
 
-async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
+async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -> dict:
     agora = datetime.now(timezone.utc)
     params = await ler_parametros()
 
@@ -94,6 +111,8 @@ async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
     async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}}):
         m = mercadinhos[e["mercadinho_id"]]
         # necessidade = "Quantidade" do picklist do TouchPay (desejada − atual), menos o que já foi mandado depois dele
+        if modo == "critico" and not no_critico(e):
+            continue
         pedida = e.get("quantidade_pedida") or 0
         enviado = await enviado_apos_excel(m["_id"], e["produto_codigo"], m.get("data_picklist") or m.get("ultima_importacao_em"))
         pend = pendentes.get((m["_id"], e["produto_codigo"]), 0)
@@ -178,7 +197,7 @@ async def _gerar(db, geracao_id: str, usuario: dict) -> dict:
     }
     geracao = marca_teste({
         "_id": geracao_id, "ativa": True, "data": agora, "funcionario_id": usuario["_id"],
-        "funcionario_nome": usuario["nome"], "resumo": resumo, "vencidos_retidos": vencidos_retidos,
+        "funcionario_nome": usuario["nome"], "resumo": resumo, "modo": modo, "modo_nome": MODOS[modo], "vencidos_retidos": vencidos_retidos,
         "prazo_alerta_dias": params["prazo_alerta_validade_dias"],
     })
     await db.geracoes_lista.insert_one(geracao)
