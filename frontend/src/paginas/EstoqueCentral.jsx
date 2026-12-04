@@ -24,8 +24,8 @@ function Validade({ lote }) {
   )
 }
 
-// Janela de pesquisa: mostra até 5 produtos encontrados logo abaixo do campo.
-const MAX_SUGESTOES = 5
+// Janela de pesquisa: tem a altura de 5 produtos e rola para ver os demais encontrados.
+const MAX_SUGESTOES = 50
 function JanelaPesquisa({ itens, escolher, rotulo }) {
   if (!itens.length) return null
   return (

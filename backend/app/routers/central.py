@@ -127,7 +127,7 @@ async def buscar_produtos(busca: str = Query(min_length=1), _: dict = Depends(po
                       {"nome": {"$regex": termo, "$options": "i"}}]}
     pct = (await ler_parametros())["percentual_custo"]
     itens = []
-    async for p in get_db().produtos.find(filtro).sort("nome", 1).limit(20):
+    async for p in get_db().produtos.find(filtro).sort("nome", 1).limit(50):
         custo, origem = custo_de_compra(p.get("preco_compra"), p.get("preco_venda"), pct)
         itens.append({"codigo": p["codigo"], "nome": p["nome"], "codigo_barras": p.get("codigo_barras"),
                       "preco_venda": p.get("preco_venda"), "custo_sugerido": custo, "origem_custo": origem})
