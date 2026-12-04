@@ -33,6 +33,7 @@ function Quadro({ arq, mercadinhos, aoImportar }) {
   const [ok, setOk] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const campoArquivo = useRef(null)
+  const [versao, setVersao] = useState(0)
   const id = `arq-${arq.tipo}`
 
   function formulario() {
@@ -60,6 +61,7 @@ function Quadro({ arq, mercadinhos, aoImportar }) {
       setOk(`Importado: ${r.pontos.map((p) => `${p.mercadinho_nome} (${textoResumo(arq.tipo, p.resumo)})`).join('; ')}.`)
       setPrevia(null); setArquivo(null); setVinculos({})
       if (campoArquivo.current) campoArquivo.current.value = ''
+      setVersao((v) => v + 1)
       aoImportar()
     } catch (e) { setErro(e.erros?.length ? `${e.message} ${e.erros.join(' ')}` : e.message) } finally { setOcupado(false) }
   }
@@ -80,7 +82,7 @@ function Quadro({ arq, mercadinhos, aoImportar }) {
         </>
       )}
       <label htmlFor={id}>Arquivo (.xlsx)</label>
-      <input id={id} ref={campoArquivo} type="file" accept=".xlsx,.xls"
+      <input key={versao} id={id} ref={campoArquivo} type="file" accept=".xlsx,.xls"
         onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setErro(''); setOk('') }} />
       <Aviso erro={erro} ok={ok} />
       {previa && semMercadinho.length > 0 && (
@@ -114,7 +116,7 @@ function Quadro({ arq, mercadinhos, aoImportar }) {
             <button onClick={confirmar} disabled={ocupado}>Confirmar importação</button>
             <button className="secundario" onClick={() => setPrevia(null)}>Voltar</button>
           </>
-          : <button onClick={conferir} disabled={ocupado || !arquivo}>{ocupado ? 'Lendo…' : 'Conferir arquivo'}</button>}
+          : <button onClick={conferir} disabled={ocupado}>{ocupado ? 'Lendo…' : 'Conferir arquivo'}</button>}
       </div>
     </div>
   )

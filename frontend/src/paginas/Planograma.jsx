@@ -23,6 +23,7 @@ function Enviar({ rodada, aoEnviar }) {
   const [ok, setOk] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const campo = useRef(null)
+  const [versao, setVersao] = useState(0)
 
   function formulario() {
     const f = new FormData()
@@ -57,6 +58,7 @@ function Enviar({ rodada, aoEnviar }) {
       setOk(msg)
       setPrevia(null); setArquivo(null); setMercadinhoId('')
       if (campo.current) campo.current.value = ''
+      setVersao((v) => v + 1)
       aoEnviar()
     } catch (e) { mostrarErro(e) } finally { setOcupado(false) }
   }
@@ -75,7 +77,7 @@ function Enviar({ rodada, aoEnviar }) {
         ))}
       </select>
       <label htmlFor="plan-arq">Arquivo (.xlsx)</label>
-      <input id="plan-arq" ref={campo} type="file" accept=".xlsx,.xls"
+      <input key={versao} id="plan-arq" ref={campo} type="file" accept=".xlsx,.xls"
         onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setErro(''); setOk('') }} />
       <Aviso erro={erro} ok={ok} />
       {lm && (
@@ -95,7 +97,7 @@ function Enviar({ rodada, aoEnviar }) {
             <button onClick={confirmar} disabled={ocupado || previa.central.ja_enviou_nesta_rodada}>Confirmar importação</button>
             <button className="secundario" onClick={() => setPrevia(null)}>Voltar</button>
           </>
-          : <button onClick={conferir} disabled={ocupado || !arquivo}>{ocupado ? 'Lendo…' : 'Conferir arquivo'}</button>}
+          : <button onClick={conferir} disabled={ocupado}>{ocupado ? 'Lendo…' : 'Conferir arquivo'}</button>}
       </div>
     </div>
   )
@@ -203,6 +205,7 @@ function Validades({ mercadinhos }) {
   const [ok, setOk] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const campo = useRef(null)
+  const [versao, setVersao] = useState(0)
 
   function formulario() {
     const f = new FormData()
@@ -212,6 +215,7 @@ function Validades({ mercadinhos }) {
   }
   async function conferir() {
     setErro(''); setOk(''); setPrevia(null)
+    if (!arquivo) { setErro('Escolha o arquivo de validade.'); return }
     setOcupado(true)
     try { setPrevia(await api('/planograma/validade/previa', { metodo: 'POST', formulario: formulario() })) }
     catch (e) { setErro(e.message) } finally { setOcupado(false) }
@@ -223,6 +227,7 @@ function Validades({ mercadinhos }) {
       setOk(`Validades atualizadas: ${r.pontos.map((p) => `${p.mercadinho_nome} (${p.resumo.atualizados} produtos)`).join('; ')}.`)
       setPrevia(null); setArquivo(null); setVinculos({})
       if (campo.current) campo.current.value = ''
+      setVersao((v) => v + 1)
     } catch (e) { setErro(e.erros?.length ? `${e.message} ${e.erros.join(' ')}` : e.message) } finally { setOcupado(false) }
   }
 
@@ -234,7 +239,7 @@ function Validades({ mercadinhos }) {
       <p className="sutil">Um arquivo só com todos os mercadinhos. O app separa pelo ponto de venda e troca a validade da lista
         de cada mercadinho que veio no arquivo. Pode enviar quando quiser.</p>
       <label htmlFor="val-arq">Arquivo de validade (.xlsx)</label>
-      <input id="val-arq" ref={campo} type="file" accept=".xlsx,.xls"
+      <input key={versao} id="val-arq" ref={campo} type="file" accept=".xlsx,.xls"
         onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setErro(''); setOk('') }} />
       <Aviso erro={erro} ok={ok} />
       {previa && semMercadinho.length > 0 && (
@@ -272,7 +277,7 @@ function Validades({ mercadinhos }) {
             <button onClick={confirmar} disabled={ocupado}>Confirmar validades</button>
             <button className="secundario" onClick={() => setPrevia(null)}>Voltar</button>
           </>
-          : <button onClick={conferir} disabled={ocupado || !arquivo}>{ocupado ? 'Lendo…' : 'Conferir validades'}</button>}
+          : <button onClick={conferir} disabled={ocupado}>{ocupado ? 'Lendo…' : 'Conferir validades'}</button>}
       </div>
     </div>
   )
