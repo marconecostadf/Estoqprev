@@ -202,7 +202,7 @@ async def detalhe(cid: str, _: dict = Depends(pode)):
 
 @router.get("/{cid}/produtos")
 async def produtos(cid: str, busca: str | None = None, _: dict = Depends(pode)):
-    """Produtos para contar: os do local (picklist e "Produtos a vencer", ou lotes do central) e, com busca,
+    """Produtos para contar: os do local (picklist e "Produtos a vencer", ou cadastro e lotes do central) e, com busca,
     qualquer produto do cadastro geral. Não traz a quantidade do sistema (contagem cega)."""
     c = await _conferencia(cid)
     db = get_db()
@@ -213,7 +213,9 @@ async def produtos(cid: str, busca: str | None = None, _: dict = Depends(pode)):
         if codigo and codigo not in lista:
             lista[codigo] = {"produto_codigo": codigo, "produto_nome": nome, "codigo_barras": barras, "contado": codigo in contados}
 
-    if c["local"] == "central":
+    if c["local"] == "central":  # cadastro do central (planograma) e os que têm saldo
+        async for pc in db.produtos_central.find({"ativo": {"$ne": False}}):
+            add(pc["produto_codigo"], pc.get("nome"), None)
         async for l in db.lotes_central.find({"quantidade": {"$gt": 0}}):
             add(l["produto_codigo"], l.get("produto_nome"), None)
     else:

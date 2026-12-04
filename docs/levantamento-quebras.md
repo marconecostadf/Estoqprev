@@ -29,6 +29,27 @@ Pedido do Marcone em 03/12/2026. Substitui a tela **Acerto de estoque** (30/11/2
 2. Ocorrências de qualquer data abatem os levantamentos do mercadinho, sem olhar se o furto foi antes ou depois da contagem.
 3. A diferença de cada produto conta a partir da quantidade do sistema no momento em que ele foi salvo (regra do Acerto, mantida).
 
+## Ajuste de 04/12/2026: o campo é a quantidade da quebra
+
+Pedido do Marcone: o campo de cada produto **vem vazio** e recebe a **quantidade da quebra**, não a contagem.
+- Exemplo 1: o produto tem 10 no estoque e achamos 8. Digita **2** e toca **−**: vai para **Menor** (−2, contado 8).
+- Exemplo 2: o produto tem 10 e contamos 12. Digita **2** e toca **+**: vai para **Maior** (+2, contado 12).
+- − e + ficam desligados enquanto o campo está vazio. Só digitar não muda de aba; o produto muda quando você toca − ou +.
+- Na aba Menor ou Maior o campo mostra a quebra e o botão marcado fica destacado. Dá para corrigir (digitar outro número e tocar de novo) ou tocar **Desfazer**, que leva o produto de volta para Todos os produtos.
+- Uma quebra (−) maior que o estoque do produto é barrada com aviso.
+- Continua salvando tudo ao sair da tela. O servidor recebe a diferença (`diferenca`) e calcula o contado (estoque + diferença).
+
+**Conferência física do Estoque central:** passou a listar também os produtos do **cadastro do central** (planograma), mesmo sem saldo. Antes só apareciam os que tinham lote com saldo, e por isso a lista vinha vazia num central sem entradas lançadas.
+
+### Roteiro de teste do ajuste
+1. Abra **Levantamento de quebras**, escolha um local e abra o levantamento. Confira que os campos vêm vazios e que − e + estão desligados.
+2. Num produto com estoque 10 (ou outro), digite 2 e toque **−**: ele vai para **Menor** com "−2 · contado 8".
+3. Em outro, digite 2 e toque **+**: vai para **Maior** com "+2 · contado …".
+4. Num produto com estoque pequeno, digite uma quebra maior que o estoque e toque −: aparece o aviso e ele não muda de aba.
+5. Na aba Menor, toque **Desfazer** num produto: ele volta para Todos os produtos.
+6. Toque **Voltar** e **Continuar**: as quebras continuam lá.
+7. Abra **Conferência física**, escolha **Estoque central** e confira que aparecem os produtos do cadastro do central, inclusive os sem saldo.
+
 ## Testes
 - **Backend:** testes do levantamento no central (abas, salvar vários de uma vez, validar tudo antes de gravar, última contagem, saldo só ao concluir, histórico, permissão) e no mercadinho (escolha do local, um aberto por local, concluir sem mexer no estoque, abatimento do mais recente para o mais antigo, ocorrência alterada, de outro mercadinho e descartada). **Regressão completa: 210 passaram, 0 falharam.**
 - **Frontend:** 6 testes (acesso negado, nome no menu e endereço antigo, − e + mudando de aba, salvar de uma vez ao voltar, salvar ao trocar de tela, concluir no central e no mercadinho com o achado em ocorrência). **107 passaram, 0 falharam.** O build está ok.

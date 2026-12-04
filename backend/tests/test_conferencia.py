@@ -179,3 +179,18 @@ async def test_filtros_da_critica(client, admin, base, criar_funcionario, db):
     hoje_ = dia(0)
     assert len((await client.get(f"/api/critica?de={hoje_}&ate={hoje_}", headers=h)).json()["linhas"]) == 2
     assert (await client.get(f"/api/critica?de={dia(1)}", headers=h)).json()["linhas"] == []
+
+
+async def test_conferencia_do_central_lista_o_cadastro_do_central_sem_saldo(client, admin, base, db):
+    """04/12/2026: produtos do cadastro do central (planograma) sem lote também aparecem para contar."""
+    await db.produtos_central.insert_one({"_id": "pc3", "produto_codigo": "2002", "nome": "TESTE Pipoca Natural",
+                                          "ativo": True, "is_test": True})
+    await db.produtos_central.insert_one({"_id": "pc4", "produto_codigo": "2001", "nome": "TESTE Pipoca Bacon",
+                                          "ativo": False, "is_test": True})
+    cid = await abrir(client, admin, local="central", mercadinho_id=None)
+    prods = {p["produto_codigo"] for p in (await client.get(f"/api/conferencias/{cid}/produtos", headers=admin)).json()}
+    assert prods == {"1001", "2002"}  # Coca pelo lote; Pipoca Natural pelo cadastro do central; inativo fica fora
+    await contar(client, admin, cid, "2002", 3)
+    res = (await client.post(f"/api/conferencias/{cid}/terminar-contagem", headers=admin)).json()
+    natural = next(i for i in res["itens"] if i["produto_codigo"] == "2002")
+    assert natural["quantidade_sistema"] == 0 and natural["diferenca"] == 3

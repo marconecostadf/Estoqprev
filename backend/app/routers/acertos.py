@@ -44,8 +44,11 @@ pode = exige("acerto_estoque")
 
 
 class ItemAcerto(BaseModel):
+    """Um produto mexido na tela. Desde 04/12/2026 a tela manda a `diferenca` (a quebra digitada: negativa no −,
+    positiva no +; 0 desfaz). `quantidade` (o que foi contado) continua aceita."""
     produto_codigo: str
-    quantidade: int = Field(ge=0)
+    quantidade: int | None = Field(default=None, ge=0)
+    diferenca: int | None = None
 
 
 class ItensAcerto(BaseModel):
@@ -286,15 +289,27 @@ async def salvar_itens(aid: str, dados: ItensAcerto, usuario: dict = Depends(pod
     a = await _acerto(aid, aberto=True)
     db = get_db()
     agora = datetime.now(timezone.utc)
-    ultimos = {i.produto_codigo.strip(): i.quantidade for i in dados.itens}  # se repetir, vale o último
+    ultimos = {i.produto_codigo.strip(): i for i in dados.itens}  # se repetir, vale o último
+    if any(i.quantidade is None and i.diferenca is None for i in ultimos.values()):
+        raise HTTPException(422, "Informe a quantidade da quebra.")
     do_local = await _produtos_do_local(a)
     cadastro = {p["codigo"]: p async for p in db.produtos.find({"codigo": {"$in": list(ultimos)}})}
     faltando = [c for c in ultimos if c not in do_local and c not in cadastro]
     if faltando:  # valida tudo antes de gravar
         raise HTTPException(422, f"Produto {', '.join(faltando)} não encontrado.")
-    for codigo, quantidade in ultimos.items():
+    for codigo, item in ultimos.items():
         local, produto = do_local.get(codigo) or {}, cadastro.get(codigo) or {}
         saldo = local.get("saldo") or 0
+        if item.quantidade is None and saldo + item.diferenca < 0:
+            nome = local.get("produto_nome") or produto.get("nome") or codigo
+            raise HTTPException(422, f"{nome}: a quebra ({-item.diferenca}) é maior que o estoque ({saldo}).")
+    for codigo, item in ultimos.items():
+        local, produto = do_local.get(codigo) or {}, cadastro.get(codigo) or {}
+        saldo = local.get("saldo") or 0
+        if item.quantidade is None and item.diferenca == 0:  # desfez: volta para "Todos os produtos"
+            await db.acerto_itens.delete_one({"acerto_id": aid, "produto_codigo": codigo})
+            continue
+        quantidade = item.quantidade if item.quantidade is not None else saldo + item.diferenca
         campos = {
             "produto_nome": local.get("produto_nome") or produto.get("nome"),
             "codigo_barras": local.get("codigo_barras") or produto.get("codigo_barras"),
