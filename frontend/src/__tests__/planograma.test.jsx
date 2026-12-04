@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
 
@@ -177,4 +177,37 @@ test('rodada completa: botão Atualizar estoque central aparece só quando todos
   await userEvent.click(await within(r).findByRole('button', { name: 'Atualizar estoque central' }))
   expect(await within(r).findByRole('status')).toHaveTextContent('Estoque central atualizado: 5 incluídos, 1 reativados, 360 atualizados e 2 marcados para exclusão.')
   expect(chamadas.some((c) => c.caminho === '/planograma/rodada/atualizar-central')).toBe(true)
+})
+
+test('três planogramas seguidos: cada envio vai para o mercadinho escolhido e as listas mostram cada um', async () => {
+  const MERCS3 = [{ id: 'm1', nome: 'Meridian', enviado: false }, { id: 'm2', nome: 'Lago Sul', enviado: false }, { id: 'm3', nome: 'Park', enviado: false }]
+  const enviados = []
+  const chamadas = backend({
+    'GET /planograma/rodada': () => [200, { ...RODADA, faltam: [], mercadinhos: MERCS3.map((m) => ({ ...m, enviado: enviados.includes(m.id) })) }],
+    'POST /planograma/previa': (c) => [200, { ok: true, mercadinho: { id: c.mercadinho_id, nome: c.mercadinho_id }, central: { ja_enviou_nesta_rodada: false },
+      lista_mercadinho: { produtos: 369, ficam: 0, entram: [], saem: [] } }],
+    'POST /planograma/confirmar': (c) => { enviados.push(c.mercadinho_id); return [200, { mercadinho: { id: c.mercadinho_id, nome: c.mercadinho_id },
+      lista_mercadinho: { produtos: 369, entraram: 369, sairam: 0 }, rodada: RODADA, pronta_para_atualizar: false }] },
+    'GET /planograma/mercadinhos': () => [200, MERCS3.map((m) => ({ id: m.id, nome: m.nome, produtos: enviados.includes(m.id) ? 369 : 0,
+      com_validade: 0, ultimo_planograma_em: enviados.includes(m.id) ? '2026-12-04T00:50:00Z' : null, ultima_validade_em: null }))],
+    'GET /planograma/mercadinho/m3': () => [200, [{ codigo: '789', nome: 'TESTE COCA', quantidade_estoque: 4, quantidade_desejada: 10, validade: null }]],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  await userEvent.click(await screen.findByLabelText('Lista do mercadinho'))
+  const q = await screen.findByTestId('enviar-planograma')
+  for (const id of ['m1', 'm2', 'm3']) {
+    await waitFor(() => expect(within(q).getByRole('option', { name: MERCS3.find((m) => m.id === id).nome })).toBeEnabled())
+    await userEvent.selectOptions(within(q).getByLabelText('Mercadinho deste arquivo'), id)
+    await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo())
+    await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+    await userEvent.click(await within(q).findByRole('button', { name: 'Confirmar importação' }))
+    await within(q).findByRole('status')
+  }
+  expect(chamadas.filter((c) => c.caminho === '/planograma/confirmar').map((c) => c.corpo.mercadinho_id)).toEqual(['m1', 'm2', 'm3'])
+  const listas = screen.getByTestId('listas-mercadinhos')
+  await waitFor(() => expect(listas).toHaveTextContent('Park: 369 produtos'))
+  expect(listas).toHaveTextContent('Meridian: 369 produtos')
+  expect(listas).toHaveTextContent('Lago Sul: 369 produtos')
+  await userEvent.click(within(listas).getByRole('button', { name: 'Park: 369 produtos' }))
+  expect(await within(listas).findByTestId('itens-m3')).toHaveTextContent('TESTE COCA · 789 · estoque 4 · desejada 10 · validade —')
 })

@@ -226,3 +226,15 @@ async def test_atualizar_central_nao_mexe_em_quantidade_nem_validade(client, adm
     central = {p["codigo"]: p for p in (await client.get("/api/planograma/central", headers=admin)).json()}
     assert central[COCA[0]]["preco_venda"] == 15.0 and central[COCA[0]]["saldo"] == 7
     assert (await client.post("/api/planograma/rodada/atualizar-central", headers=admin)).status_code == 404
+
+
+async def test_tres_mercadinhos_cada_um_na_sua_lista(client, admin, mercs):
+    c = (await client.post("/api/mercadinhos", headers=admin, json={"nome": "TESTE C"})).json()["id"]
+    for mid, itens in ((mercs["TESTE A"], [COCA, AGUA]), (mercs["TESTE B"], [MIOJO]), (c, [PIPOCA, COCA, MIOJO])):
+        r = await enviar(client, admin, "confirmar", touchpay.planograma(itens), mid)
+        assert r.status_code == 200, r.text
+        assert r.json()["mercadinho"]["id"] == mid
+    resumo = {m["nome"]: m for m in (await client.get("/api/planograma/mercadinhos", headers=admin)).json()}
+    assert {n: m["produtos"] for n, m in resumo.items()} == {"TESTE A": 2, "TESTE B": 1, "TESTE C": 3}
+    assert all(m["ultimo_planograma_em"] for m in resumo.values())
+    assert {x["codigo"] for x in (await client.get(f"/api/planograma/mercadinho/{c}", headers=admin)).json()} == {PIPOCA[0], COCA[0], MIOJO[0]}

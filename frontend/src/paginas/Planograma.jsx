@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
-import { dataHora, real } from '../formatos'
+import { dataBR, dataHora, real } from '../formatos'
 
 const ONDE = ['Vendas', 'Planograma geral']
 
@@ -214,7 +214,7 @@ function Exclusoes({ produtos, aoMudar }) {
   )
 }
 
-function Validades({ mercadinhos }) {
+function Validades({ mercadinhos, aoMudar = () => {} }) {
   const [arquivo, setArquivo] = useState(null)
   const [vinculos, setVinculos] = useState({})
   const [previa, setPrevia] = useState(null)
@@ -242,6 +242,7 @@ function Validades({ mercadinhos }) {
     try {
       const r = await api('/planograma/validade/confirmar', { metodo: 'POST', formulario: formulario() })
       setOk(`Validades atualizadas: ${r.pontos.map((p) => `${p.mercadinho_nome} (${p.resumo.atualizados} produtos)`).join('; ')}.`)
+      aoMudar()
       setPrevia(null); setArquivo(null); setVinculos({})
       if (campo.current) campo.current.value = ''
       setVersao((v) => v + 1)
@@ -326,11 +327,51 @@ function destinoSalvo() {
   try { return localStorage.getItem(CHAVE_DESTINO) || 'central' } catch { return 'central' }
 }
 
+function ListasMercadinhos({ versao }) {
+  const [resumo, setResumo] = useState([])
+  const [aberto, setAberto] = useState(null)
+  const [itens, setItens] = useState([])
+  useEffect(() => { api('/planograma/mercadinhos').then(setResumo).catch(() => {}) }, [versao])
+  async function abrir(id) {
+    if (aberto === id) { setAberto(null); return }
+    setAberto(id); setItens([])
+    try { setItens(await api(`/planograma/mercadinho/${id}`)) } catch { setItens([]) }
+  }
+  return (
+    <div className="cartao" data-testid="listas-mercadinhos">
+      <h3>Listas dos mercadinhos</h3>
+      <p className="sutil">Confira o que está gravado na lista de cada mercadinho.</p>
+      <ul className="lista">
+        {resumo.map((m) => (
+          <li key={m.id}>
+            <button className="secundario" onClick={() => abrir(m.id)} aria-expanded={aberto === m.id}>
+              {m.nome}: {m.produtos} produtos
+            </button>
+            <div className="sutil">Planograma: {m.ultimo_planograma_em ? dataHora(m.ultimo_planograma_em) : 'nunca enviado'}
+              {' '}· Validade: {m.ultima_validade_em ? `${dataHora(m.ultima_validade_em)} (${m.com_validade} com data)` : 'nunca enviada'}</div>
+            {aberto === m.id && (
+              <ul className="mini" data-testid={`itens-${m.id}`}>
+                {itens.slice(0, 300).map((p) => (
+                  <li key={p.codigo}>{p.nome} <span className="sutil">· {p.codigo} · estoque {p.quantidade_estoque ?? '—'}
+                    {' '}· desejada {p.quantidade_desejada ?? '—'} · validade {p.validade ? dataBR(p.validade) : '—'}</span></li>
+                ))}
+                {itens.length > 300 && <li className="sutil">Mostrando 300 de {itens.length}.</li>}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export default function Planograma() {
   const [rodada, setRodada] = useState(null)
   const [central, setCentral] = useState([])
   const [destino, setDestino] = useState(destinoSalvo)
+  const [versao, setVersao] = useState(0)
   const carregar = () => {
+    setVersao((v) => v + 1)
     api('/planograma/rodada').then(setRodada).catch(() => {})
     api('/planograma/central').then(setCentral).catch(() => {})
   }
@@ -351,8 +392,8 @@ export default function Planograma() {
           onChange={() => escolher('mercadinho')} /> Lista do mercadinho</label>
       </fieldset>
       {destino === 'central'
-        ? <p className="sutil">Envie o planograma de <strong>todos os mercadinhos</strong>. O estoque central só é atualizado quando
-          o último mercadinho enviar: entra o que ainda não existe e o que não está em nenhum arquivo fica marcado para exclusão.
+        ? <p className="sutil">Envie o planograma de <strong>todos os mercadinhos</strong>. Quando o último mercadinho enviar, toque em
+          <strong> Atualizar estoque central</strong>: entra o que ainda não existe e o que não está em nenhum arquivo fica marcado para exclusão.
           Cada envio também atualiza a lista daquele mercadinho.</p>
         : <p className="sutil">O planograma atualiza a lista do mercadinho na hora: entra o que está no arquivo e sai o que não
           está. O mesmo envio conta para a rodada do estoque central. As datas de validade entram pelo quadro ao lado.</p>}
@@ -368,7 +409,8 @@ export default function Planograma() {
         : (
           <div className="quadros-importacao">
             <Enviar rodada={rodada} aoEnviar={carregar} />
-            <Validades mercadinhos={rodada?.mercadinhos || []} />
+            <Validades mercadinhos={rodada?.mercadinhos || []} aoMudar={carregar} />
+            <ListasMercadinhos versao={versao} />
           </div>
         )}
     </section>
