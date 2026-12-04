@@ -41,6 +41,7 @@ class Compra(BaseModel):
     validade: date | None = None
     sem_validade: bool = False
     de: str | None = None  # estado que a pessoa estava vendo; se mudou, 409 (evita pular dois passos)
+    mercadinho_id: str | None = None  # Peguei com o filtro de mercadinho: compra só a parte dele
 
 
 class NovaQuantidade(BaseModel):
@@ -117,7 +118,33 @@ async def comprado(item_id: str, dados: Compra, usuario: dict = Depends(pode)):
     _conferir_de(item, dados.de)
     if item["situacao"] not in PODE_COMPRAR:
         raise HTTPException(422, "Este item já está comprado.")
+    if dados.mercadinho_id and len(item.get("destinos") or []) > 1:
+        item = await _separar_parte(item, dados.mercadinho_id, usuario)
     return saida(await _comprar(item, dados, usuario))
+
+
+async def _separar_parte(item: dict, mercadinho_id: str, usuario: dict) -> dict:
+    """Peguei com um mercadinho escolhido no filtro (04/12/2026): a parte dele vira um item próprio (que é o
+    comprado) e o resto do produto continua na lista para os outros mercadinhos."""
+    db = get_db()
+    parte = next((d for d in item["destinos"] if d["mercadinho_id"] == mercadinho_id), None)
+    if not parte:
+        raise HTTPException(422, "Este produto não tem pedido para o mercadinho escolhido.")
+    resto = [d for d in item["destinos"] if d["mercadinho_id"] != mercadinho_id]
+    r = await db.itens_compra.update_one(
+        {"_id": item["_id"], "situacao": item["situacao"], "quantidade": item["quantidade"]},
+        {"$set": {"destinos": resto, "quantidade": max(1, item["quantidade"] - parte["quantidade"])}})
+    if r.modified_count == 0:
+        raise HTTPException(409, f"Este item acabou de ser atualizado por {_quem(item)}. A lista foi atualizada.")
+    novo = marca_teste({**{k: v for k, v in item.items() if k != "_id"}, "_id": str(uuid.uuid4()),
+                        "destinos": [parte], "quantidade": parte["quantidade"], "separado_de": item["_id"],
+                        "criado_em": datetime.now(timezone.utc)})
+    await db.itens_compra.insert_one(novo)
+    await registrar("compra_parte_separada", usuario, "item_compra", item["_id"],
+                    {"mercadinho": parte["mercadinho_nome"], "quantidade": parte["quantidade"], "novo_item": novo["_id"]})
+    await _avisar(await db.itens_compra.find_one({"_id": item["_id"]}))
+    await _avisar(novo)
+    return novo
 
 
 @router.post("/itens/{item_id}/nao-encontrado")

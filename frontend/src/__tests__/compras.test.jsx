@@ -193,3 +193,25 @@ test('filtra a lista pelo mercadinho escolhido', async () => {
   await userEvent.selectOptions(filtro, '')
   expect(screen.getByRole('tab', { name: 'Todos (3)' })).toBeInTheDocument()
 })
+
+test('com mercadinho no filtro mostra só a quantidade dele e o Peguei compra só para ele', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, LISTA],
+    'POST /compras/itens/i1/comprado': () => [200, { ...ITEM, id: 'i9', situacao: 'comprado', comprado_por_nome: 'Ana Teste',
+      destinos: [ITEM.destinos[1]], quantidade: 6, quantidade_comprada: 6, custo_real_unitario: 9, excedente_central: 0 }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  expect(await screen.findByTestId('qtd-item')).toHaveTextContent('14 un')
+  await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'A')
+  const item = screen.getByTestId('item-compra')
+  expect(within(item).getByTestId('qtd-item')).toHaveTextContent('6 un')
+  expect(item).toHaveTextContent('Mercadinho A: 6')
+  expect(item).not.toHaveTextContent('Mercadinho P')
+  await userEvent.click(within(item).getByRole('button', { name: 'Peguei' }))
+  expect(screen.getByLabelText('Quantidade comprada')).toHaveValue(6)
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar comprado' }))
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toMatchObject({ quantidade_comprada: 6, de: 'a_comprar', mercadinho_id: 'A' })
+  await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), '')
+  expect(screen.getAllByTestId('qtd-item').map((q) => q.textContent)).toContain('6 un')
+})

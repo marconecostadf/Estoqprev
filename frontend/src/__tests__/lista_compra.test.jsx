@@ -71,3 +71,18 @@ test('separação do central por mercadinho, prioritário primeiro e validade em
   expect(grupos[0]).toHaveTextContent('Validade: 04/12/2026 (5 dias) Vence em breve')
   expect(grupos[1]).toHaveTextContent('2 un')
 })
+
+test('escolhe o que comprar: Produtos do planograma ou Estoque crítico', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, { geracao: null, itens_compra: [], separacoes: [] }],
+    'POST /lista-compra/gerar': () => [201, { ...RESULTADO, geracao: { ...RESULTADO.geracao, modo: 'critico', modo_nome: 'Estoque crítico' } }],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  const grupo = await screen.findByRole('group', { name: 'O que comprar' })
+  expect(within(grupo).getByLabelText(/Produtos do planograma/)).toBeChecked()
+  await userEvent.click(within(grupo).getByLabelText(/Estoque crítico/))
+  await userEvent.click(screen.getByRole('button', { name: 'Gerar lista' }))
+  expect(await screen.findByText(/· Estoque crítico\./)).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ modo: 'critico' })
+})

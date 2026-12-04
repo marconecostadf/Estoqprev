@@ -218,3 +218,26 @@ async def test_duas_geracoes_ao_mesmo_tempo(client, admin, cenario, db):
     # trava esquecida (mais de 2 minutos) não bloqueia para sempre
     await db.travas.update_one({"_id": "gerar_lista"}, {"$set": {"desde": datetime.now(timezone.utc) - timedelta(minutes=5)}})
     assert (await client.post("/api/lista-compra/gerar", headers=admin)).status_code == 201
+
+
+async def test_estoque_critico_so_compra_quem_esta_no_minimo_ou_abaixo(client, admin, cenario, db):
+    """04/12/2026: modo "Estoque crítico": só entra quem tem atual <= Mínimo crítico; compra até o nível de par."""
+    estoque, _ = cenario
+    await estoque("P", minimo=10, local=3)  # crítico 3 -> entra, 7
+    await estoque("A", minimo=10, local=4)  # crítico 3 -> fica de fora
+    await estoque("B", minimo=10, local=-1)  # negativo conta como 0 -> entra, 10
+    await db.estoque_mercadinho.update_many({}, {"$set": {"minimo_critico": 3}})
+    r = await client.post("/api/lista-compra/gerar", headers=admin, json={"modo": "critico"})
+    assert r.status_code == 201, r.text
+    res = r.json()
+    assert (compra_de(res, "P"), compra_de(res, "A"), compra_de(res, "B")) == (7, 0, 10)
+    assert res["geracao"]["modo_nome"] == "Estoque crítico"
+    # sem mínimo crítico no planograma o produto não entra no modo crítico
+    await db.estoque_mercadinho.update_many({}, {"$unset": {"minimo_critico": ""}})
+    res = (await client.post("/api/lista-compra/gerar", headers=admin, json={"modo": "critico"})).json()
+    assert res["itens_compra"] == []
+    # modo planograma (padrão): todos abaixo do nível de par
+    res = await gerar(client, admin)
+    assert (compra_de(res, "P"), compra_de(res, "A"), compra_de(res, "B")) == (7, 6, 10)
+    assert res["geracao"]["modo"] == "planograma"
+    assert (await client.post("/api/lista-compra/gerar", headers=admin, json={"modo": "x"})).status_code == 422
