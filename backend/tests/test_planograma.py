@@ -80,13 +80,20 @@ async def test_um_arquivo_por_mercadinho_na_rodada(client, admin, mercs):
 
 async def test_central_so_conclui_com_todos(client, admin, mercs, db):
     r = await enviar(client, admin, "confirmar", touchpay.planograma([COCA, AGUA]), mercs["TESTE A"])
-    assert r.json()["central_concluido"] is None
+    assert r.json()["pronta_para_atualizar"] is False
     assert r.json()["rodada"]["faltam"] == ["TESTE B"]
+    r = await client.post("/api/planograma/rodada/atualizar-central", headers=admin)
+    assert r.status_code == 422 and "TESTE B" in r.json()["detail"]
     assert await db.produtos_central.count_documents({}) == 0
     rod = (await client.get("/api/planograma/rodada", headers=admin)).json()
     assert [m["enviado"] for m in rod["mercadinhos"]] == [True, False]
     r = await enviar(client, admin, "confirmar", touchpay.planograma([AGUA, MIOJO]), mercs["TESTE B"])
-    assert r.json()["central_concluido"] == {"incluidos": 3, "reativados": 0, "atualizados": 0, "marcados_exclusao": 0}
+    # todos enviaram: o central só muda quando o usuário toca no botão
+    assert r.json()["pronta_para_atualizar"] is True
+    assert await db.produtos_central.count_documents({}) == 0
+    assert (await client.get("/api/planograma/rodada", headers=admin)).json()["pronta_para_atualizar"] is True
+    r = await client.post("/api/planograma/rodada/atualizar-central", headers=admin)
+    assert r.json() == {"incluidos": 3, "reativados": 0, "atualizados": 0, "marcados_exclusao": 0}
     central = (await client.get("/api/planograma/central", headers=admin)).json()
     assert sorted(p["codigo"] for p in central) == sorted([COCA[0], AGUA[0], MIOJO[0]])
     assert all(p["saldo"] == 0 for p in central)
@@ -100,13 +107,15 @@ async def test_central_so_conclui_com_todos(client, admin, mercs, db):
 async def test_mercadinho_inativo_nao_conta(client, admin, mercs):
     await client.put(f"/api/mercadinhos/{mercs['TESTE B']}", headers=admin, json={"nome": "TESTE B", "ativo": False})
     r = await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), mercs["TESTE A"])
-    assert r.json()["central_concluido"]["incluidos"] == 1
+    assert r.json()["pronta_para_atualizar"] is True
+    r = await client.post("/api/planograma/rodada/atualizar-central", headers=admin)
+    assert r.json()["incluidos"] == 1
 
 
 async def rodada(client, admin, mercs, a, b):
     await enviar(client, admin, "confirmar", touchpay.planograma(a), mercs["TESTE A"])
-    r = await enviar(client, admin, "confirmar", touchpay.planograma(b), mercs["TESTE B"])
-    return r.json()["central_concluido"]
+    await enviar(client, admin, "confirmar", touchpay.planograma(b), mercs["TESTE B"])
+    return (await client.post("/api/planograma/rodada/atualizar-central", headers=admin)).json()
 
 
 async def test_marca_exclusao_e_confirma(client, admin, mercs, db):
@@ -205,3 +214,15 @@ async def test_validade_arquivo_unico_separa_por_mercadinho(client, admin, mercs
 async def test_validade_arquivo_errado(client, admin, mercs):
     r = await enviar_validade(client, admin, "previa", touchpay.planograma([COCA]))
     assert r.json()["ok"] is False and "Produtos a vencer" in r.json()["erros"][0]
+
+
+async def test_atualizar_central_nao_mexe_em_quantidade_nem_validade(client, admin, mercs, db):
+    await rodada(client, admin, mercs, [COCA], [AGUA])
+    await db.lotes_central.insert_one({"_id": "lote-q", "produto_codigo": COCA[0], "quantidade": 7, "validade": "2027-01-01",
+                                       "is_test": True})
+    await rodada(client, admin, mercs, [(*COCA[:3], 15.0, 99)], [AGUA])
+    lote = await db.lotes_central.find_one({"_id": "lote-q"})
+    assert (lote["quantidade"], lote["validade"]) == (7, "2027-01-01")
+    central = {p["codigo"]: p for p in (await client.get("/api/planograma/central", headers=admin)).json()}
+    assert central[COCA[0]]["preco_venda"] == 15.0 and central[COCA[0]]["saldo"] == 7
+    assert (await client.post("/api/planograma/rodada/atualizar-central", headers=admin)).status_code == 404

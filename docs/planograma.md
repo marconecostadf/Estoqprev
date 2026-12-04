@@ -10,9 +10,9 @@
 | Base | Regra |
 |---|---|
 | **Lista do mercadinho** (base nova) | Guarda código, nome, categoria, quantidade em estoque ("Quant. atual"), quantidade desejada ("Nível de par") e validade (a validade virá do Excel de validade, um mercadinho por vez). Atualiza na hora. O que está no Excel e não está na base entra. O que está na base e não está no Excel sai: fica inativo, com data, e não é apagado de vez. |
-| **Estoque central** | Funciona por **rodada**. Cada mercadinho ativo envia **um arquivo por rodada**. Só quando o último mercadinho envia, o central é atualizado. |
+| **Estoque central** | Funciona por **rodada**. Cada mercadinho ativo envia **um arquivo por rodada**. Quando o último mercadinho envia, aparece o botão **Atualizar estoque central** (desde 04/12 o central não é mais atualizado sozinho). O botão atualiza só a lista de produtos: não mexe na quantidade nem na validade. |
 
-- **Quando a rodada do central é concluída:**
+- **Quando você toca em Atualizar estoque central:**
   - o produto que está em algum arquivo e não está no central **entra com saldo 0**;
   - o produto que já está no central recebe o **nome, a categoria e o preço** do planograma, e o cadastro geral também;
   - o produto do central que não está em nenhum arquivo fica **marcado para exclusão**.

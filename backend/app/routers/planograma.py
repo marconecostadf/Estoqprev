@@ -5,7 +5,8 @@ Um arquivo por mercadinho. O mesmo envio serve para duas bases:
 1. Lista do mercadinho (produtos_mercadinho): sincroniza na hora.
    Está no Excel e não na base -> entra. Está na base e não no Excel -> sai (fica inativo, com histórico).
 2. Estoque central (produtos_central): por rodada. Cada mercadinho ativo envia UM arquivo por rodada.
-   Só quando todos enviaram a rodada é concluída:
+   Quando todos enviaram, aparece o botão "Atualizar estoque central"; ao tocar, a rodada é concluída
+   (só a lista de produtos; quantidade e validade não são mexidas):
    - produto que está em algum arquivo e não está no central -> entra com saldo 0;
    - produto que já está no central -> nome, categoria e preço atualizados;
    - produto do central que não está em nenhum arquivo -> marcado para exclusão.
@@ -248,11 +249,25 @@ async def confirmar(arquivo: UploadFile = File(...), mercadinho_id: str | None =
     await registrar("planograma_importado", usuario, "mercadinho", merc["_id"], {"arquivo": arquivo.filename, **lista})
     rodada = await db.rodadas_central.find_one({"_id": rodada["_id"]})
     sit = await _situacao_rodada(rodada)
-    central = None
-    if not sit["faltam"]:
-        central = await _concluir_rodada(rodada, usuario, agora)
+    # o central não é atualizado aqui: quando todos enviarem, aparece o botão "Atualizar estoque central"
     return {"mercadinho": {"id": merc["_id"], "nome": merc["nome"]}, "lista_mercadinho": lista,
-            "rodada": sit, "central_concluido": central}
+            "rodada": sit, "pronta_para_atualizar": not sit["faltam"]}
+
+
+@router.post("/rodada/atualizar-central")
+async def atualizar_central(usuario: dict = Depends(pode)):
+    """Botão "Atualizar estoque central": só com a rodada completa (todos os mercadinhos ativos enviaram).
+
+    Atualiza só a lista de produtos do central (inclui, atualiza nome/categoria/preço e marca para exclusão).
+    Não mexe em quantidade nem em validade.
+    """
+    rodada = await _rodada_aberta()
+    if not rodada:
+        raise HTTPException(404, "Não há rodada aberta.")
+    sit = await _situacao_rodada(rodada)
+    if sit["faltam"]:
+        raise HTTPException(422, f'Ainda faltam os planogramas de: {", ".join(sit["faltam"])}.')
+    return await _concluir_rodada(rodada, usuario, datetime.now(timezone.utc))
 
 
 @router.get("/rodada")
@@ -262,6 +277,7 @@ async def rodada_atual(_: dict = Depends(pode)):
     ultima = await db.rodadas_central.find_one({"situacao": "concluida"}, sort=[("concluida_em", -1)])
     sit["ultima_concluida"] = ({"id": ultima["_id"], "concluida_em": ultima["concluida_em"],
                                 "resultado": ultima.get("resultado")} if ultima else None)
+    sit["pronta_para_atualizar"] = bool(sit["id"]) and not sit["faltam"]
     sit["marcados_exclusao"] = await db.produtos_central.count_documents({"ativo": True, "marcado_exclusao": True})
     return sit
 
