@@ -24,6 +24,9 @@ function Validade({ lote }) {
   )
 }
 
+// Os 6 últimos dígitos do código do produto, mostrados na frente do nome (pedido de 04/12/2026).
+export const fimCodigo = (codigo) => String(codigo ?? '').slice(-6)
+
 // Janela de pesquisa: tem a altura de 5 produtos e rola para ver os demais encontrados.
 const MAX_SUGESTOES = 50
 function JanelaPesquisa({ itens, escolher, rotulo }) {
@@ -33,7 +36,7 @@ function JanelaPesquisa({ itens, escolher, rotulo }) {
       {itens.slice(0, MAX_SUGESTOES).map((p) => (
         <li key={p.codigo} role="option" aria-selected="false">
           <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => escolher(p)}>
-            <strong>{p.nome}</strong><span className="sutil"> · {p.codigo}{p.detalhe ? ` · ${p.detalhe}` : ''}</span>
+            <span className="codigo-curto">{fimCodigo(p.codigo)}</span> <strong>{p.nome}</strong>{p.detalhe ? <span className="sutil"> · {p.detalhe}</span> : null}
           </button>
         </li>
       ))}
@@ -121,7 +124,7 @@ function Saldo({ aviso, alertaInicial }) {
           <li key={p.produto_codigo} className={`cartao borda-${p.situacao}`}>
             <button className="linha-produto" aria-expanded={!!aberto[p.produto_codigo]}
               onClick={() => setAberto({ ...aberto, [p.produto_codigo]: !aberto[p.produto_codigo] })}>
-              <span><strong>{p.produto_nome}</strong><span className="sutil"> · {p.produto_codigo}</span></span>
+              <span><span className="codigo-curto">{fimCodigo(p.produto_codigo)}</span> <strong>{p.produto_nome}</strong></span>
               <span><strong>{p.quantidade}</strong> un · {real(p.valor_total)}
                 {p.situacao !== 'ok' && p.situacao !== 'sem_validade' && <> <span className={`etiqueta ${SITUACAO[p.situacao].classe}`}>{SITUACAO[p.situacao].rotulo}</span></>}
               </span>
