@@ -48,10 +48,8 @@ function Enviar({ rodada, aoEnviar }) {
       const r = await api('/planograma/confirmar', { metodo: 'POST', formulario: formulario() })
       const l = r.lista_mercadinho
       let msg = `${r.mercadinho.nome}: lista atualizada com ${l.produtos} produtos (${l.entraram} entraram, ${l.sairam} saíram).`
-      if (r.central_concluido) {
-        const c = r.central_concluido
-        msg += ` Todos os mercadinhos enviaram: estoque central atualizado (${c.incluidos} incluídos, ` +
-          `${c.marcados_exclusao} marcados para exclusão).`
+      if (r.pronta_para_atualizar) {
+        msg += ' Todos os mercadinhos enviaram: toque em "Atualizar estoque central" na rodada.'
       } else {
         msg += ` Estoque central: faltam ${r.rodada.faltam.join(', ')}.`
       }
@@ -105,7 +103,18 @@ function Enviar({ rodada, aoEnviar }) {
 
 function Rodada({ rodada, aoMudar }) {
   const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [ocupado, setOcupado] = useState(false)
   if (!rodada) return null
+  async function atualizar() {
+    setErro(''); setOk(''); setOcupado(true)
+    try {
+      const c = await api('/planograma/rodada/atualizar-central', { metodo: 'POST' })
+      setOk(`Estoque central atualizado: ${c.incluidos} incluídos, ${c.reativados} reativados, ${c.atualizados} atualizados ` +
+        `e ${c.marcados_exclusao} marcados para exclusão.`)
+      aoMudar()
+    } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
   const enviados = rodada.mercadinhos.filter((m) => m.enviado).length
   async function cancelar() {
     setErro('')
@@ -115,7 +124,8 @@ function Rodada({ rodada, aoMudar }) {
   return (
     <div className="cartao" data-testid="rodada-central">
       <h3>Rodada do estoque central</h3>
-      <p className="sutil">O estoque central só é atualizado quando todos os mercadinhos ativos enviarem o planograma.</p>
+      <p className="sutil">Quando todos os mercadinhos ativos enviarem o planograma, aparece o botão para atualizar o estoque central.
+        Ele atualiza só a lista de produtos: não mexe na quantidade nem na validade.</p>
       <p><strong>{enviados} de {rodada.mercadinhos.length}</strong> mercadinhos enviaram.</p>
       <ul className="mini">
         {rodada.mercadinhos.map((m) => (
@@ -126,8 +136,15 @@ function Rodada({ rodada, aoMudar }) {
           </li>
         ))}
       </ul>
-      <Aviso erro={erro} />
-      {rodada.id && <div className="acoes"><button className="secundario" onClick={cancelar}>Cancelar rodada</button></div>}
+      <Aviso erro={erro} ok={ok} />
+      {rodada.id && (
+        <div className="acoes">
+          {rodada.pronta_para_atualizar && (
+            <button onClick={atualizar} disabled={ocupado}>{ocupado ? 'Atualizando…' : 'Atualizar estoque central'}</button>
+          )}
+          <button className="secundario" onClick={cancelar} disabled={ocupado}>Cancelar rodada</button>
+        </div>
+      )}
       {u && (
         <p className="sutil">Última rodada concluída em {dataHora(u.concluida_em)}: {u.resultado.incluidos} incluídos,
           {' '}{u.resultado.reativados} reativados, {u.resultado.atualizados} atualizados e {u.resultado.marcados_exclusao} marcados para exclusão.</p>

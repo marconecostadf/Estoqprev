@@ -42,7 +42,7 @@ test('confere, mostra o que entra e sai da lista e confirma', async () => {
     'POST /planograma/previa': () => [200, { ok: true, mercadinho: { id: 'm2', nome: 'Lago Sul' }, central: { ja_enviou_nesta_rodada: false },
       lista_mercadinho: { produtos: 369, ficam: 360, entram: [{ codigo: '789', nome: 'TESTE COCA' }], saem: [{ codigo: '788', nome: 'TESTE AGUA' }] } }],
     'POST /planograma/confirmar': () => [200, { mercadinho: { id: 'm2', nome: 'Lago Sul' }, lista_mercadinho: { produtos: 369, entraram: 1, sairam: 1 },
-      rodada: { ...RODADA, faltam: [] }, central_concluido: { incluidos: 5, reativados: 0, atualizados: 364, marcados_exclusao: 2 } }],
+      rodada: { ...RODADA, faltam: [] }, pronta_para_atualizar: true }],
   })
   renderizar('/planograma', { logadoComo: U })
   const q = await screen.findByTestId('enviar-planograma')
@@ -54,7 +54,7 @@ test('confere, mostra o que entra e sai da lista e confirma', async () => {
   expect(p).toHaveTextContent('369 produtos no arquivo. 1 entram, 1 saem e 360 continuam.')
   expect(p).toHaveTextContent('TESTE COCA')
   await userEvent.click(within(q).getByRole('button', { name: 'Confirmar importação' }))
-  expect(await within(q).findByRole('status')).toHaveTextContent('estoque central atualizado (5 incluídos, 2 marcados para exclusão)')
+  expect(await within(q).findByRole('status')).toHaveTextContent('Todos os mercadinhos enviaram: toque em "Atualizar estoque central" na rodada.')
   expect(chamadas.find((c) => c.caminho === '/planograma/confirmar').corpo.mercadinho_id).toBe('m2')
 })
 
@@ -107,7 +107,7 @@ test('depois de importar, a tela volta ao começo e permite uma nova importaçã
     'POST /planograma/previa': () => [200, { ok: true, mercadinho: { id: 'm2', nome: 'Lago Sul' }, central: { ja_enviou_nesta_rodada: false },
       lista_mercadinho: { produtos: 1, ficam: 1, entram: [], saem: [] } }],
     'POST /planograma/confirmar': () => [200, { mercadinho: { id: 'm2', nome: 'Lago Sul' }, lista_mercadinho: { produtos: 1, entraram: 0, sairam: 0 },
-      rodada: RODADA, central_concluido: null }],
+      rodada: RODADA, pronta_para_atualizar: false }],
   })
   renderizar('/planograma', { logadoComo: U })
   const q = await screen.findByTestId('enviar-planograma')
@@ -157,4 +157,24 @@ test('validade: depois de confirmar, volta ao começo pronta para outro arquivo'
     expect(within(q).getByLabelText('Arquivo de validade (.xlsx)').files).toHaveLength(0)
     expect(within(q).getByRole('button', { name: 'Conferir validades' })).toBeEnabled()
   }
+})
+
+test('rodada completa: botão Atualizar estoque central aparece só quando todos enviaram', async () => {
+  const completa = { ...RODADA, faltam: [], pronta_para_atualizar: true,
+    mercadinhos: RODADA.mercadinhos.map((m) => ({ ...m, enviado: true, produtos: 369 })) }
+  let rod = RODADA
+  const chamadas = backend({
+    'GET /planograma/rodada': () => [200, rod],
+    'POST /planograma/rodada/atualizar-central': () => [200, { incluidos: 5, reativados: 1, atualizados: 360, marcados_exclusao: 2 }],
+  })
+  const { unmount } = renderizar('/planograma', { logadoComo: U })
+  const r1 = await screen.findByTestId('rodada-central')
+  expect(within(r1).queryByRole('button', { name: 'Atualizar estoque central' })).not.toBeInTheDocument()
+  unmount()
+  rod = completa
+  renderizar('/planograma', { logadoComo: U })
+  const r = await screen.findByTestId('rodada-central')
+  await userEvent.click(await within(r).findByRole('button', { name: 'Atualizar estoque central' }))
+  expect(await within(r).findByRole('status')).toHaveTextContent('Estoque central atualizado: 5 incluídos, 1 reativados, 360 atualizados e 2 marcados para exclusão.')
+  expect(chamadas.some((c) => c.caminho === '/planograma/rodada/atualizar-central')).toBe(true)
 })
