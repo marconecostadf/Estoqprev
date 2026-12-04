@@ -283,27 +283,77 @@ function Validades({ mercadinhos }) {
   )
 }
 
+function ListaCentral({ produtos }) {
+  const [busca, setBusca] = useState('')
+  const t = busca.trim().toLowerCase()
+  const vistos = produtos.filter((p) => !t || (p.nome || '').toLowerCase().includes(t) || p.codigo.includes(t))
+  return (
+    <div className="cartao" data-testid="lista-central">
+      <h3>Lista do estoque central</h3>
+      <p className="sutil">{produtos.length} produtos, compostos pelos planogramas de todos os mercadinhos.</p>
+      <label htmlFor="busca-central">Buscar</label>
+      <input id="busca-central" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome ou código de barras" />
+      <ul className="mini">
+        {vistos.slice(0, 200).map((p) => (
+          <li key={p.codigo}>{p.nome} <span className="sutil">· {p.codigo} · {real(p.preco_venda)} · saldo {p.saldo}</span>
+            {p.marcado_exclusao && <span className="etiqueta vermelho">Marcado para exclusão</span>}</li>
+        ))}
+      </ul>
+      {vistos.length > 200 && <p className="sutil">Mostrando 200 de {vistos.length}. Use a busca.</p>}
+    </div>
+  )
+}
+
+const CHAVE_DESTINO = 'estoqprev_planograma_destino'
+function destinoSalvo() {
+  try { return localStorage.getItem(CHAVE_DESTINO) || 'central' } catch { return 'central' }
+}
+
 export default function Planograma() {
   const [rodada, setRodada] = useState(null)
   const [central, setCentral] = useState([])
+  const [destino, setDestino] = useState(destinoSalvo)
   const carregar = () => {
     api('/planograma/rodada').then(setRodada).catch(() => {})
     api('/planograma/central').then(setCentral).catch(() => {})
   }
   useEffect(carregar, [])
+  function escolher(d) {
+    setDestino(d)
+    try { localStorage.setItem(CHAVE_DESTINO, d) } catch { /* sem armazenamento: só não lembra */ }
+  }
 
   return (
     <section>
       <h2>Importar planograma</h2>
-      <p className="sutil">O planograma de cada mercadinho mantém duas bases: a lista do mercadinho (entra o que está no arquivo
-        e sai o que não está) e o estoque central (entra só o que ainda não existe; o que não está em nenhum arquivo fica marcado
-        para exclusão).</p>
-      <div className="quadros-importacao">
-        <Enviar rodada={rodada} aoEnviar={carregar} />
-        <Rodada rodada={rodada} aoMudar={carregar} />
-        <Exclusoes produtos={central} aoMudar={carregar} />
-        <Validades mercadinhos={rodada?.mercadinhos || []} />
-      </div>
+      <fieldset className="destino-importacao">
+        <legend>Onde salvar</legend>
+        <label className="linha-check"><input type="radio" name="destino" checked={destino === 'central'}
+          onChange={() => escolher('central')} /> Estoque central</label>
+        <label className="linha-check"><input type="radio" name="destino" checked={destino === 'mercadinho'}
+          onChange={() => escolher('mercadinho')} /> Lista do mercadinho</label>
+      </fieldset>
+      {destino === 'central'
+        ? <p className="sutil">Envie o planograma de <strong>todos os mercadinhos</strong>. O estoque central só é atualizado quando
+          o último mercadinho enviar: entra o que ainda não existe e o que não está em nenhum arquivo fica marcado para exclusão.
+          Cada envio também atualiza a lista daquele mercadinho.</p>
+        : <p className="sutil">O planograma atualiza a lista do mercadinho na hora: entra o que está no arquivo e sai o que não
+          está. O mesmo envio conta para a rodada do estoque central. As datas de validade entram pelo quadro ao lado.</p>}
+      {destino === 'central'
+        ? (
+          <div className="quadros-importacao">
+            <Rodada rodada={rodada} aoMudar={carregar} />
+            <Enviar rodada={rodada} aoEnviar={carregar} />
+            <Exclusoes produtos={central} aoMudar={carregar} />
+            <ListaCentral produtos={central} />
+          </div>
+        )
+        : (
+          <div className="quadros-importacao">
+            <Enviar rodada={rodada} aoEnviar={carregar} />
+            <Validades mercadinhos={rodada?.mercadinhos || []} />
+          </div>
+        )}
     </section>
   )
 }

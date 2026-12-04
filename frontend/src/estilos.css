@@ -405,3 +405,5 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
   .agenda-dia-semana { display: inline; }
   .chip-merc { width: auto; flex: 1 1 45%; font-size: .85rem; padding: .45rem .6rem; }
 }
+.destino-importacao { display: flex; gap: 1.5rem; flex-wrap: wrap; border: 1px solid var(--borda); border-radius: 12px; padding: .5rem 1rem; margin-bottom: .75rem; }
+.destino-importacao legend { font-weight: 600; padding: 0 .25rem; }
