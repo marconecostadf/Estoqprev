@@ -84,7 +84,8 @@ def validade_mais_antiga(a: str | None, b: str | None) -> str | None:
 
 class Ajuste(BaseModel):
     lote_id: str
-    quantidade: int  # positivo aumenta, negativo diminui
+    quantidade: int | None = None  # positivo aumenta, negativo diminui
+    quantidade_final: int | None = Field(default=None, ge=0)  # 04/12/2026: quanto ficou no lote (0 zera)
     motivo: str
 
 
@@ -208,17 +209,22 @@ async def sair_do_central(usuario: dict, lote_id: str, quantidade: int, tipo: st
 @router.post("/ajustes", status_code=201)
 async def ajuste(dados: Ajuste, usuario: dict = Depends(pode)):
     motivo = _motivo(dados.motivo)
-    if dados.quantidade == 0:
-        raise HTTPException(422, "Informe uma quantidade diferente de zero.")
     db = get_db()
     lote = await db.lotes_central.find_one({"_id": dados.lote_id})
     if not lote:
         raise HTTPException(404, "Lote não encontrado.")
+    if dados.quantidade_final is not None:  # a tela informa quanto ficou; o ajuste é a diferença
+        dados.quantidade = dados.quantidade_final - lote["quantidade"]
+        if dados.quantidade == 0:
+            raise HTTPException(422, f"O lote já tem {lote['quantidade']} unidades. Informe uma quantidade diferente.")
+    if not dados.quantidade:
+        raise HTTPException(422, "Informe uma quantidade diferente de zero.")
     if lote["quantidade"] + dados.quantidade < 0:
         raise HTTPException(422, f"O lote tem só {lote['quantidade']} unidades; o ajuste deixaria o saldo negativo.")
     # o filtro garante que dois ajustes ao mesmo tempo não deixem o lote negativo
     r = await db.lotes_central.update_one(
-        {"_id": lote["_id"], "quantidade": {"$gte": -dados.quantidade}},
+        {"_id": lote["_id"], **({"quantidade": lote["quantidade"]} if dados.quantidade_final is not None
+                                 else {"quantidade": {"$gte": -dados.quantidade}})},
         {"$inc": {"quantidade": dados.quantidade}, "$set": {"atualizado_em": datetime.now(timezone.utc)}})
     if r.modified_count == 0:
         raise HTTPException(409, "O saldo do lote mudou. Atualize a tela e tente de novo.")

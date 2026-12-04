@@ -54,17 +54,23 @@ test('saldo por produto e por lote com destaque de validade', async () => {
   expect(linhas[2]).toHaveTextContent('No prazo')
 })
 
-test('ajuste para menos envia quantidade negativa com motivo', async () => {
+test('ajuste de lote: informa quanto ficou no lote e aceita 0', async () => {
   const chamadas = backend()
   renderizar('/estoque-central', { logadoComo: U })
   await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
   await userEvent.click(screen.getAllByRole('button', { name: 'Ajustar' })[2])
   const form = screen.getByRole('form', { name: 'Ajuste de lote' })
-  await userEvent.type(within(form).getByLabelText('Quantidade'), '3')
+  const campo = within(form).getByLabelText('Quantidade que ficou no lote (0 zera o lote)')
   await userEvent.type(within(form).getByLabelText('Motivo'), 'Quebra')
+  // igual ao saldo (10) não vale
+  await userEvent.type(campo, '10')
   await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('Ajuste registrado: -3')
-  expect(chamadas.find((c) => c.caminho === '/central/ajustes').corpo).toEqual({ lote_id: 'l3', quantidade: -3, motivo: 'Quebra' })
+  expect(await screen.findByText('O lote já tem 10 unidade(s). Informe uma quantidade diferente.')).toBeInTheDocument()
+  await userEvent.clear(campo)
+  await userEvent.type(campo, '0')
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Ajuste registrado: -10 unidade(s). O lote ficou com 0.')
+  expect(chamadas.find((c) => c.caminho === '/central/ajustes').corpo).toEqual({ lote_id: 'l3', quantidade_final: 0, motivo: 'Quebra' })
 })
 
 test('nova entrada: busca o produto, sugere o custo e registra', async () => {

@@ -44,11 +44,13 @@ function Saldo({ aviso, alertaInicial }) {
   async function salvarAjuste(e) {
     e.preventDefault()
     setErro('')
+    if (ajuste.quantidade === '') { setErro('Informe quantas unidades ficaram no lote (pode ser 0).'); return }
     const n = parseInt(ajuste.quantidade, 10)
-    if (!n || n <= 0) { setErro('Informe uma quantidade inteira maior que zero.'); return }
+    const dif = n - ajuste.lote.quantidade
+    if (dif === 0) { setErro(`O lote já tem ${n} unidade(s). Informe uma quantidade diferente.`); return }
     try {
-      await api('/central/ajustes', { metodo: 'POST', corpo: { lote_id: ajuste.lote.id, quantidade: ajuste.sentido === 'menos' ? -n : n, motivo: ajuste.motivo } })
-      aviso(`Ajuste registrado: ${ajuste.sentido === 'menos' ? '-' : '+'}${n} unidade(s).`)
+      await api('/central/ajustes', { metodo: 'POST', corpo: { lote_id: ajuste.lote.id, quantidade_final: n, motivo: ajuste.motivo } })
+      aviso(`Ajuste registrado: ${dif > 0 ? '+' : ''}${dif} unidade(s). O lote ficou com ${n}.`)
       setAjuste(null)
       carregar()
     } catch (e) { setErro(e.message) }
@@ -105,7 +107,7 @@ function Saldo({ aviso, alertaInicial }) {
                       <td>{l.quantidade}</td>
                       <td>{real(l.custo_unitario)}</td>
                       <td className="acoes-lote">
-                        <button className="secundario pequeno" onClick={() => { setNovaVal(null); setAjuste({ lote: l, produto: p, quantidade: '', motivo: '', sentido: 'menos' }) }}>Ajustar</button>
+                        <button className="secundario pequeno" onClick={() => { setNovaVal(null); setAjuste({ lote: l, produto: p, quantidade: '', motivo: '' }) }}>Ajustar</button>
                         <button className="secundario pequeno" onClick={() => { setAjuste(null); setNovaVal({ lote: l, produto: p, validade: l.validades_posteriores?.[0] || '', semValidade: false, motivo: '', conferido: false }) }}>Alterar validade</button>
                       </td>
                     </tr>
@@ -137,11 +139,7 @@ function Saldo({ aviso, alertaInicial }) {
         <form className="cartao formulario" onSubmit={salvarAjuste} aria-label="Ajuste de lote">
           <h3>Ajustar lote</h3>
           <p>{ajuste.produto.produto_nome} · validade {dataBR(ajuste.lote.validade)} · saldo {ajuste.lote.quantidade}</p>
-          <div className="acoes">
-            <label className="linha"><input type="radio" name="sentido" checked={ajuste.sentido === 'menos'} onChange={() => setAjuste({ ...ajuste, sentido: 'menos' })} /> Diminuir</label>
-            <label className="linha"><input type="radio" name="sentido" checked={ajuste.sentido === 'mais'} onChange={() => setAjuste({ ...ajuste, sentido: 'mais' })} /> Aumentar</label>
-          </div>
-          <label>Quantidade<input inputMode="numeric" value={ajuste.quantidade} onChange={(e) => setAjuste({ ...ajuste, quantidade: e.target.value.replace(/\D/g, '') })} required /></label>
+          <label>Quantidade que ficou no lote (0 zera o lote)<input inputMode="numeric" value={ajuste.quantidade} onChange={(e) => setAjuste({ ...ajuste, quantidade: e.target.value.replace(/\D/g, '') })} /></label>
           <label>Motivo<input value={ajuste.motivo} onChange={(e) => setAjuste({ ...ajuste, motivo: e.target.value })} required /></label>
           <div className="acoes">
             <button type="submit">Salvar ajuste</button>
