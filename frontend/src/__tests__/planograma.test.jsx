@@ -96,7 +96,7 @@ test('validade: arquivo único, liga o ponto na primeira vez e mostra o resumo p
   await userEvent.selectOptions(await within(q).findByLabelText('Ponto 144480 - MERIDIAN é qual mercadinho?'), 'm1')
   await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
   expect(await within(q).findByTestId('previa-validades')).toHaveTextContent('Meridian: 210 registros no arquivo, 200 com validade, 10 ficam sem validade, 3 vencidos e 29 vencendo.')
-  expect(q).toHaveTextContent('Fora da lista do mercadinho (ignorados) (1)')
+  expect(q).toHaveTextContent('Fora da lista do mercadinho (não são gravados) (1)')
   await userEvent.click(within(q).getByRole('button', { name: 'Confirmar validades' }))
   expect(await within(q).findByRole('status')).toHaveTextContent('Validades atualizadas: Meridian (200 produtos).')
   expect(JSON.parse(chamadas.find((c) => c.caminho === '/planograma/validade/confirmar').corpo.vinculos)).toEqual({ 144480: 'm1' })

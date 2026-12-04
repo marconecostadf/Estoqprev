@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from ..auditoria import registrar
 from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
+from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
 from .central import situacao_validade
@@ -269,7 +270,7 @@ async def _para_transferir_pela_validade(db, prazo: int) -> dict:
     async for e in db.estoque_mercadinho.find({"ativo": True, "quantidade_pedida": {"$gt": 0}}, {"produto_codigo": 1, "mercadinho_id": 1}):
         pedem.setdefault(e["produto_codigo"], set()).add(e["mercadinho_id"])
     produtos, unidades = set(), 0
-    async for v in db.validades_mercadinho.find({"quantidade": {"$gt": 0}}):
+    async for v in registros_validade(so_com_quantidade=True):
         if situacao_validade(v.get("validade"), prazo)[0] == "alerta" and pedem.get(v["produto_codigo"], set()) - {v["mercadinho_id"]}:
             produtos.add(v["produto_codigo"])
             unidades += v["quantidade"]

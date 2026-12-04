@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from ..auditoria import registrar
 from ..calculos import custo_pelo_percentual, valor
 from ..db import get_db, marca_teste
+from ..validades_mercadinho import baixar_quantidade, registro_por_id, registros_validade
 from ..security import exige
 from ..util import saida
 from .central import entrar_no_central, sair_do_central, situacao_validade
@@ -69,10 +70,9 @@ async def listar(situacao: Literal["atencao", "vencido", "alerta", "todos"] = "a
         pedidos.setdefault(e["produto_codigo"], []).append((e["quantidade_pedida"], e["mercadinho_id"]))
     itens = []
     if local in ("todos", "mercadinhos"):
-        filtro = {"quantidade": {"$gt": 0}, "mercadinho_id": {"$in": list(mercs)}}
-        if mercadinho_id:
-            filtro["mercadinho_id"] = mercadinho_id
-        async for v in db.validades_mercadinho.find(filtro):
+        async for v in registros_validade(mercadinho_id or list(mercs), so_com_quantidade=True):
+            if v["mercadinho_id"] not in mercs:
+                continue
             sit, dias = situacao_validade(v.get("validade"), prazo)
             if sit not in aceita:
                 continue
@@ -126,9 +126,9 @@ async def transferir(dados: Transferencia, usuario: dict = Depends(pode)):
 
     agora = datetime.now(timezone.utc)
     if o.tipo == "mercadinho":
-        reg = await db.validades_mercadinho.find_one({"_id": o.registro_id}) if o.registro_id else None
+        reg = await registro_por_id(o.registro_id) if o.registro_id else None
         if not reg:
-            raise HTTPException(404, "Produto não encontrado no mercadinho (importe de novo o arquivo de validade).")
+            raise HTTPException(404, "Produto não encontrado no mercadinho (envie de novo o arquivo de validade em Importar planograma).")
         if destino_merc and destino_merc["_id"] == reg["mercadinho_id"]:
             raise HTTPException(422, "O destino precisa ser outro mercadinho.")
         origem_merc = await db.mercadinhos.find_one({"_id": reg["mercadinho_id"]})
@@ -161,9 +161,7 @@ async def transferir(dados: Transferencia, usuario: dict = Depends(pode)):
     })
     extra = {"transferencia_id": doc["_id"]}
     if o.tipo == "mercadinho":
-        r = await db.validades_mercadinho.update_one({"_id": reg["_id"], "quantidade": {"$gte": q}},
-                                                     {"$inc": {"quantidade": -q}, "$set": {"atualizado_em": agora}})
-        if r.modified_count == 0:
+        if not await baixar_quantidade(reg["_id"], q, agora):
             raise HTTPException(422, f"{nome_origem} tem só {reg['quantidade']} unidade(s) com esta validade.")
         if d.tipo == "central":  # devolução: entra no lote do produto com a validade e o custo
             prod = await db.produtos.find_one({"codigo": produto["codigo"]}) or produto

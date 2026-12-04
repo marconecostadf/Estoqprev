@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 from ..auditoria import registrar
 from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
+from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
 from .central import LOCAL as LOCAL_CENTRAL, entrar_no_central, sair_do_central
@@ -117,7 +118,7 @@ async def _produtos_do_mercadinho(mid: str) -> dict[str, dict]:
     async for e in db.estoque_mercadinho.find({"mercadinho_id": mid, "ativo": True}):
         res[e["produto_codigo"]] = {"produto_codigo": e["produto_codigo"], "produto_nome": e.get("nome"),
                                     "codigo_barras": e.get("codigo_barras"), "saldo": e.get("estoque_local")}
-    async for v in db.validades_mercadinho.find({"mercadinho_id": mid}):
+    async for v in registros_validade(mid):
         d = res.setdefault(v["produto_codigo"], {"produto_codigo": v["produto_codigo"], "produto_nome": v.get("nome"),
                                                  "codigo_barras": None, "saldo": None, "_vencer": 0})
         if "_vencer" in d:

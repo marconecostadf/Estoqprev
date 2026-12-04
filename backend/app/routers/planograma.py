@@ -20,8 +20,8 @@ A chave de comparação é o código de barras (único).
    todos os mercadinhos; a coluna "Estoque" diz o ponto de venda, ligado ao mercadinho pelo código do TouchPay.
    Para cada mercadinho do arquivo, a validade da lista é substituída: produto da lista que não veio fica sem
    validade; produto do arquivo que não está na lista é ignorado (aparece na prévia). Não depende da rodada.
-   O mesmo envio também substitui o registro de validades de cada mercadinho do arquivo (todas as linhas, com
-   quantidade), que é o que a tela Validade e transferências, o painel e a lista de compra usam.
+   A validade e a quantidade ficam no registro do produto na lista do mercadinho (base única, 04/12/2026):
+   Validade e transferências, painel, conferência, acerto e lista de compra leem dali.
 """
 import uuid
 from datetime import datetime, timezone
@@ -34,8 +34,8 @@ from ..db import get_db, marca_teste
 from ..security import exige
 from .central import situacao_validade
 from .compras import _avisar as avisar_item
-from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de, gravar_registro_validades
-from .importacao import interpretar as interpretar_touchpay
+from ..leitura_touchpay import _achar_cabecalho, _faltando, _ler, _linhas_de
+from ..leitura_touchpay import interpretar as interpretar_touchpay
 from .parametros import ler_parametros
 
 router = APIRouter(prefix="/planograma", tags=["planograma"])
@@ -189,9 +189,9 @@ async def _sincronizar_mercadinho(merc: dict, produtos: list[dict], agora, imp_i
                       "quantidade_estoque": p.get("quantidade_atual"), "quantidade_desejada": p.get("nivel_par"),
                       "importacao_id": imp_id},
              "$unset": {"excluido_em": ""},
-             # a validade vem depois, pelo Excel de validade (um mercadinho por vez)
+             # a validade vem depois, pelo quadro Datas de validade
              "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "mercadinho_id": mid, "criado_em": agora,
-                                          "validade": None})},
+                                          "validade": None, "quantidade_validade": 0})},
             upsert=True)
     saem = [s["codigo"] for s in comp["saem"]]
     if saem:
@@ -199,8 +199,25 @@ async def _sincronizar_mercadinho(merc: dict, produtos: list[dict], agora, imp_i
             {"mercadinho_id": mid, "ativo": True, "produto_codigo": {"$in": saem}},
             {"$set": {"ativo": False, "excluido_em": agora, "importacao_id": imp_id}})
     await _alimentar_picklist(mid, produtos, agora, imp_id)
+    await _gravar_precos(mid, produtos, agora, imp_id)
     await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultimo_planograma_em": agora}})
     return {"produtos": comp["produtos"], "entraram": len(comp["entram"]), "sairam": len(saem)}
+
+
+async def _gravar_precos(mid: str, produtos: list[dict], agora, imp_id: str) -> None:
+    """04/12/2026: o preço de venda de cada mercadinho vem da coluna "Preço" do planograma dele (antes vinha da
+    Tabela de preços, na tela Importar do TouchPay, que saiu). Substitui a tabela do mercadinho: produto sem preço
+    no arquivo, ou que não veio, fica sem preço no mercadinho."""
+    db = get_db()
+    await db.precos_mercadinho.delete_many({"mercadinho_id": mid})
+    novos = [marca_teste({
+        "_id": str(uuid.uuid4()), "mercadinho_id": mid, "produto_codigo": p["codigo_barras"], "nome": p["nome"],
+        "codigo_barras": p["codigo_barras"], "categoria": p.get("categoria"), "preco_venda": p["preco"],
+        "estoque_desejado": p.get("nivel_par"), "minimo_critico": p.get("minimo_critico"), "origem": "planograma",
+        "atualizado_em": agora, "importacao_id": imp_id}) for p in produtos if p.get("preco") is not None]
+    if novos:
+        await db.precos_mercadinho.insert_many(novos)
+    await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultima_tabela_precos_em": agora}})
 
 
 async def _concluir_rodada(rodada: dict, usuario: dict, agora) -> dict:
@@ -460,17 +477,21 @@ async def _resumo_validade(g: dict, prazo: int) -> dict:
     db = get_db()
     mid = g["mercadinho"]["_id"]
     por_codigo: dict[str, str] = {}
+    quantidades: dict[str, int] = {}
     nomes: dict[str, str] = {}
-    for r in g["registros"]:  # se o produto vier mais de uma vez, vale a validade mais antiga
+    for r in g["registros"]:  # se o produto vier mais de uma vez, vale a validade mais antiga (quantidades somam)
         c, v = r.get("codigo"), r.get("validade")
-        if c and v and (c not in por_codigo or v < por_codigo[c]):
-            por_codigo[c] = v
-            nomes[c] = r.get("nome")
+        if c and v:
+            quantidades[c] = quantidades.get(c, 0) + (r.get("quantidade") or 0)
+            if c not in por_codigo or v < por_codigo[c]:
+                por_codigo[c] = v
+                nomes[c] = r.get("nome")
     na_lista = {d["produto_codigo"] async for d in db.produtos_mercadinho.find({"mercadinho_id": mid, "ativo": True},
                                                                                {"produto_codigo": 1})}
     validos = {c: v for c, v in por_codigo.items() if c in na_lista}
     sits = [situacao_validade(v, prazo)[0] for v in validos.values()]
     g["validades"] = validos
+    g["quantidades"] = {c: quantidades[c] for c in validos}
     return {"no_arquivo": len(por_codigo), "atualizados": len(validos), "sem_validade": len(na_lista - set(validos)),
             "vencidos": sits.count("vencido"), "vencendo": sits.count("alerta"),
             "fora_da_lista": sorted(({"codigo": c, "nome": nomes.get(c)} for c in por_codigo if c not in na_lista),
@@ -515,18 +536,18 @@ async def confirmar_validade(arquivo: UploadFile = File(...), vinculos: str | No
                                              {"$set": {"codigo_touchpay": None, "nome_touchpay": None}})
             await db.mercadinhos.update_one({"_id": merc["_id"]}, {"$set": {"codigo_touchpay": g["ponto"]["codigo"],
                                                                              "nome_touchpay": g["ponto"]["nome"]}})
+        # a validade (com a quantidade) fica no registro de cada produto da lista do mercadinho: é a base única
+        # que Validade e transferências, o painel, a conferência e a lista de compra leem
         await db.produtos_mercadinho.update_many(
-            {"mercadinho_id": merc["_id"], "ativo": True, "produto_codigo": {"$nin": list(g["validades"])}},
-            {"$set": {"validade": None, "validade_em": agora}})
+            {"mercadinho_id": merc["_id"], "produto_codigo": {"$nin": list(g["validades"])}},
+            {"$set": {"validade": None, "quantidade_validade": 0, "validade_em": agora}})
         for cod, val in g["validades"].items():
-            await db.produtos_mercadinho.update_one({"mercadinho_id": merc["_id"], "produto_codigo": cod},
-                                                    {"$set": {"validade": val, "validade_em": agora}})
+            await db.produtos_mercadinho.update_one(
+                {"mercadinho_id": merc["_id"], "produto_codigo": cod},
+                {"$set": {"validade": val, "quantidade_validade": g["quantidades"][cod], "validade_em": agora}})
         await db.mercadinhos.update_one({"_id": merc["_id"]}, {"$set": {"ultima_validade_planograma_em": agora}})
-        imp_id = str(uuid.uuid4())
-        # o mesmo arquivo alimenta o registro de validades (Validade e transferências, painel, lista de compra)
-        await gravar_registro_validades(merc["_id"], g["registros"], agora, imp_id)
         await db.importacoes.insert_one(marca_teste({
-            "_id": imp_id, "tipo": "validade_planograma", "mercadinho_id": merc["_id"],
+            "_id": str(uuid.uuid4()), "tipo": "validade_planograma", "mercadinho_id": merc["_id"],
             "mercadinho_nome": merc["nome"], "arquivo": arquivo.filename, "data": agora,
             "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "resumo": p["resumo"]}))
         await registrar("planograma_validade_importada", usuario, "mercadinho", merc["_id"], p["resumo"])

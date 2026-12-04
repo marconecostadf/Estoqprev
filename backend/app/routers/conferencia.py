@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from ..auditoria import registrar
 from ..calculos import custo_de_compra, valor
 from ..db import get_db, marca_teste
+from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
 from .central import LOCAL as LOCAL_CENTRAL, entrar_no_central, sair_do_central
@@ -92,7 +93,7 @@ async def _sistema(c: dict, codigo: str) -> dict:
     qtd, origem = None, None
     if e and e.get("ativo") and e.get("estoque_local") is not None:
         qtd, origem = e["estoque_local"], "picklist"
-    vals = [v async for v in db.validades_mercadinho.find({"mercadinho_id": mid, "produto_codigo": codigo})]
+    vals = [v async for v in registros_validade(mid, codigo)]
     if qtd is None and vals:
         qtd, origem = sum(v.get("quantidade") or 0 for v in vals), "produtos_a_vencer"
     preco = await db.precos_mercadinho.find_one({"mercadinho_id": mid, "produto_codigo": codigo})
@@ -218,7 +219,7 @@ async def produtos(cid: str, busca: str | None = None, _: dict = Depends(pode)):
     else:
         async for e in db.estoque_mercadinho.find({"mercadinho_id": c["mercadinho_id"], "ativo": True}):
             add(e["produto_codigo"], e.get("nome"), e.get("codigo_barras"))
-        async for v in db.validades_mercadinho.find({"mercadinho_id": c["mercadinho_id"]}):
+        async for v in registros_validade(c["mercadinho_id"]):
             add(v["produto_codigo"], v.get("nome"), None)
     if busca and busca.strip():
         b = busca.strip()
