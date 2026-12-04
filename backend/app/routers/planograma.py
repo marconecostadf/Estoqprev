@@ -9,7 +9,8 @@ Um arquivo por mercadinho. O mesmo envio serve para duas bases:
    (só a lista de produtos; quantidade e validade não são mexidas):
    - produto que está em algum arquivo e não está no central -> entra com saldo 0;
    - produto que já está no central -> nome, categoria e preço atualizados;
-   - produto do central que não está em nenhum arquivo -> marcado para exclusão.
+   - produto do central que não está em nenhum arquivo e sem saldo -> excluído automaticamente;
+   - produto do central que não está em nenhum arquivo e com saldo -> marcado para exclusão.
    A exclusão só acontece com a confirmação do usuário. Produto com saldo também pode sair (o usuário
    retira fisicamente); a tela avisa o saldo antes, e os lotes do central não são mexidos.
 
@@ -205,13 +206,23 @@ async def _concluir_rodada(rodada: dict, usuario: dict, agora) -> dict:
                      **({"preco_venda": p["preco"]} if p.get("preco") is not None else {}), "atualizado_em": agora},
             "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "criado_em": agora, "origem": f"TouchPay ({NOME})"})},
             upsert=True)
-    marcar = [c for c, d in no_central.items() if d.get("ativo", True) and c not in uniao]
+    # produto do central que não está em nenhum planograma: sem saldo sai sozinho; com saldo fica marcado
+    # para exclusão (sai só com a confirmação do usuário)
+    ausentes = [c for c, d in no_central.items() if d.get("ativo", True) and c not in uniao]
+    saldos = await _saldos(ausentes)
+    auto = [c for c in ausentes if not saldos.get(c)]
+    marcar = [c for c in ausentes if saldos.get(c)]
+    if auto:
+        await db.produtos_central.update_many({"produto_codigo": {"$in": auto}}, {"$set": {
+            "ativo": False, "marcado_exclusao": False, "excluido_em": agora,
+            "excluido_por": "Automático (fora de todos os planogramas, sem saldo)", "rodada_id": rodada["_id"]}})
     if marcar:
         await db.produtos_central.update_many(
             {"produto_codigo": {"$in": marcar}, "marcado_exclusao": {"$ne": True}},
             {"$set": {"marcado_exclusao": True, "marcado_em": agora, "rodada_id": rodada["_id"]}})
     resultado = {"incluidos": len(incluidos), "reativados": len(reativados),
-                 "atualizados": atualizados - len(reativados), "marcados_exclusao": len(marcar)}
+                 "atualizados": atualizados - len(reativados), "excluidos_automaticamente": len(auto),
+                 "marcados_exclusao": len(marcar)}
     await db.rodadas_central.update_one({"_id": rodada["_id"]}, {"$set": {
         "situacao": "concluida", "concluida_em": agora, "resultado": resultado}})
     await registrar("planograma_central_concluido", usuario, "rodada_central", rodada["_id"], resultado)
@@ -454,3 +465,25 @@ async def confirmar_validade(arquivo: UploadFile = File(...), vinculos: str | No
             "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "resumo": p["resumo"]}))
         await registrar("planograma_validade_importada", usuario, "mercadinho", merc["_id"], p["resumo"])
     return {"pontos": pontos}
+
+
+
+class ConfirmaLimpeza(BaseModel):
+    confirmacao: str
+
+
+@router.post("/limpar-base")
+async def limpar_base(dados: ConfirmaLimpeza, usuario: dict = Depends(pode)):
+    """Botão "Limpar base" (antes da rodada da semana): zera a lista de todos os mercadinhos, com as validades,
+    e cancela a rodada aberta. O estoque central (lista, lotes e quantidades) não é mexido."""
+    if dados.confirmacao.strip().upper() != "LIMPAR":
+        raise HTTPException(422, 'Para limpar a base, digite LIMPAR.')
+    db = get_db()
+    agora = datetime.now(timezone.utc)
+    apagados = (await db.produtos_mercadinho.delete_many({})).deleted_count
+    await db.mercadinhos.update_many({}, {"$unset": {"ultimo_planograma_em": "", "ultima_validade_planograma_em": ""}})
+    r = await db.rodadas_central.update_many({"situacao": ABERTA}, {"$set": {
+        "situacao": "cancelada", "cancelada_em": agora, "cancelada_por": usuario["nome"], "motivo": "Limpar base"}})
+    res = {"produtos_apagados": apagados, "rodada_cancelada": r.modified_count > 0}
+    await registrar("planograma_base_limpa", usuario, "produtos_mercadinho", None, res)
+    return res

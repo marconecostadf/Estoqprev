@@ -165,7 +165,7 @@ test('rodada completa: botão Atualizar estoque central aparece só quando todos
   let rod = RODADA
   const chamadas = backend({
     'GET /planograma/rodada': () => [200, rod],
-    'POST /planograma/rodada/atualizar-central': () => [200, { incluidos: 5, reativados: 1, atualizados: 360, marcados_exclusao: 2 }],
+    'POST /planograma/rodada/atualizar-central': () => [200, { incluidos: 5, reativados: 1, atualizados: 360, excluidos_automaticamente: 3, marcados_exclusao: 2 }],
   })
   const { unmount } = renderizar('/planograma', { logadoComo: U })
   const r1 = await screen.findByTestId('rodada-central')
@@ -175,7 +175,7 @@ test('rodada completa: botão Atualizar estoque central aparece só quando todos
   renderizar('/planograma', { logadoComo: U })
   const r = await screen.findByTestId('rodada-central')
   await userEvent.click(await within(r).findByRole('button', { name: 'Atualizar estoque central' }))
-  expect(await within(r).findByRole('status')).toHaveTextContent('Estoque central atualizado: 5 incluídos, 1 reativados, 360 atualizados e 2 marcados para exclusão.')
+  expect(await within(r).findByRole('status')).toHaveTextContent('Estoque central atualizado: 5 incluídos, 1 reativados, 360 atualizados, 3 excluídos sem saldo e 2 com saldo marcados para exclusão.')
   expect(chamadas.some((c) => c.caminho === '/planograma/rodada/atualizar-central')).toBe(true)
 })
 
@@ -210,4 +210,17 @@ test('três planogramas seguidos: cada envio vai para o mercadinho escolhido e a
   expect(listas).toHaveTextContent('Lago Sul: 369 produtos')
   await userEvent.click(within(listas).getByRole('button', { name: 'Park: 369 produtos' }))
   expect(await within(listas).findByTestId('itens-m3')).toHaveTextContent('TESTE COCA · 789 · estoque 4 · desejada 10 · validade —')
+})
+
+test('limpar base: só depois de digitar LIMPAR', async () => {
+  const chamadas = backend({ 'POST /planograma/limpar-base': () => [200, { produtos_apagados: 1107, rodada_cancelada: true }] })
+  renderizar('/planograma', { logadoComo: U })
+  const c = await screen.findByTestId('limpar-base')
+  await userEvent.click(within(c).getByRole('button', { name: 'Limpar base' }))
+  const confirmar = within(c).getByRole('button', { name: 'Confirmar limpeza' })
+  expect(confirmar).toBeDisabled()
+  await userEvent.type(within(c).getByLabelText('Digite LIMPAR'), 'limpar')
+  await userEvent.click(confirmar)
+  expect(await within(c).findByRole('status')).toHaveTextContent('Base limpa: 1107 produtos apagados das listas dos mercadinhos e a rodada aberta foi cancelada.')
+  expect(chamadas.find((x) => x.caminho === '/planograma/limpar-base').corpo).toEqual({ confirmacao: 'limpar' })
 })
