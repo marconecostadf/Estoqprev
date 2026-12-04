@@ -223,6 +223,7 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
   const [ocupado, setOcupado] = useState(false)
   const campo = useRef(null)
   const [versao, setVersao] = useState(0)
+  const [conferidoCom, setConferidoCom] = useState(null)
 
   function formulario() {
     const f = new FormData()
@@ -234,7 +235,13 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
     setErro(''); setOk(''); setPrevia(null)
     if (!arquivo) { setErro('Escolha o arquivo de validade.'); return }
     setOcupado(true)
-    try { setPrevia(await api('/planograma/validade/previa', { metodo: 'POST', formulario: formulario() })) }
+    try {
+      const r = await api('/planograma/validade/previa', { metodo: 'POST', formulario: formulario() })
+      // o mercadinho reconhecido vem pré-escolhido; a pessoa pode trocar por outro
+      const v = { ...vinculos }
+      r.pontos.forEach((p) => { if (!v[p.codigo] && p.mercadinho_id) v[p.codigo] = p.mercadinho_id })
+      setVinculos(v); setConferidoCom(JSON.stringify(v)); setPrevia(r)
+    }
     catch (e) { setErro(e.message) } finally { setOcupado(false) }
   }
   async function confirmar() {
@@ -243,13 +250,14 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
       const r = await api('/planograma/validade/confirmar', { metodo: 'POST', formulario: formulario() })
       setOk(`Validades atualizadas: ${r.pontos.map((p) => `${p.mercadinho_nome} (${p.resumo.atualizados} produtos)`).join('; ')}.`)
       aoMudar()
-      setPrevia(null); setArquivo(null); setVinculos({})
+      setPrevia(null); setArquivo(null); setVinculos({}); setConferidoCom(null)
       if (campo.current) campo.current.value = ''
       setVersao((v) => v + 1)
     } catch (e) { setErro(e.erros?.length ? `${e.message} ${e.erros.join(' ')}` : e.message) } finally { setOcupado(false) }
   }
 
-  const semMercadinho = (previa?.pontos || []).filter((p) => !p.mercadinho_id)
+  const mudou = previa && conferidoCom !== JSON.stringify(vinculos)
+  const podeConfirmar = previa?.ok && !mudou
   return (
     <div className="cartao" data-testid="validades-planograma">
       <h3>Datas de validade</h3>
@@ -258,11 +266,11 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
         de cada mercadinho que veio no arquivo. Pode enviar quando quiser.</p>
       <label htmlFor="val-arq">Arquivo de validade (.xlsx)</label>
       <input key={versao} id="val-arq" ref={campo} type="file" accept=".xlsx,.xls"
-        onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setErro(''); setOk('') }} />
+        onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setVinculos({}); setErro(''); setOk('') }} />
       <Aviso erro={erro} ok={ok} />
-      {previa && semMercadinho.length > 0 && (
+      {previa && previa.pontos.length > 0 && (
         <div className="ligar-ponto">
-          {semMercadinho.map((p) => (
+          {previa.pontos.map((p) => (
             <div key={p.codigo}>
               <label htmlFor={`val-ponto-${p.codigo}`}>Ponto {p.codigo} - {p.nome} é qual mercadinho?</label>
               <select id={`val-ponto-${p.codigo}`} value={vinculos[p.codigo] || ''}
@@ -272,17 +280,18 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
               </select>
             </div>
           ))}
-          <p className="sutil">Só na primeira vez: depois o app reconhece o ponto sozinho.</p>
+          <p className="sutil">O app já escolhe o mercadinho ligado ao ponto. Para gravar em outro mercadinho, troque aqui e
+            toque em Conferir de novo: a ligação do ponto passa para o mercadinho escolhido.</p>
         </div>
       )}
-      {previa && !previa.ok && semMercadinho.length === 0 && (
+      {previa && !previa.ok && previa.erros.length > 0 && (
         <ul className="erros" role="alert">{previa.erros.map((x) => <li key={x}>{x}</li>)}</ul>
       )}
-      {previa?.ok && (
+      {podeConfirmar && (
         <ul className="mini resumo-importacao" data-testid="previa-validades">
           {previa.pontos.map((p) => (
             <li key={p.codigo}>
-              <strong>{p.mercadinho_nome}</strong>: {p.resumo.atualizados} com validade, {p.resumo.sem_validade} ficam sem validade,
+              <strong>{p.mercadinho_nome}</strong>: {p.resumo.no_arquivo} registros no arquivo, {p.resumo.atualizados} com validade, {p.resumo.sem_validade} ficam sem validade,
               {' '}{p.resumo.vencidos} vencidos e {p.resumo.vencendo} vencendo.
               <ListaProdutos titulo="Fora da lista do mercadinho (ignorados)" itens={p.resumo.fora_da_lista} />
             </li>
@@ -290,7 +299,7 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
         </ul>
       )}
       <div className="acoes">
-        {previa?.ok
+        {podeConfirmar
           ? <>
             <button onClick={confirmar} disabled={ocupado}>Confirmar validades</button>
             <button className="secundario" onClick={() => setPrevia(null)}>Voltar</button>
@@ -341,6 +350,8 @@ function ListasMercadinhos({ versao }) {
     <div className="cartao" data-testid="listas-mercadinhos">
       <h3>Listas dos mercadinhos</h3>
       <p className="sutil">Confira o que está gravado na lista de cada mercadinho.</p>
+      <p data-testid="total-listas"><strong>Total: {resumo.reduce((t, m) => t + m.produtos, 0)} registros, {' '}
+        {resumo.reduce((t, m) => t + m.com_validade, 0)} atualizados com validade.</strong></p>
       <ul className="lista">
         {resumo.map((m) => (
           <li key={m.id}>

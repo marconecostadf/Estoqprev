@@ -259,3 +259,27 @@ async def test_limpar_base_zera_listas_e_cancela_rodada(client, admin, mercs, db
     assert await db.produtos_central.count_documents({}) == 1 and await db.lotes_central.count_documents({}) == 1
     # pode começar a rodada da semana de novo
     assert (await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), mercs["TESTE A"])).status_code == 200
+
+
+async def test_validade_associar_ponto_a_outro_mercadinho(client, admin, mercs, db):
+    a, b = mercs["TESTE A"], mercs["TESTE B"]
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), a)
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), b)
+    arq = vencer((PONTO_A, COCA, datetime(2027, 1, 10)))
+    # primeiro o ponto A fica ligado ao mercadinho A
+    assert (await enviar_validade(client, admin, "confirmar", arq, {"144480": a})).status_code == 200
+    # agora o arquivo com o nome do ponto A vai para o mercadinho B: a escolha da tela vale
+    r = (await enviar_validade(client, admin, "previa", arq, {"144480": b})).json()
+    assert r["ok"] is True and r["pontos"][0]["mercadinho_nome"] == "TESTE B"
+    r = await enviar_validade(client, admin, "confirmar", vencer((PONTO_A, COCA, datetime(2027, 9, 9))), {"144480": b})
+    assert r.status_code == 200, r.text
+    lb = (await client.get(f"/api/planograma/mercadinho/{b}", headers=admin)).json()
+    la = (await client.get(f"/api/planograma/mercadinho/{a}", headers=admin)).json()
+    assert lb[0]["validade"] == "2027-09-09" and la[0]["validade"] == "2027-01-10"
+    # a ligação do ponto passou para B
+    assert (await db.mercadinhos.find_one({"_id": b}))["codigo_touchpay"] == "144480"
+    assert (await db.mercadinhos.find_one({"_id": a}))["codigo_touchpay"] is None
+    # dois pontos para o mesmo mercadinho: recusa
+    dois = vencer((PONTO_A, COCA, datetime(2027, 1, 1)), (PONTO_B, COCA, datetime(2027, 1, 1)))
+    r = (await enviar_validade(client, admin, "previa", dois, {"144480": b, "155555": b})).json()
+    assert r["ok"] is False and "dois pontos" in r["erros"][0]
