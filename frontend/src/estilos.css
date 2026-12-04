@@ -453,3 +453,12 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
   background: #fff; border: 1px solid var(--borda); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.15); }
 .janela-pesquisa button { display: block; width: 100%; text-align: left; background: transparent; color: var(--texto); border-radius: 6px; padding: .55rem .6rem; min-height: 44px; }
 .janela-pesquisa button:hover, .janela-pesquisa button:focus { background: #fffdf5; outline: 2px solid var(--ouro); }
+
+/* Comprar no mercado: filtros e campo de data digitável (04/12/2026) */
+.filtros-compra { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: .5rem .75rem; max-width: 640px; }
+.campo-data { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; position: relative; }
+.campo-data > input[type="text"] { flex: 1; min-width: 0; max-width: 180px; margin-top: 0; }
+.campo-data .icone-data { min-height: 44px; padding: 0 .7rem; font-size: 1.15rem; line-height: 1; }
+.campo-data .data-escondida { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; padding: 0; border: 0; min-height: 0; }
+.campo-data .data-invalida { flex-basis: 100%; font-size: .85rem; }
+.campo-data input[aria-invalid="true"] { border-color: #dc2626; }

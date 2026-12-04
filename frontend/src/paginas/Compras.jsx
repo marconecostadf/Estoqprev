@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, token } from '../api'
 import Aviso from '../componentes/Aviso'
+import CampoData from '../componentes/CampoData'
 import { dataHora, real } from '../formatos'
 
 const ESTADOS = {
@@ -16,6 +17,8 @@ function endereçoTempoReal() {
   const base = import.meta.env.VITE_API_URL || window.location.origin
   return `${base.replace(/^http/, 'ws')}/api/ws/compras?token=${encodeURIComponent(token.ler() || '')}`
 }
+
+const SEM_CATEGORIA = 'Sem categoria'
 
 function ordenar(itens) {
   return [...itens].sort((a, b) => (ORDEM[a.situacao] - ORDEM[b.situacao]) || (a.produto_nome || '').localeCompare(b.produto_nome || ''))
@@ -78,7 +81,7 @@ function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
         <div className="excedente" data-testid="excedente">
           <p><strong>{excedente} un vão para o estoque central.</strong> Informe a validade:</p>
           <label htmlFor={`val-${id}`}>Validade</label>
-          <input id={`val-${id}`} type="date" value={validade} disabled={semValidade} onChange={(e) => setValidade(e.target.value)} />
+          <CampoData id={`val-${id}`} value={validade} disabled={semValidade} onChange={setValidade} />
           <label className="caixa"><input type="checkbox" checked={semValidade} onChange={(e) => setSemValidade(e.target.checked)} /> Produto sem validade</label>
         </div>
       )}
@@ -240,6 +243,7 @@ export default function Compras() {
   const [ocupado, setOcupado] = useState(false)
   const [filtro, setFiltro] = useState('todos')
   const [mercadinho, setMercadinho] = useState('')
+  const [categoria, setCategoria] = useState('')
 
   const carregar = useCallback(() => api('/compras/lista').then((r) => { setGeracao(r.geracao); setItens(ordenar(r.itens)) })
     .catch((e) => setErro(e.message)), [])
@@ -271,8 +275,12 @@ export default function Compras() {
   const temCentral = (itens || []).some((i) => i.destino === 'central')
   const doMercadinho = (i) => !mercadinho || (mercadinho === 'central' ? i.destino === 'central'
     : (i.destinos || []).some((d) => d.mercadinho_id === mercadinho))
-  const daLista = (itens || []).filter(doMercadinho)
+  const categorias = [...new Set((itens || []).map((i) => i.categoria || SEM_CATEGORIA))].sort((a, b) => a.localeCompare(b))
+  const daCategoria = (i) => !categoria || (i.categoria || SEM_CATEGORIA) === categoria
+  const daLista = (itens || []).filter((i) => doMercadinho(i) && daCategoria(i))
+  // com uma categoria escolhida, os produtos dela aparecem em ordem alfabética
   const visiveis = daLista.filter((i) => filtro === 'todos' || i.situacao === filtro)
+    .sort(categoria ? (a, b) => (a.produto_nome || '').localeCompare(b.produto_nome || '') : () => 0)
   const contagem = (s) => daLista.filter((i) => i.situacao === s).length
   return (
     <section className="tela-compras">
@@ -287,13 +295,22 @@ export default function Compras() {
       {geracao && <p className="sutil">Lista gerada em {dataHora(geracao.data)} por {geracao.funcionario_nome}.</p>}
       {itens && itens.length === 0 && <p className="cartao">Nenhum item para comprar. Gere a lista na tela "Lista de compra".</p>}
       {itens && itens.length > 0 && (
-        <div className="filtro nao-imprimir">
-          <label htmlFor="filtro-mercadinho">Mercadinho</label>
-          <select id="filtro-mercadinho" value={mercadinho} onChange={(e) => setMercadinho(e.target.value)}>
-            <option value="">Todos os mercadinhos</option>
-            {mercadinhos.map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
-            {temCentral && <option value="central">Estoque central</option>}
-          </select>
+        <div className="filtros-compra nao-imprimir">
+          <div>
+            <label htmlFor="filtro-mercadinho">Mercadinho</label>
+            <select id="filtro-mercadinho" value={mercadinho} onChange={(e) => setMercadinho(e.target.value)}>
+              <option value="">Todos os mercadinhos</option>
+              {mercadinhos.map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
+              {temCentral && <option value="central">Estoque central</option>}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="filtro-categoria">Categoria</label>
+            <select id="filtro-categoria" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+              <option value="">Todas as categorias</option>
+              {categorias.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
         </div>
       )}
       {itens && itens.length > 0 && (
@@ -307,7 +324,7 @@ export default function Compras() {
       {filtro === 'nao_encontrado' && visiveis.length > 0 && (
         <p className="sutil nao-imprimir">Itens que não foram achados. Em outro mercado, use "Vou buscar" ou "Peguei" normalmente.</p>
       )}
-      {itens && itens.length > 0 && visiveis.length === 0 && <p className="sutil">Nenhum item nesta aba para o mercadinho escolhido.</p>}
+      {itens && itens.length > 0 && visiveis.length === 0 && <p className="sutil">Nenhum item nesta aba para os filtros escolhidos.</p>}
       <ul className="lista">
         {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} mercadinho={mercadinho} />)}
       </ul>

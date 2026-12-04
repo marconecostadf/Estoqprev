@@ -290,8 +290,8 @@ async def comprar_para_o_central(dados: ItemCentral, usuario: dict = Depends(pod
     item = marca_teste({
         "_id": str(uuid.uuid4()), "geracao_id": g["_id"] if g else None, "ativa": True, "situacao": "a_comprar",
         "destino": "central", "produto_codigo": prod["codigo"], "produto_nome": prod["nome"],
-        "codigo_barras": prod.get("codigo_barras"), "preco_compra": preco, "preco_venda": venda,
-        "quantidade": dados.quantidade, "destinos": [], "criado_em": datetime.now(timezone.utc),
+        "codigo_barras": prod.get("codigo_barras"), "categoria": prod.get("categoria"), "preco_compra": preco,
+        "preco_venda": venda, "quantidade": dados.quantidade, "destinos": [], "criado_em": datetime.now(timezone.utc),
         "criado_por_nome": usuario["nome"],
     })
     await db.itens_compra.insert_one(item)
