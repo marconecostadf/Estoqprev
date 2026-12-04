@@ -93,13 +93,13 @@ const DETALHE = {
   ocorrencias: [{ id: 'oc1', numero: 7 }],
 }
 
-test('tocar num dia pego mostra o histórico; o administrador libera com motivo', async () => {
+test('tocar num dia pego mostra o histórico; o administrador cancela o dia do operador (ocorrências continuam)', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /ocorrencias': () => [200, LISTA],
     'GET /pesquisa/agenda': () => [200, agenda({ admin: true, dias: { '2026-12-01': { L: { id: 'pd1', situacao: 'em_andamento', cor: 'amarelo', operador_nome: 'Ana Souza' } } } })],
     'GET /pesquisa/pd1': () => [200, DETALHE],
-    'POST /pesquisa/pd1/liberar': () => [200, { ...DETALHE, situacao: 'livre' }],
+    'POST /pesquisa/pd1/cancelar': () => [200, { ...DETALHE, situacao: 'livre' }],
   })
   renderizar('/ocorrencias', { logadoComo: U })
   await userEvent.click(within(await screen.findByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago/ }))
@@ -108,12 +108,14 @@ test('tocar num dia pego mostra o histórico; o administrador libera com motivo'
   expect(within(det).getAllByRole('listitem')).toHaveLength(2)
   expect(det).toHaveTextContent('Saiu para o almoço · Ana Souza')
   expect(det).toHaveTextContent('Ocorrências registradas neste dia: #7')
-  await userEvent.click(within(det).getByRole('button', { name: 'Liberar o dia' }))
-  await userEvent.click(within(det).getAllByRole('button', { name: 'Liberar o dia' }).at(-1))
-  expect(within(det).getByRole('alert')).toHaveTextContent('Escreva o motivo.')
-  await userEvent.type(within(det).getByLabelText('Motivo'), 'Operador faltou')
-  await userEvent.click(within(det).getAllByRole('button', { name: 'Liberar o dia' }).at(-1))
-  expect(chamadas.find((c) => c.caminho === '/pesquisa/pd1/liberar').corpo).toEqual({ motivo: 'Operador faltou' })
+  await userEvent.click(within(det).getByRole('button', { name: 'Cancelar o dia de Ana Souza' }))
+  expect(det).toHaveTextContent('Os horários de Ana Souza neste dia são apagados')
+  expect(det).toHaveTextContent('As ocorrências já registradas continuam.')
+  await userEvent.type(within(det).getByLabelText('Motivo (opcional)'), 'Pegou o dia errado')
+  await userEvent.click(within(det).getByRole('button', { name: 'Sim, cancelar' }))
+  expect(chamadas.find((c) => c.caminho === '/pesquisa/pd1/cancelar').corpo).toEqual({ motivo: 'Pegou o dia errado' })
+  expect(await screen.findByTestId('agenda')).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: /Histórico de Lago/ })).toBeNull()
 })
 
 test('operador comum vê o histórico mas não libera', async () => {
@@ -126,7 +128,7 @@ test('operador comum vê o histórico mas não libera', async () => {
   renderizar('/ocorrencias', { logadoComo: U })
   await userEvent.click(within(await screen.findByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago/ }))
   const det = await screen.findByRole('dialog', { name: /Histórico de Lago/ })
-  expect(within(det).queryByRole('button', { name: 'Liberar o dia' })).toBeNull()
+  expect(within(det).queryByRole('button', { name: /Cancelar o dia/ })).toBeNull()
 })
 
 test('aba Histórico: consulta por período, mercadinho e operador', async () => {

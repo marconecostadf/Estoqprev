@@ -194,7 +194,7 @@ async def pegar(dados: Pegar, usuario: dict = Depends(pode)):
     ev = _evento("pegou", usuario)
     novo = {"situacao": "em_andamento", "aberto_por": usuario["_id"], "operador_id": usuario["_id"], "operador_nome": usuario["nome"], "inicio": ev["em"], "termino": None}
     dia = d.isoformat()
-    # dia liberado ou reaberto pelo administrador volta a ser pego no mesmo registro (o histórico continua)
+    # dia cancelado ou reaberto pelo administrador volta a ser pego no mesmo registro (as ocorrências continuam ligadas a ele)
     try:
         p = await db.pesquisa_dias.find_one_and_update({"mercadinho_id": m["_id"], "dia": dia, "situacao": "livre"},
                                                        {"$set": novo, "$push": {"eventos": ev}}, return_document=True)
@@ -272,10 +272,32 @@ async def _admin_libera(pid: str, dados: Motivo, usuario: dict, de: tuple[str, .
     return _saida(r)
 
 
-@router.post("/{pid}/liberar")
-async def liberar(pid: str, dados: Motivo, usuario: dict = Depends(pode)):
-    """Administrador solta um dia que está com um operador (ex.: faltou). O dia volta a ficar verde."""
-    return await _admin_libera(pid, dados, usuario, ABERTAS, "liberado", "Este dia não está com ninguém.")
+@router.post("/{pid}/cancelar")
+async def cancelar(pid: str, dados: Motivo | None = None, usuario: dict = Depends(pode)):
+    """Administrador cancela o dia que está com um operador (04/12/2026): apaga os horários dele (do "Pegou o dia"
+    em diante) e o dia volta a ficar verde para outro pegar. As ocorrências já registradas continuam no dia.
+    Fica só um registro na Auditoria (quem cancelou, de quem e o motivo)."""
+    if not eh_admin(usuario):
+        raise HTTPException(403, "Só o administrador pode fazer isso.")
+    db = get_db()
+    p = await db.pesquisa_dias.find_one({"_id": pid})
+    if not p:
+        raise HTTPException(404, "Dia não encontrado.")
+    if p["situacao"] not in ABERTAS:
+        raise HTTPException(409, "Este dia não está com nenhum operador.")
+    eventos = p.get("eventos", [])
+    ultimo = max((i for i, e in enumerate(eventos) if e["tipo"] == "pegou"), default=0)
+    r = await db.pesquisa_dias.find_one_and_update(
+        {"_id": pid, "situacao": p["situacao"], "operador_id": p.get("operador_id")},
+        {"$set": {"situacao": "livre", "operador_id": None, "operador_nome": None, "inicio": None, "termino": None,
+                  "eventos": eventos[:ultimo]},
+         "$unset": {"aberto_por": ""}}, return_document=True)
+    if not r:
+        raise HTTPException(409, "O dia mudou enquanto você tocava. Atualize a tela.")
+    await registrar("pesquisa_cancelado", usuario, "pesquisa_dia", pid,
+                    {"mercadinho": p["mercadinho_nome"], "dia": p["dia"], "operador": p.get("operador_nome"),
+                     "motivo": (dados.motivo.strip()[:300] if dados else "") or None, "horarios_apagados": len(eventos) - ultimo})
+    return _saida(r)
 
 
 @router.post("/{pid}/reabrir")
@@ -299,6 +321,8 @@ async def historico(de: str | None = None, ate: str | None = None, mercadinho_id
         filtro["mercadinho_id"] = mercadinho_id
     if operador_id:  # quem trabalhou no dia em algum momento
         filtro["eventos.por_id"] = operador_id
+    else:  # dia cancelado sem nada antes: não aparece na consulta
+        filtro["eventos.0"] = {"$exists": True}
     db = get_db()
     itens = [_saida(p) async for p in db.pesquisa_dias.find(filtro).sort([("dia", -1), ("mercadinho_nome", 1)]).limit(500)]
     ids = [i["id"] for i in itens]

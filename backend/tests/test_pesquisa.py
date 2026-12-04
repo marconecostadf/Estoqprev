@@ -104,31 +104,59 @@ async def test_agenda_do_mes(client, admin, base):
     assert (await client.get("/api/pesquisa/agenda?mes=xx", headers=admin)).status_code == 422
 
 
-async def test_so_administrador_libera_e_reabre(client, admin, base, criar_funcionario, db):
+async def test_so_administrador_cancela_e_reabre(client, admin, base, criar_funcionario, db):
     await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
     _, h = await criar_funcionario("operador_mercadinho", nome="Operador Um")
     _, h2 = await criar_funcionario("operador_mercadinho", login="func.dois", nome="Operador Dois")
     p = await pegar(client, h)
-    await acao(client, h2, p["id"], "liberar", esperado=403, motivo="faltou")
-    await acao(client, h, p["id"], "liberar", esperado=403, motivo="faltou")
-    await acao(client, admin, p["id"], "liberar", esperado=422, motivo=" ")  # motivo obrigatório
-    livre = await acao(client, admin, p["id"], "liberar", motivo="Operador faltou")
+    await acao(client, h, p["id"], "almoco")
+    await acao(client, h2, p["id"], "cancelar", esperado=403)
+    await acao(client, h, p["id"], "cancelar", esperado=403)
+    # cancelar apaga os horários do operador e deixa o dia verde (motivo é opcional)
+    livre = await acao(client, admin, p["id"], "cancelar", motivo="Pegou o dia errado")
     assert livre["situacao"] == "livre" and livre["cor"] == "verde" and livre["operador_nome"] is None
-    # o operador fica livre e outro pega o mesmo dia; o histórico continua no mesmo registro
+    assert livre["eventos"] == [] and livre["minutos_trabalhados"] == 0
+    aud = await db.auditoria.find_one({"acao": "pesquisa_cancelado"})
+    assert aud["detalhes"]["operador"] == "Operador Um" and aud["detalhes"]["motivo"] == "Pegou o dia errado"
+    # sem nenhum horário, o dia some da consulta do histórico e do operador
+    assert (await client.get("/api/pesquisa/historico", headers=admin)).json()["dias"] == []
     assert (await client.get("/api/pesquisa/meu-dia", headers=h)).json() is None
+    await acao(client, admin, p["id"], "cancelar", esperado=409)  # já está livre
+    # outro pega o mesmo dia (mesmo registro); o administrador também pode cancelar sem motivo
     p2 = await pegar(client, h2)
     assert p2["id"] == p["id"]
-    await acao(client, admin, p["id"], "reabrir", esperado=409, motivo="x")  # não terminado
     await acao(client, h2, p["id"], "terminar")
+    await acao(client, admin, p["id"], "cancelar", esperado=409)  # terminado: só reabrir
+    await acao(client, admin, p["id"], "reabrir", esperado=422, motivo=" ")  # reabrir pede motivo
     await acao(client, h2, p["id"], "reabrir", esperado=403, motivo="x")
     r = await acao(client, admin, p["id"], "reabrir", motivo="Faltou ver a câmera 2")
     assert r["situacao"] == "livre"
-    assert [e["tipo"] for e in r["eventos"]] == ["pegou", "liberado", "pegou", "terminou", "reaberto"]
-    assert r["eventos"][1]["motivo"] == "Operador faltou" and r["eventos"][1]["por_nome"] == "Admin Teste"
-    # consulta por operador: dias em que ele trabalhou
-    _, op1 = None, (await client.get("/api/pesquisa/historico", headers=admin)).json()
-    um = next(o for o in op1["operadores"] if o["nome"] == "Operador Um")
-    assert len((await client.get(f"/api/pesquisa/historico?operador_id={um['id']}", headers=admin)).json()["dias"]) == 1
+    assert [e["tipo"] for e in r["eventos"]] == ["pegou", "terminou", "reaberto"]
+    assert r["eventos"][2]["motivo"] == "Faltou ver a câmera 2" and r["eventos"][2]["por_nome"] == "Admin Teste"
+    # quem pega depois de reaberto e é cancelado: some só a parte dele, o que veio antes fica
+    _, h3 = await criar_funcionario("operador_mercadinho", login="func.tres", nome="Operador Tres")
+    await pegar(client, h3)
+    c = await acao(client, admin, p["id"], "cancelar")
+    assert [e["tipo"] for e in c["eventos"]] == ["pegou", "terminou", "reaberto"]
+    assert (await db.auditoria.count_documents({"acao": "pesquisa_cancelado"})) == 2
+    # consulta por operador: o cancelado não aparece; quem terminou aparece
+    ops = {o["nome"]: o["id"] for o in (await client.get("/api/pesquisa/historico", headers=admin)).json()["operadores"]}
+    assert "Operador Um" not in ops and "Operador Tres" not in ops
+    assert len((await client.get(f"/api/pesquisa/historico?operador_id={ops['Operador Dois']}", headers=admin)).json()["dias"]) == 1
+
+
+async def test_cancelar_mantem_as_ocorrencias(client, admin, base, criar_funcionario, db):
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
+    _, h = await criar_funcionario("operador_mercadinho", nome="Operador Um")
+    _, h2 = await criar_funcionario("operador_mercadinho", login="func.dois", nome="Operador Dois")
+    p = await pegar(client, h)
+    d = await nova_ocorrencia(client, h, ("a.jpg", ASTRONAUTA, "image/jpeg"), data_hora=f"{ONTEM()}T15:00", pegar=False)
+    await acao(client, admin, p["id"], "cancelar")
+    o = await db.ocorrencias.find_one({"_id": d["ocorrencia"]["id"]})
+    assert o and o["pesquisa_id"] == p["id"]
+    await pegar(client, h2)  # quem pega depois vê a ocorrência no dia
+    det = (await client.get(f"/api/pesquisa/{p['id']}", headers=h2)).json()
+    assert [x["id"] for x in det["ocorrencias"]] == [d["ocorrencia"]["id"]]
 
 
 async def test_nova_ocorrencia_so_a_partir_do_dia_pego(client, admin, base):
