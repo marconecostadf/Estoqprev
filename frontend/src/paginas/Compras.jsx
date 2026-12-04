@@ -90,7 +90,7 @@ function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
   )
 }
 
-function Item({ item, executar, ocupado }) {
+function Item({ item, executar, ocupado, mercadinho }) {
   const [comprando, setComprando] = useState(false)
   const [ajustando, setAjustando] = useState(false)
   const [novaQtd, setNovaQtd] = useState(String(item.quantidade))
@@ -111,7 +111,7 @@ function Item({ item, executar, ocupado }) {
         {item.destino === 'central'
           ? <span className="etiqueta destaque">Direto para o estoque central</span>
           : (item.destinos || []).map((d) => (
-            <span key={d.mercadinho_id} className="etiqueta cinza">{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}</span>
+            <span key={d.mercadinho_id} className={`etiqueta ${d.mercadinho_id === mercadinho ? 'destaque' : 'cinza'}`}>{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}</span>
           ))}
       </div>
       <div className="estado">
@@ -235,6 +235,7 @@ export default function Compras() {
   const [ok, setOk] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [filtro, setFiltro] = useState('todos')
+  const [mercadinho, setMercadinho] = useState('')
 
   const carregar = useCallback(() => api('/compras/lista').then((r) => { setGeracao(r.geracao); setItens(ordenar(r.itens)) })
     .catch((e) => setErro(e.message)), [])
@@ -260,8 +261,15 @@ export default function Compras() {
     } finally { setOcupado(false) }
   }
 
-  const visiveis = (itens || []).filter((i) => filtro === 'todos' || i.situacao === filtro)
-  const contagem = (s) => (itens || []).filter((i) => i.situacao === s).length
+  // mercadinhos que aparecem nos destinos da lista (para o filtro)
+  const mercadinhos = [...new Map((itens || []).flatMap((i) => (i.destinos || []))
+    .map((d) => [d.mercadinho_id, d.mercadinho_nome])).entries()].sort((a, b) => (a[1] || '').localeCompare(b[1] || ''))
+  const temCentral = (itens || []).some((i) => i.destino === 'central')
+  const doMercadinho = (i) => !mercadinho || (mercadinho === 'central' ? i.destino === 'central'
+    : (i.destinos || []).some((d) => d.mercadinho_id === mercadinho))
+  const daLista = (itens || []).filter(doMercadinho)
+  const visiveis = daLista.filter((i) => filtro === 'todos' || i.situacao === filtro)
+  const contagem = (s) => daLista.filter((i) => i.situacao === s).length
   return (
     <section className="tela-compras">
       <div className="cabecalho">
@@ -275,8 +283,18 @@ export default function Compras() {
       {geracao && <p className="sutil">Lista gerada em {dataHora(geracao.data)} por {geracao.funcionario_nome}.</p>}
       {itens && itens.length === 0 && <p className="cartao">Nenhum item para comprar. Gere a lista na tela "Lista de compra".</p>}
       {itens && itens.length > 0 && (
+        <div className="filtro nao-imprimir">
+          <label htmlFor="filtro-mercadinho">Mercadinho</label>
+          <select id="filtro-mercadinho" value={mercadinho} onChange={(e) => setMercadinho(e.target.value)}>
+            <option value="">Todos os mercadinhos</option>
+            {mercadinhos.map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
+            {temCentral && <option value="central">Estoque central</option>}
+          </select>
+        </div>
+      )}
+      {itens && itens.length > 0 && (
         <div className="abas nao-imprimir" role="tablist">
-          {[['todos', `Todos (${itens.length})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],
+          {[['todos', `Todos (${daLista.length})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],
             ['nao_encontrado', `Não encontrados (${contagem('nao_encontrado')})`], ['indo_buscar', `Indo buscar (${contagem('indo_buscar')})`], ['comprado', `Comprados (${contagem('comprado')})`]].map(([k, t]) => (
             <button key={k} role="tab" aria-selected={filtro === k} className={filtro === k ? 'aba ativa' : 'aba'} onClick={() => setFiltro(k)}>{t}</button>
           ))}
@@ -285,8 +303,9 @@ export default function Compras() {
       {filtro === 'nao_encontrado' && visiveis.length > 0 && (
         <p className="sutil nao-imprimir">Itens que não foram achados. Em outro mercado, use "Vou buscar" ou "Peguei" normalmente.</p>
       )}
+      {itens && itens.length > 0 && visiveis.length === 0 && <p className="sutil">Nenhum item nesta aba para o mercadinho escolhido.</p>}
       <ul className="lista">
-        {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} />)}
+        {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} mercadinho={mercadinho} />)}
       </ul>
 
       <CompraCentral aoIncluir={(item) => { atualizarItem(item); setErro(''); setOk(`${item.produto_nome} incluído na lista, direto para o estoque central.`) }}

@@ -58,3 +58,7 @@ python -m scripts.apagar_dados_teste --sim
 ```
 
 A saída deve terminar com "Dados de teste restantes: 0. Dados reais intactos: sim."
+
+## Filtro por mercadinho (04/12/2026)
+
+Campo **Mercadinho** acima das abas: "Todos os mercadinhos", cada mercadinho que aparece na lista e "Estoque central". Escolhido um mercadinho, a lista e os números das abas mostram só os itens que vão para ele, e a quantidade dele fica destacada no item.
