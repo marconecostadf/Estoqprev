@@ -387,7 +387,8 @@ function LimparBase({ aoLimpar }) {
     try {
       const r = await api('/planograma/limpar-base', { metodo: 'POST', corpo: { confirmacao: texto } })
       setOk(`Base limpa: ${r.produtos_apagados} produtos apagados das listas dos mercadinhos` +
-        `${r.rodada_cancelada ? ' e a rodada aberta foi cancelada' : ''}. Pode começar a rodada da semana.`)
+        `${r.rodada_cancelada ? ', a rodada aberta foi cancelada' : ''} e a lista do Comprar no mercado foi zerada` +
+        `${r.itens_compra_zerados ? ` (${r.itens_compra_zerados} itens)` : ''}. Pode começar a rodada da semana.`)
       setAberto(false); setTexto('')
       aoLimpar()
     } catch (e) { setErro(e.message) } finally { setOcupado(false) }
@@ -395,12 +396,12 @@ function LimparBase({ aoLimpar }) {
   return (
     <div className="cartao" data-testid="limpar-base">
       <h3>Limpar base</h3>
-      <p className="sutil">Use antes da rodada da semana. Apaga a lista de todos os mercadinhos, com as validades, e cancela a
-        rodada aberta. O estoque central não é mexido.</p>
+      <p className="sutil">Use antes da rodada da semana. Apaga a lista de todos os mercadinhos, com as validades, cancela a
+        rodada aberta e zera a lista do Comprar no mercado. O estoque central e as compras já feitas não são mexidos.</p>
       {!aberto && <div className="acoes"><button className="secundario" onClick={() => { setAberto(true); setOk('') }}>Limpar base</button></div>}
       {aberto && (
         <div role="group" aria-label="Confirmar limpeza">
-          <p className="aviso erro">Isto apaga as listas de todos os mercadinhos e não pode ser desfeito. Para confirmar, digite LIMPAR.</p>
+          <p className="aviso erro">Isto apaga as listas de todos os mercadinhos e a lista do Comprar no mercado, e não pode ser desfeito. Para confirmar, digite LIMPAR.</p>
           <label htmlFor="confirma-limpar">Digite LIMPAR</label>
           <input id="confirma-limpar" value={texto} onChange={(e) => setTexto(e.target.value)} autoComplete="off" />
           <div className="acoes">

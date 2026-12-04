@@ -5,7 +5,7 @@ import { dataHora, real } from '../formatos'
 
 const MOTIVOS = { quebra: 'Quebra', furto: 'Furto', perda: 'Perda' }
 const SITUACOES = { contando: 'Contando', revisao: 'Revisando diferenças', finalizada: 'Finalizada', cancelada: 'Cancelada' }
-const ORIGEM = { picklist: 'picklist', produtos_a_vencer: 'Produtos a vencer', central: 'saldo do central' }
+const ORIGEM = { picklist: 'planograma', produtos_a_vencer: 'Produtos a vencer', central: 'saldo do central' }
 const nomeLocal = (c) => (c.local === 'central' ? 'Estoque central' : c.mercadinho_nome)
 const sinal = (n) => (n > 0 ? `+${n}` : String(n))
 

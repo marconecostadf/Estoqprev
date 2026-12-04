@@ -3,10 +3,8 @@ import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { dataHora } from '../formatos'
 
-// Os 3 arquivos do TouchPay. As colunas são sempre as mesmas, então o app reconhece sozinho.
+// Os arquivos do TouchPay (o Picklist saiu em 04/12/2026: a necessidade vem do planograma). As colunas são sempre as mesmas, então o app reconhece sozinho.
 export const ARQUIVOS = [
-  { tipo: 'picklist', nome: 'Picklist', onde: ['Estoque', 'Picklist'],
-    serve: 'O que cada mercadinho precisa: código de barras, descrição, categoria e quantidade a comprar.' },
   { tipo: 'precos', nome: 'Tabela de preços', onde: ['Vendas', 'Tabela de preço'],
     serve: 'Preço de venda do mercadinho. O preço de compra é calculado pelo percentual dos parâmetros (60%).' },
   { tipo: 'validades', nome: 'Produtos a vencer', onde: ['Estoque', 'Relatórios operacionais', 'Produtos a vencer'],
@@ -16,10 +14,6 @@ const NOME = Object.fromEntries(ARQUIVOS.map((a) => [a.tipo, a.nome]))
 
 function textoResumo(tipo, r) {
   if (!r) return ''
-  if (tipo === 'picklist') {
-    return `${r.produtos} produtos, ${r.com_necessidade} para repor (${r.unidades} un)` +
-      `${r.sairam ? `, ${r.sairam} saíram do picklist` : ''}${r.novos_no_cadastro ? `, ${r.novos_no_cadastro} novos no cadastro` : ''}`
-  }
   if (tipo === 'precos') return `${r.produtos} preços${r.novos_no_cadastro ? `, ${r.novos_no_cadastro} novos no cadastro` : ''}`
   return `${r.linhas} registros de ${r.produtos} produtos: ${r.vencidos} vencidos, ${r.vencendo} vencendo`
 }

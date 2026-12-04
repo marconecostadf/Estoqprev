@@ -250,7 +250,7 @@ async def test_limpar_base_zera_listas_e_cancela_rodada(client, admin, mercs, db
     assert r.status_code == 422
     assert await db.produtos_mercadinho.count_documents({}) == 2
     r = await client.post("/api/planograma/limpar-base", headers=admin, json={"confirmacao": "limpar"})
-    assert r.json() == {"produtos_apagados": 2, "rodada_cancelada": True}
+    assert r.json() == {"produtos_apagados": 2, "rodada_cancelada": True, "itens_compra_zerados": 0, "reservas_canceladas": 0}
     assert await db.produtos_mercadinho.count_documents({}) == 0
     resumo = (await client.get("/api/planograma/mercadinhos", headers=admin)).json()
     assert all(m["produtos"] == 0 and m["ultimo_planograma_em"] is None for m in resumo)
@@ -283,3 +283,55 @@ async def test_validade_associar_ponto_a_outro_mercadinho(client, admin, mercs, 
     dois = vencer((PONTO_A, COCA, datetime(2027, 1, 1)), (PONTO_B, COCA, datetime(2027, 1, 1)))
     r = (await enviar_validade(client, admin, "previa", dois, {"144480": b, "155555": b})).json()
     assert r["ok"] is False and "dois pontos" in r["erros"][0]
+
+
+async def test_limpar_base_zera_tambem_o_comprar_no_mercado(client, admin, mercs, db):
+    await db.geracoes_lista.insert_one({"_id": "g1", "ativa": True, "data": "2026-12-03", "is_test": True})
+    await db.itens_compra.insert_many([
+        {"_id": "i1", "geracao_id": "g1", "ativa": True, "situacao": "a_comprar", "produto_codigo": COCA[0], "is_test": True},
+        {"_id": "i2", "geracao_id": "g1", "ativa": True, "situacao": "comprado", "produto_codigo": AGUA[0], "is_test": True},
+        {"_id": "i0", "geracao_id": "g0", "ativa": False, "situacao": "a_comprar", "produto_codigo": COCA[0], "is_test": True}])
+    await db.separacoes.insert_many([
+        {"_id": "s1", "geracao_id": "g1", "situacao": "reservada", "is_test": True},
+        {"_id": "s2", "geracao_id": "g1", "situacao": "enviada", "is_test": True}])
+    r = await client.post("/api/planograma/limpar-base", headers=admin, json={"confirmacao": "LIMPAR"})
+    assert r.status_code == 200, r.text
+    assert r.json()["itens_compra_zerados"] == 2 and r.json()["reservas_canceladas"] == 1
+    lista = (await client.get("/api/compras/lista", headers=admin)).json()
+    assert lista == {"geracao": None, "itens": []}
+    # compra já feita continua valendo (a entrega enviada fica)
+    assert (await db.separacoes.find_one({"_id": "s2"}))["situacao"] == "enviada"
+    assert (await db.separacoes.find_one({"_id": "s1"}))["situacao"] == "cancelada"
+
+
+async def test_planograma_alimenta_a_lista_de_compra_com_as_regras_do_picklist(client, admin, mercs, db):
+    """04/12/2026: o Picklist saiu; o planograma de cada mercadinho alimenta a lista (nível de par − atual)."""
+    a, b = mercs["TESTE A"], mercs["TESTE B"]
+    # registro antigo do picklist (código do TouchPay) deixa de valer quando o planograma chega
+    await db.estoque_mercadinho.insert_one({"_id": "velho", "mercadinho_id": a, "produto_codigo": "123", "nome": "Velho",
+                                            "quantidade_pedida": 40, "ativo": True, "is_test": True})
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA, AGUA]), a)     # par 5: COCA 2, AGUA 0
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA, PIPOCA]), b)   # COCA 2, PIPOCA 3
+    assert not (await db.estoque_mercadinho.find_one({"_id": "velho"}))["ativo"]
+    e = await db.estoque_mercadinho.find_one({"mercadinho_id": a, "produto_codigo": COCA[0]})
+    assert (e["quantidade_pedida"], e["estoque_local"], e["estoque_desejado"], e["origem"]) == (2, 3, 5, "planograma")
+    # o central cobre primeiro: 1 un de pipoca no central
+    await db.lotes_central.insert_one({"_id": "lp", "produto_codigo": PIPOCA[0], "produto_nome": PIPOCA[1], "validade": None,
+                                       "quantidade": 1, "custo_unitario": 2.0, "is_test": True})
+    r = await client.post("/api/lista-compra/gerar", headers=admin)
+    assert r.status_code == 201, r.text
+    itens = {i["produto_codigo"]: i for i in r.json()["itens_compra"]}
+    assert set(itens) == {COCA[0], PIPOCA[0]}
+    assert itens[COCA[0]]["quantidade"] == 4 and {d["mercadinho_id"] for d in itens[COCA[0]]["destinos"]} == {a, b}
+    assert itens[PIPOCA[0]]["quantidade"] == 2
+    assert itens[COCA[0]]["preco_venda"] == 12.0  # preço do planograma
+    # Limpar base zera também essa base: a próxima lista sai vazia
+    await client.post("/api/planograma/limpar-base", headers=admin, json={"confirmacao": "LIMPAR"})
+    assert await db.estoque_mercadinho.count_documents({"ativo": True}) == 0
+    r = await client.post("/api/lista-compra/gerar", headers=admin)
+    assert r.json()["itens_compra"] == []
+
+
+async def test_importacao_do_picklist_nao_existe_mais(client, admin):
+    tipos = (await client.get("/api/importacao/tipos", headers=admin)).json()
+    assert "picklist" not in tipos and set(tipos) == {"precos", "validades"}

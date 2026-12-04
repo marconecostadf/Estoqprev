@@ -214,7 +214,7 @@ test('três planogramas seguidos: cada envio vai para o mercadinho escolhido e a
 })
 
 test('limpar base: só depois de digitar LIMPAR', async () => {
-  const chamadas = backend({ 'POST /planograma/limpar-base': () => [200, { produtos_apagados: 1107, rodada_cancelada: true }] })
+  const chamadas = backend({ 'POST /planograma/limpar-base': () => [200, { produtos_apagados: 1107, rodada_cancelada: true, itens_compra_zerados: 12 }] })
   renderizar('/planograma', { logadoComo: U })
   const c = await screen.findByTestId('limpar-base')
   await userEvent.click(within(c).getByRole('button', { name: 'Limpar base' }))
@@ -222,7 +222,7 @@ test('limpar base: só depois de digitar LIMPAR', async () => {
   expect(confirmar).toBeDisabled()
   await userEvent.type(within(c).getByLabelText('Digite LIMPAR'), 'limpar')
   await userEvent.click(confirmar)
-  expect(await within(c).findByRole('status')).toHaveTextContent('Base limpa: 1107 produtos apagados das listas dos mercadinhos e a rodada aberta foi cancelada.')
+  expect(await within(c).findByRole('status')).toHaveTextContent('Base limpa: 1107 produtos apagados das listas dos mercadinhos, a rodada aberta foi cancelada e a lista do Comprar no mercado foi zerada (12 itens).')
   expect(chamadas.find((x) => x.caminho === '/planograma/limpar-base').corpo).toEqual({ confirmacao: 'limpar' })
 })
 

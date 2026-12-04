@@ -5,7 +5,7 @@ import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'importacao'] }
 const MERCS = [{ id: 'm1', nome: 'Meridian', codigo_touchpay: null }, { id: 'm2', nome: 'Lago Sul', codigo_touchpay: '155555' }]
 const PONTO = { codigo: '144480', nome: 'MERIDIAN VALPARAISO 26069', produtos: 48 }
-const RESUMO_PICK = { produtos: 48, novos_no_cadastro: 3, unidades: 231, com_necessidade: 48, sairam: 0 }
+const RESUMO_VAL = { produtos: 48, novos_no_cadastro: 3, linhas: 50, vencidos: 1, vencendo: 4 }
 const arquivo = (nome) => new File(['x'], nome, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 
 function backend(rotas = {}) {
@@ -24,36 +24,36 @@ test('sem permissão: acesso negado', async () => {
   expect(await screen.findByText('Acesso negado')).toBeInTheDocument()
 })
 
-test('três quadros lado a lado, cada um dizendo de onde extrair no TouchPay', async () => {
+test('dois quadros (o Picklist saiu), cada um dizendo de onde extrair no TouchPay', async () => {
   backend()
   renderizar('/importacao', { logadoComo: U })
-  expect(await screen.findByTestId('quadro-picklist')).toHaveTextContent('No TouchPay: Estoque › Picklist')
-  expect(screen.getByTestId('quadro-precos')).toHaveTextContent('No TouchPay: Vendas › Tabela de preço')
+  expect(await screen.findByTestId('quadro-precos')).toHaveTextContent('No TouchPay: Vendas › Tabela de preço')
+  expect(screen.queryByTestId('quadro-picklist')).not.toBeInTheDocument()
   expect(screen.getByTestId('quadro-validades')).toHaveTextContent('No TouchPay: Estoque › Relatórios operacionais › Produtos a vencer')
   expect(await screen.findByText('Tabela de preços · Lago Sul')).toBeInTheDocument()
   expect(screen.getByText('369 preços')).toBeInTheDocument()
 })
 
-test('picklist: na primeira vez pede para ligar o ponto do TouchPay ao mercadinho', async () => {
+test('produtos a vencer: na primeira vez pede para ligar o ponto do TouchPay ao mercadinho', async () => {
   const chamadas = backend({
     'POST /importacao/previa': (c) => (JSON.parse(c.vinculos)['144480']
-      ? [200, { ok: true, erros: [], pontos: [{ ...PONTO, mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RESUMO_PICK }] }]
+      ? [200, { ok: true, erros: [], pontos: [{ ...PONTO, mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RESUMO_VAL }] }]
       : [200, { ok: false, erros: ['O ponto de venda 144480 ... não está ligado'], pontos: [{ ...PONTO, mercadinho_id: null }] }]),
-    'POST /importacao/confirmar': () => [200, { pontos: [{ ...PONTO, mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RESUMO_PICK }] }],
+    'POST /importacao/confirmar': () => [200, { pontos: [{ ...PONTO, mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RESUMO_VAL }] }],
   })
   renderizar('/importacao', { logadoComo: U })
-  const q = await screen.findByTestId('quadro-picklist')
-  await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo('Picklist.xlsx'))
+  const q = await screen.findByTestId('quadro-validades')
+  await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo('Produtos_a_vencer.xlsx'))
   await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
   const pergunta = await within(q).findByLabelText('Ponto 144480 - MERIDIAN VALPARAISO 26069 é qual mercadinho?')
   expect(within(pergunta).queryByText('Lago Sul')).not.toBeInTheDocument()  // já ligado a outro ponto
   await userEvent.selectOptions(pergunta, 'm1')
   await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
-  expect(await within(q).findByTestId('resumo-picklist')).toHaveTextContent('Meridian: 48 produtos, 48 para repor (231 un), 3 novos no cadastro')
+  expect(await within(q).findByTestId('resumo-validades')).toHaveTextContent('Meridian: 50 registros de 48 produtos: 1 vencidos, 4 vencendo')
   await userEvent.click(within(q).getByRole('button', { name: 'Confirmar importação' }))
-  expect(await within(q).findByRole('status')).toHaveTextContent('Importado: Meridian (48 produtos')
+  expect(await within(q).findByRole('status')).toHaveTextContent('Importado: Meridian (50 registros')
   const conf = chamadas.find((c) => c.caminho === '/importacao/confirmar')
-  expect(conf.corpo.tipo).toBe('picklist')
+  expect(conf.corpo.tipo).toBe('validades')
   expect(JSON.parse(conf.corpo.vinculos)).toEqual({ 144480: 'm1' })
 })
 

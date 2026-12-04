@@ -29,7 +29,7 @@ function CampoSenha({ id, value, onChange, autoComplete }) {
 }
 
 const DESTAQUES = [
-  'Lista de compra montada pelo picklist do TouchPay',
+  'Lista de compra montada pelo planograma do TouchPay',
   'Validade e transferências entre mercadinhos',
   'Conferência física e controle de perdas',
 ]
