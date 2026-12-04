@@ -100,14 +100,13 @@ test('pesquisa dinâmica: o saldo filtra a cada letra digitada, sem botão Busca
   await waitFor(() => expect(chamadas.some((c) => c.caminho === '/central/saldo?busca=co')).toBe(true))
   // janela com até 5 produtos; escolher abre o produto
   const janela = await screen.findByRole('listbox', { name: 'Produtos encontrados' })
-  expect(within(janela).getAllByRole('option').length).toBeLessThanOrEqual(5)
   await userEvent.click(within(janela).getByRole('button', { name: /TESTE Coca/ }))
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   expect(screen.getByLabelText('Buscar produto')).toHaveValue('1001')
   expect(screen.getByRole('button', { name: /TESTE Coca/ })).toHaveAttribute('aria-expanded', 'true')
 })
 
-test('nova entrada: janela mostra no máximo 5 produtos', async () => {
+test('nova entrada: janela com rolagem mostra todos os produtos encontrados', async () => {
   const muitos = Array.from({ length: 8 }, (_, i) => ({ codigo: `10${i}`, nome: `TESTE Produto ${i}`, preco_venda: 1, custo_sugerido: 0.6 }))
   simularApi({
     'GET /auth/eu': () => [200, U],
@@ -118,7 +117,8 @@ test('nova entrada: janela mostra no máximo 5 produtos', async () => {
   await userEvent.click(await screen.findByRole('tab', { name: 'Nova entrada' }))
   await userEvent.type(screen.getByLabelText('Produto'), 'tes')
   const janela = await screen.findByRole('listbox', { name: 'Produtos encontrados' })
-  expect(within(janela).getAllByRole('option')).toHaveLength(5)
+  expect(within(janela).getAllByRole('option')).toHaveLength(8) // altura de 5; o resto aparece rolando
+  expect(janela).toHaveClass('janela-pesquisa')
 })
 
 test('nova entrada e ajuste sem motivo', async () => {
