@@ -1,8 +1,42 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import Validade from '../componentes/Validade'
 import { dataHora, real } from '../formatos'
+
+// Resumo no fim da lista: o que entrou, mudou ou saiu em relação à lista anterior, o que vem do central
+// e o que pode ser transferido pela validade.
+function ResumoGeracao({ g, separacoes }) {
+  const r = g.resumo || {}
+  const m = g.mudancas
+  if (!m) return null
+  const unCentral = separacoes.reduce((n, grupo) => n + grupo.itens.reduce((k, i) => k + i.quantidade, 0), 0)
+  const linha = (rotulo, n, itens, texto, teste) => (
+    <details className="resumo-linha" data-testid={teste}>
+      <summary><span>{rotulo}</span><strong>{n}</strong></summary>
+      {itens.length > 0 ? <ul className="mini">{itens.map((i) => <li key={i.codigo}>{texto(i)}</li>)}</ul>
+        : <p className="sutil">Nenhum.</p>}
+    </details>
+  )
+  return (
+    <section className="cartao resumo-geracao" aria-label="Resumo da geração">
+      <h3>Resumo da geração</h3>
+      {!m.tinha_lista_anterior && <p className="sutil">Primeira lista: todos os produtos contam como incluídos.</p>}
+      {linha('Produtos incluídos', r.produtos_incluidos, m.incluidos, (i) => `${i.nome}: ${i.quantidade} un`, 'resumo-incluidos')}
+      {linha('Produtos alterados', r.produtos_alterados, m.alterados, (i) => `${i.nome}: ${i.antes} → ${i.depois} un`, 'resumo-alterados')}
+      {linha('Saíram da lista', r.produtos_sairam, m.sairam, (i) => `${i.nome} (tinha ${i.quantidade} un)`, 'resumo-sairam')}
+      <div className="resumo-linha" data-testid="resumo-central">
+        <span>Trazidos do estoque central</span><strong>{r.produtos_do_central ?? 0} produto(s) · {unCentral} un</strong>
+      </div>
+      <div className="resumo-linha" data-testid="resumo-transferir">
+        <span>Para transferir pela validade</span>
+        <strong>{r.transferir_validade_produtos ?? 0} produto(s) · {r.transferir_validade_unidades ?? 0} un</strong>
+      </div>
+      {r.transferir_validade_produtos > 0 && <p className="sutil">Veja na tela <Link to="/validade">Validade e transferências</Link>.</p>}
+    </section>
+  )
+}
 
 export default function ListaCompra() {
   const [dados, setDados] = useState(null)
@@ -113,6 +147,7 @@ export default function ListaCompra() {
               ))}
             </>
           )}
+          <ResumoGeracao g={g} separacoes={dados.separacoes} />
         </>
       )}
     </section>

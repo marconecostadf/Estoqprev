@@ -86,3 +86,23 @@ test('escolhe o que comprar: Produtos do planograma ou Estoque crítico', async 
   expect(await screen.findByText(/· Estoque crítico\./)).toBeInTheDocument()
   expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ modo: 'critico' })
 })
+
+test('mostra no fim o resumo da geração', async () => {
+  const g = { ...RESULTADO.geracao,
+    resumo: { ...RESULTADO.geracao.resumo, produtos_incluidos: 1, produtos_alterados: 1, produtos_sairam: 0,
+      produtos_do_central: 2, transferir_validade_produtos: 3, transferir_validade_unidades: 14 },
+    mudancas: { tinha_lista_anterior: true, incluidos: [{ codigo: '1', nome: 'TESTE Pipoca', quantidade: 5 }],
+      alterados: [{ codigo: '2', nome: 'TESTE Coca', antes: 8, depois: 5 }], sairam: [] } }
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, { ...RESULTADO, geracao: g }],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  const resumo = await screen.findByRole('region', { name: 'Resumo da geração' })
+  expect(within(resumo).getByTestId('resumo-incluidos')).toHaveTextContent('Produtos incluídos1')
+  expect(within(resumo).getByTestId('resumo-incluidos')).toHaveTextContent('TESTE Pipoca: 5 un')
+  expect(within(resumo).getByTestId('resumo-alterados')).toHaveTextContent('TESTE Coca: 8 → 5 un')
+  expect(within(resumo).getByTestId('resumo-sairam')).toHaveTextContent('Nenhum.')
+  expect(within(resumo).getByTestId('resumo-transferir')).toHaveTextContent('3 produto(s) · 14 un')
+  expect(within(resumo).getByRole('link', { name: 'Validade e transferências' })).toHaveAttribute('href', '/validade')
+})
