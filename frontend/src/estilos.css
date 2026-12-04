@@ -446,3 +446,10 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .ordem-links.alvo, .ordem-link.alvo { outline: 2px dashed var(--ouro); }
 .botao-mini { padding: .3rem .55rem; min-width: 2.2rem; }
 .ordem-link select { max-width: 12rem; }
+
+/* janela de pesquisa: até 5 produtos abaixo do campo, a cada letra digitada */
+.com-janela { position: relative; }
+.janela-pesquisa { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin: .2rem 0 0; padding: .25rem; list-style: none;
+  background: #fff; border: 1px solid var(--borda); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.15); }
+.janela-pesquisa button { display: block; width: 100%; text-align: left; background: transparent; color: var(--texto); border-radius: 6px; padding: .55rem .6rem; min-height: 44px; }
+.janela-pesquisa button:hover, .janela-pesquisa button:focus { background: #fffdf5; outline: 2px solid var(--ouro); }

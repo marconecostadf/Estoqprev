@@ -24,9 +24,27 @@ function Validade({ lote }) {
   )
 }
 
+// Janela de pesquisa: mostra até 5 produtos encontrados logo abaixo do campo.
+const MAX_SUGESTOES = 5
+function JanelaPesquisa({ itens, escolher, rotulo }) {
+  if (!itens.length) return null
+  return (
+    <ul className="janela-pesquisa" role="listbox" aria-label={rotulo}>
+      {itens.slice(0, MAX_SUGESTOES).map((p) => (
+        <li key={p.codigo} role="option" aria-selected="false">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => escolher(p)}>
+            <strong>{p.nome}</strong><span className="sutil"> · {p.codigo}{p.detalhe ? ` · ${p.detalhe}` : ''}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function Saldo({ aviso, alertaInicial }) {
   const [dados, setDados] = useState(null)
   const [busca, setBusca] = useState('')
+  const [janela, setJanela] = useState(false)
   const [soAlerta, setSoAlerta] = useState(!!alertaInicial)
   const [novaVal, setNovaVal] = useState(null) // { lote, produto, validade, semValidade, motivo, conferido }
   const [aberto, setAberto] = useState({})
@@ -39,7 +57,11 @@ function Saldo({ aviso, alertaInicial }) {
     if (soAlerta) q.set('so_alerta', 'true')
     try { setDados(await api(`/central/saldo?${q}`)) } catch (e) { setErro(e.message) }
   }
-  useEffect(() => { carregar() }, [soAlerta]) // eslint-disable-line
+  // pesquisa dinâmica: filtra a cada letra digitada (espera um instante para não chamar o servidor a cada tecla)
+  useEffect(() => {
+    const t = setTimeout(carregar, busca ? 250 : 0)
+    return () => clearTimeout(t)
+  }, [busca, soAlerta]) // eslint-disable-line
 
   async function salvarAjuste(e) {
     e.preventDefault()
@@ -75,8 +97,15 @@ function Saldo({ aviso, alertaInicial }) {
   return (
     <div>
       <form className="acoes" onSubmit={(e) => { e.preventDefault(); carregar() }}>
-        <input aria-label="Buscar produto" placeholder="Código ou nome" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ maxWidth: 280 }} />
-        <button type="submit" className="secundario">Buscar</button>
+        <div className="com-janela" style={{ maxWidth: 280, width: '100%' }}>
+          <input aria-label="Buscar produto" placeholder="Digite o código ou o nome" value={busca} autoComplete="off"
+            onChange={(e) => { setBusca(e.target.value); setJanela(true) }} onBlur={() => setJanela(false)} onFocus={() => setJanela(true)} />
+          {janela && busca.trim() && dados && (
+            <JanelaPesquisa rotulo="Produtos encontrados"
+              itens={dados.produtos.map((p) => ({ codigo: p.produto_codigo, nome: p.produto_nome, detalhe: `${p.quantidade} un` }))}
+              escolher={(p) => { setBusca(p.codigo); setJanela(false); setAberto({ ...aberto, [p.codigo]: true }) }} />
+          )}
+        </div>
         <label className="linha"><input type="checkbox" checked={soAlerta} onChange={(e) => setSoAlerta(e.target.checked)} /> Só vencidos e vencendo</label>
       </form>
       <Aviso erro={erro} />
@@ -127,7 +156,7 @@ function Saldo({ aviso, alertaInicial }) {
           )}
           <label>Nova validade<input type="date" value={novaVal.validade} disabled={novaVal.semValidade} onChange={(e) => setNovaVal({ ...novaVal, validade: e.target.value })} /></label>
           <label className="linha"><input type="checkbox" checked={novaVal.semValidade} onChange={(e) => setNovaVal({ ...novaVal, semValidade: e.target.checked })} /> Produto sem validade</label>
-          <label>Motivo<input value={novaVal.motivo} onChange={(e) => setNovaVal({ ...novaVal, motivo: e.target.value })} placeholder="Ex.: vencidos retirados na conferência" required /></label>
+          <label>Motivo<input value={novaVal.motivo} onChange={(e) => setNovaVal({ ...novaVal, motivo: e.target.value })} placeholder="Ex.: vencidos retirados na conferência (opcional)" /></label>
           <label className="linha"><input type="checkbox" checked={novaVal.conferido} onChange={(e) => setNovaVal({ ...novaVal, conferido: e.target.checked })} /> Conferi o estoque central e não há mais produto vencido deste item</label>
           <div className="acoes">
             <button type="submit">Salvar validade</button>
@@ -140,7 +169,7 @@ function Saldo({ aviso, alertaInicial }) {
           <h3>Ajustar lote</h3>
           <p>{ajuste.produto.produto_nome} · validade {dataBR(ajuste.lote.validade)} · saldo {ajuste.lote.quantidade}</p>
           <label>Quantidade que ficou no lote (0 zera o lote)<input inputMode="numeric" value={ajuste.quantidade} onChange={(e) => setAjuste({ ...ajuste, quantidade: e.target.value.replace(/\D/g, '') })} /></label>
-          <label>Motivo<input value={ajuste.motivo} onChange={(e) => setAjuste({ ...ajuste, motivo: e.target.value })} required /></label>
+          <label>Motivo<input value={ajuste.motivo} onChange={(e) => setAjuste({ ...ajuste, motivo: e.target.value })} placeholder="Opcional" /></label>
           <div className="acoes">
             <button type="submit">Salvar ajuste</button>
             <button type="button" className="secundario" onClick={() => setAjuste(null)}>Cancelar</button>
@@ -158,16 +187,22 @@ function NovaEntrada({ aviso }) {
   const [f, setF] = useState({ quantidade: '', validade: '', semValidade: false, custo: '', motivo: '' })
   const [erro, setErro] = useState('')
 
-  async function procurar(e) {
-    e.preventDefault()
+  // pesquisa dinâmica: procura a cada letra digitada
+  useEffect(() => {
+    const termo = busca.trim()
     setErro('')
-    if (!busca.trim()) return
-    try {
-      const r = await api(`/central/produtos?busca=${encodeURIComponent(busca.trim())}`)
-      setAchados(r)
-      if (r.length === 0) setErro('Nenhum produto encontrado no cadastro geral.')
-    } catch (e) { setErro(e.message) }
-  }
+    if (!termo || produto) { setAchados([]); return }
+    let valido = true
+    const t = setTimeout(async () => {
+      try {
+        const r = await api(`/central/produtos?busca=${encodeURIComponent(termo)}`)
+        if (!valido) return
+        setAchados(r)
+        if (r.length === 0) setErro('Nenhum produto encontrado no cadastro geral.')
+      } catch (e) { if (valido) setErro(e.message) }
+    }, 250)
+    return () => { valido = false; clearTimeout(t) }
+  }, [busca, produto])
 
   function escolher(p) {
     setProduto(p)
@@ -203,20 +238,14 @@ function NovaEntrada({ aviso }) {
       <Aviso erro={erro} />
       {!produto && (
         <>
-          <form className="acoes" onSubmit={procurar}>
-            <input aria-label="Produto" placeholder="Código, código de barras ou nome" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ maxWidth: 340 }} />
-            <button type="submit">Procurar</button>
+          <form className="acoes" onSubmit={(e) => e.preventDefault()}>
+            <div className="com-janela" style={{ maxWidth: 340, width: '100%' }}>
+              <input aria-label="Produto" placeholder="Digite o código, código de barras ou nome" value={busca} autoComplete="off" onChange={(e) => setBusca(e.target.value)} />
+              <JanelaPesquisa rotulo="Produtos encontrados" escolher={(p) => escolher(achados.find((a) => a.codigo === p.codigo))}
+                itens={achados.map((p) => ({ codigo: p.codigo, nome: p.nome,
+                  detalhe: [p.codigo_barras && p.codigo_barras !== p.codigo ? p.codigo_barras : null, `venda ${real(p.preco_venda)}`].filter(Boolean).join(' · ') }))} />
+            </div>
           </form>
-          <ul className="lista">
-            {achados.map((p) => (
-              <li key={p.codigo}>
-                <button className="cartao item escolha" onClick={() => escolher(p)}>
-                  <span><strong>{p.nome}</strong><span className="sutil"> · {p.codigo}{p.codigo_barras ? ` · ${p.codigo_barras}` : ''}</span></span>
-                  <span className="sutil">venda {real(p.preco_venda)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
         </>
       )}
       {produto && (
@@ -229,7 +258,7 @@ function NovaEntrada({ aviso }) {
           <label>Custo de compra por unidade (R$)<input inputMode="decimal" value={f.custo} onChange={campo('custo')} required /></label>
           {produto.origem_custo === 'percentual' && <p className="sutil">Sugestão pelo percentual dos parâmetros sobre o preço de venda ({real(produto.preco_venda)}). Troque pelo custo real se souber.</p>}
           {produto.origem_custo === 'registrado' && <p className="sutil">Sugestão: custo do cadastro geral.</p>}
-          <label>Motivo<input value={f.motivo} onChange={campo('motivo')} placeholder="Ex.: saldo inicial" required /></label>
+          <label>Motivo<input value={f.motivo} onChange={campo('motivo')} placeholder="Ex.: saldo inicial (opcional)" /></label>
           <button type="submit">Registrar entrada</button>
         </form>
       )}
@@ -278,7 +307,7 @@ function Historico() {
               <strong>{resumo(m)}</strong>
             </div>
             <div>{m.produto_nome} <span className="sutil">· {m.produto_codigo} · validade {dataBR(m.validade)} · custo {real(m.custo_unitario)}</span></div>
-            <div className="sutil">{m.origem} → {m.destino} · {m.motivo}</div>
+            <div className="sutil">{m.origem} → {m.destino}{m.motivo ? ` · ${m.motivo}` : ''}</div>
             <div className="sutil">{dataHora(m.data)} · {m.funcionario_nome}</div>
           </li>
         ))}

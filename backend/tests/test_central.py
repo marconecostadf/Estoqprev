@@ -80,13 +80,14 @@ async def test_entrada_manual_cria_lote_e_movimentacao(client, admin, produtos, 
     assert await db.auditoria.find_one({"acao": "central_entrada"})
 
 
-async def test_entrada_exige_motivo_custo_e_quantidade_inteira(client, admin, produtos, db):
-    assert (await entrar(client, admin, motivo="  ")).status_code == 422
+async def test_entrada_exige_custo_e_quantidade_inteira_e_motivo_e_opcional(client, admin, produtos, db):
+    r = await entrar(client, admin, motivo="  ")  # 04/12/2026: motivo não é obrigatório
+    assert r.status_code == 201 and r.json()["movimentacao"]["motivo"] is None
     assert (await entrar(client, admin, custo=0)).status_code == 422
     assert (await entrar(client, admin, qtd=0)).status_code == 422
     assert (await entrar(client, admin, qtd=1.5)).status_code == 422
     assert (await entrar(client, admin, codigo="9999")).status_code == 422
-    assert await db.lotes_central.count_documents({}) == 0
+    assert await db.lotes_central.count_documents({}) == 1  # só a entrada sem motivo
 
 
 async def test_mesmo_produto_soma_no_lote_com_custo_medio(client, admin, produtos, db):
@@ -139,15 +140,15 @@ async def test_ajuste_para_mais_e_para_menos(client, admin, produtos, db):
     assert m["origem"] == "Estoque central" and m["destino"] == "Ajuste manual" and m["motivo"] == "Quebra"
 
 
-async def test_ajuste_nao_deixa_lote_negativo_e_exige_motivo(client, admin, produtos, db):
+async def test_ajuste_nao_deixa_lote_negativo_e_motivo_e_opcional(client, admin, produtos, db):
     lote = (await entrar(client, admin, qtd=2, validade=dia(60))).json()["lote"]
     r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade": -3, "motivo": "x"})
     assert r.status_code == 422 and "negativo" in r.json()["detail"]
-    r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade": -1, "motivo": ""})
-    assert r.status_code == 422
+    r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade": -1})
+    assert r.status_code == 201 and r.json()["movimentacao"]["motivo"] is None
     r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade": 0, "motivo": "x"})
     assert r.status_code == 422
-    assert (await db.lotes_central.find_one({}))["quantidade"] == 2
+    assert (await db.lotes_central.find_one({}))["quantidade"] == 1
 
 
 async def test_ajuste_pela_quantidade_que_ficou_aceita_zero(client, admin, produtos, db):
@@ -259,14 +260,14 @@ async def test_alterar_validade_depois_de_conferir(client, admin, produtos, db):
     assert r.status_code == 422 and "Confirme" in r.json()["detail"]
     r = await client.put(url, headers=admin, json={"validade": dia(-5), "motivo": "x", "conferido_sem_vencidos": True})
     assert r.status_code == 422 and "já passou" in r.json()["detail"]
-    r = await client.put(url, headers=admin, json={"validade": dia(90), "motivo": " ", "conferido_sem_vencidos": True})
-    assert r.status_code == 422
     r = await client.put(url, headers=admin, json={"validade": dia(90), "motivo": "Vencidos retirados", "conferido_sem_vencidos": True})
     assert r.status_code == 200 and r.json()["lote"]["validade"] == dia(90)
     assert (await client.get("/api/central/alertas", headers=admin)).json()["vencidos"] == []
     m = await db.movimentacoes_central.find_one({"tipo": "validade_alterada"})
+    r = await client.put(url, headers=admin, json={"validade": dia(120), "motivo": " ", "conferido_sem_vencidos": True})
+    assert r.status_code == 200  # motivo opcional desde 04/12/2026
     assert m["validade_anterior"] == dia(-1) and m["validade"] == dia(90) and m["quantidade"] == 0
     assert m["motivo"] == "Vencidos retirados" and m["funcionario_nome"] == "Admin Teste"
     assert await db.auditoria.find_one({"acao": "central_validade_alterada"})
-    r = await client.put(url, headers=admin, json={"validade": dia(90), "motivo": "x", "conferido_sem_vencidos": True})
+    r = await client.put(url, headers=admin, json={"validade": dia(120), "motivo": "x", "conferido_sem_vencidos": True})
     assert r.status_code == 422 and "igual" in r.json()["detail"]
