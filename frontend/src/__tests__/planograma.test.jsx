@@ -80,7 +80,7 @@ test('exclusão no central só com confirmação, avisando quem tem saldo', asyn
 })
 
 test('validade: arquivo único, liga o ponto na primeira vez e mostra o resumo por mercadinho', async () => {
-  const RES = { atualizados: 200, sem_validade: 10, vencidos: 3, vencendo: 29, fora_da_lista: [{ codigo: '9', nome: 'TESTE PIPOCA' }] }
+  const RES = { no_arquivo: 210, atualizados: 200, sem_validade: 10, vencidos: 3, vencendo: 29, fora_da_lista: [{ codigo: '9', nome: 'TESTE PIPOCA' }] }
   const chamadas = backend({
     'POST /planograma/validade/previa': (c) => (JSON.parse(c.vinculos)['144480']
       ? [200, { ok: true, erros: [], pontos: [{ codigo: '144480', nome: 'MERIDIAN', mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RES }] }]
@@ -95,7 +95,7 @@ test('validade: arquivo único, liga o ponto na primeira vez e mostra o resumo p
   await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
   await userEvent.selectOptions(await within(q).findByLabelText('Ponto 144480 - MERIDIAN é qual mercadinho?'), 'm1')
   await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
-  expect(await within(q).findByTestId('previa-validades')).toHaveTextContent('Meridian: 200 com validade, 10 ficam sem validade, 3 vencidos e 29 vencendo.')
+  expect(await within(q).findByTestId('previa-validades')).toHaveTextContent('Meridian: 210 registros no arquivo, 200 com validade, 10 ficam sem validade, 3 vencidos e 29 vencendo.')
   expect(q).toHaveTextContent('Fora da lista do mercadinho (ignorados) (1)')
   await userEvent.click(within(q).getByRole('button', { name: 'Confirmar validades' }))
   expect(await within(q).findByRole('status')).toHaveTextContent('Validades atualizadas: Meridian (200 produtos).')
@@ -141,7 +141,7 @@ test('seletor de destino: estoque central mostra a rodada e a lista do central; 
 })
 
 test('validade: depois de confirmar, volta ao começo pronta para outro arquivo', async () => {
-  const RES = { atualizados: 5, sem_validade: 0, vencidos: 0, vencendo: 0, fora_da_lista: [] }
+  const RES = { no_arquivo: 5, atualizados: 5, sem_validade: 0, vencidos: 0, vencendo: 0, fora_da_lista: [] }
   backend({
     'POST /planograma/validade/previa': () => [200, { ok: true, erros: [], pontos: [{ codigo: '144480', nome: 'M', mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RES }] }],
     'POST /planograma/validade/confirmar': () => [200, { pontos: [{ codigo: '144480', mercadinho_nome: 'Meridian', resumo: { ...RES, fora_da_lista: 0 } }] }],
@@ -208,6 +208,7 @@ test('três planogramas seguidos: cada envio vai para o mercadinho escolhido e a
   await waitFor(() => expect(listas).toHaveTextContent('Park: 369 produtos'))
   expect(listas).toHaveTextContent('Meridian: 369 produtos')
   expect(listas).toHaveTextContent('Lago Sul: 369 produtos')
+  expect(within(listas).getByTestId('total-listas')).toHaveTextContent('Total: 1107 registros, 0 atualizados com validade.')
   await userEvent.click(within(listas).getByRole('button', { name: 'Park: 369 produtos' }))
   expect(await within(listas).findByTestId('itens-m3')).toHaveTextContent('TESTE COCA · 789 · estoque 4 · desejada 10 · validade —')
 })
@@ -223,4 +224,32 @@ test('limpar base: só depois de digitar LIMPAR', async () => {
   await userEvent.click(confirmar)
   expect(await within(c).findByRole('status')).toHaveTextContent('Base limpa: 1107 produtos apagados das listas dos mercadinhos e a rodada aberta foi cancelada.')
   expect(chamadas.find((x) => x.caminho === '/planograma/limpar-base').corpo).toEqual({ confirmacao: 'limpar' })
+})
+
+test('validade: troca o mercadinho reconhecido por outro, confere de novo e grava no escolhido', async () => {
+  const RES = { no_arquivo: 10, atualizados: 10, sem_validade: 0, vencidos: 0, vencendo: 0, fora_da_lista: [] }
+  const chamadas = backend({
+    'POST /planograma/validade/previa': (c) => {
+      const v = JSON.parse(c.vinculos)['144480'] || 'm1'
+      const nome = v === 'm2' ? 'Lago Sul' : 'Meridian'
+      return [200, { ok: true, erros: [], pontos: [{ codigo: '144480', nome: 'MERIDIAN', mercadinho_id: v, mercadinho_nome: nome, resumo: RES }] }]
+    },
+    'POST /planograma/validade/confirmar': () => [200, { pontos: [{ codigo: '144480', mercadinho_nome: 'Lago Sul', resumo: { ...RES, fora_da_lista: 0 } }] }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  await userEvent.click(await screen.findByLabelText('Lista do mercadinho'))
+  const q = await screen.findByTestId('validades-planograma')
+  await userEvent.upload(within(q).getByLabelText('Arquivo de validade (.xlsx)'), arquivo())
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
+  const sel = await within(q).findByLabelText('Ponto 144480 - MERIDIAN é qual mercadinho?')
+  expect(sel).toHaveValue('m1')
+  expect(within(q).getByTestId('previa-validades')).toHaveTextContent('Meridian: 10 registros no arquivo, 10 com validade')
+  await userEvent.selectOptions(sel, 'm2')
+  // trocou: precisa conferir de novo antes de confirmar
+  expect(within(q).queryByRole('button', { name: 'Confirmar validades' })).not.toBeInTheDocument()
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
+  expect(await within(q).findByTestId('previa-validades')).toHaveTextContent('Lago Sul: 10 registros no arquivo, 10 com validade')
+  await userEvent.click(within(q).getByRole('button', { name: 'Confirmar validades' }))
+  expect(await within(q).findByRole('status')).toHaveTextContent('Validades atualizadas: Lago Sul (10 produtos).')
+  expect(JSON.parse(chamadas.find((c) => c.caminho === '/planograma/validade/confirmar').corpo.vinculos)).toEqual({ 144480: 'm2' })
 })

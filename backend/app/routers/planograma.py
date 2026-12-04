@@ -31,7 +31,7 @@ from ..auditoria import registrar
 from ..db import get_db, marca_teste
 from ..security import exige
 from .central import situacao_validade
-from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de, _resolver
+from .importacao import _achar_cabecalho, _faltando, _ler, _linhas_de
 from .importacao import interpretar as interpretar_touchpay
 from .parametros import ler_parametros
 
@@ -392,7 +392,39 @@ async def _preparar_validade(arquivo: UploadFile, vinculos: str | None) -> tuple
     grupos, erros = interpretar_touchpay("validades", await _ler(arquivo))
     if erros:
         return grupos, erros
-    return grupos, await _resolver("validades", grupos, None, mapa)
+    return grupos, await _resolver_validade(grupos, mapa)
+
+
+async def _resolver_validade(grupos: list[dict], escolhas: dict) -> list[str]:
+    """Liga cada ponto do arquivo a um mercadinho.
+
+    A escolha feita na tela vale mais que a ligação gravada: assim dá para associar o ponto a outro mercadinho
+    (a ligação passa para o mercadinho escolhido). Sem escolha, usa o código do TouchPay já ligado.
+    """
+    db = get_db()
+    erros: list[str] = []
+    por_codigo = {m["codigo_touchpay"]: m async for m in db.mercadinhos.find({"codigo_touchpay": {"$nin": [None, ""]}})}
+    usados: dict[str, str] = {}
+    for g in grupos:
+        p = g["ponto"]
+        escolhido = escolhas.get(p["codigo"])
+        merc = None
+        if escolhido:
+            merc = await db.mercadinhos.find_one({"_id": escolhido, "ativo": True})
+            if not merc:
+                erros.append(f'Mercadinho escolhido para o ponto {p["codigo"]} não encontrado.')
+            elif merc.get("codigo_touchpay") != p["codigo"]:
+                g["vincular"] = True
+        else:
+            merc = por_codigo.get(p["codigo"])
+            if not merc:
+                erros.append(f'O ponto de venda {p["codigo"]} - {p["nome"]} não está ligado a nenhum mercadinho. Escolha o mercadinho dele.')
+        if merc:
+            if merc["_id"] in usados:
+                erros.append(f'{merc["nome"]} foi escolhido para dois pontos ({usados[merc["_id"]]} e {p["codigo"]}). Escolha um mercadinho para cada ponto.')
+            usados[merc["_id"]] = p["codigo"]
+        g["mercadinho"] = merc
+    return erros
 
 
 async def _resumo_validade(g: dict, prazo: int) -> dict:
@@ -449,7 +481,9 @@ async def confirmar_validade(arquivo: UploadFile = File(...), vinculos: str | No
         resumo = await _resumo_validade(g, prazo)
         p["resumo"] = {k: v for k, v in resumo.items() if k != "fora_da_lista"} | {"fora_da_lista": len(resumo["fora_da_lista"])}
         merc = g["mercadinho"]
-        if g.get("vincular"):
+        if g.get("vincular"):  # o ponto passa a ser deste mercadinho (sai do mercadinho que tinha a ligação)
+            await db.mercadinhos.update_many({"codigo_touchpay": g["ponto"]["codigo"], "_id": {"$ne": merc["_id"]}},
+                                             {"$set": {"codigo_touchpay": None, "nome_touchpay": None}})
             await db.mercadinhos.update_one({"_id": merc["_id"]}, {"$set": {"codigo_touchpay": g["ponto"]["codigo"],
                                                                              "nome_touchpay": g["ponto"]["nome"]}})
         await db.produtos_mercadinho.update_many(
