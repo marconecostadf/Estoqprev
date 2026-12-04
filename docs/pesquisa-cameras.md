@@ -14,7 +14,9 @@ Pedido do Marcone em 03/12/2026: antes de registrar uma ocorrência, o operador 
   - "Saí para o almoço" → "Voltei do almoço";
   - "Fim do expediente" → "Início do expediente".
 - **"Terminei o dia"** pede confirmação e deixa o dia vermelho. Só dá para terminar com o dia em andamento (volte da pausa antes).
-- **Só o administrador** libera um dia que está com outro operador (ex.: faltou) ou reabre um dia terminado. Precisa escrever o motivo. O dia volta a ficar verde e o histórico continua no mesmo registro.
+- **Só o administrador** cancela o dia que está com um operador ou reabre um dia terminado. O dia volta a ficar verde.
+  - **Cancelar o dia de (operador)** (04/12/2026): apaga os horários desse operador no dia (do "Pegou o dia" em diante) e deixa o dia livre para outro pegar. O motivo é opcional. As ocorrências que ele já registrou **continuam** no dia e aparecem para quem pegar depois. Fica só um registro na Auditoria (`pesquisa_cancelado`: quem cancelou, de quem e o motivo).
+  - **Reabrir o dia** (terminado) pede o motivo, que fica no histórico do dia.
 - **Nova ocorrência só a partir do dia pego:** o botão fica no painel "Você está com…", e só aparece com o dia em andamento (não no almoço nem fora do expediente). O mercadinho e a data vêm do dia; o operador informa só a hora. O back-end recusa ocorrência de outro mercadinho ou de outra data.
 - O **cartão Câmeras saiu do Início** (não há integração com o SIM Next). O campo "Endereço das câmeras" saiu dos Parâmetros.
 
@@ -25,22 +27,22 @@ Pedido do Marcone em 03/12/2026: antes de registrar uma ocorrência, o operador 
   - aba **Histórico**: consulta por período (de/até), mercadinho e operador, com dia, situação, operador, início, término, tempo trabalhado e quantas ocorrências foram registradas;
   - abaixo, a lista de **Ocorrências registradas** (igual antes).
 - No celular a agenda vira lista: um dia por linha, só os dias que já passaram.
-- Histórico de cada dia: "Pegou o dia", "Saiu para o almoço", "Voltou do almoço", "Fim do expediente", "Início do expediente", "Terminou", "Dia liberado pelo administrador", "Dia reaberto pelo administrador", cada um com data, hora, quem e motivo. Tudo também vai para a Auditoria (`pesquisa_pegou`, `pesquisa_saiu_almoco` etc.).
+- Histórico de cada dia: "Pegou o dia", "Saiu para o almoço", "Voltou do almoço", "Fim do expediente", "Início do expediente", "Terminou", "Dia reaberto pelo administrador", cada um com data, hora, quem e motivo. Tudo também vai para a Auditoria (`pesquisa_pegou`, `pesquisa_saiu_almoco` etc.).
 - A ocorrência guarda o dia de pesquisa em que foi registrada (`pesquisa_id`).
 
 ## Back-end
 - Rotas novas em `backend/app/routers/pesquisa.py` (`/api/pesquisa`):
   - `GET /agenda?mes=AAAA-MM`, `GET /meu-dia`, `GET /historico?de=&ate=&mercadinho_id=&operador_id=`, `GET /{id}`;
   - `POST /pegar` (`{mercadinho_id, dia}`), `POST /{id}/almoco`, `/voltar-almoco`, `/fim-expediente`, `/inicio-expediente`, `/terminar`;
-  - `POST /{id}/liberar` e `/{id}/reabrir` (só administrador, `{motivo}`).
+  - `POST /{id}/cancelar` (só administrador, `{motivo}` opcional) e `POST /{id}/reabrir` (só administrador, `{motivo}` obrigatório).
 - Coleção nova `pesquisa_dias` (um registro por mercadinho e dia), com índices únicos `(mercadinho_id, dia)` e `aberto_por` (garante um dia aberto por operador, mesmo com dois toques ao mesmo tempo). Criados sozinhos no start.
 - `POST /api/ocorrencias` passou a exigir o dia pego (409/422 com mensagem clara).
 - O cartão `cameras` saiu do `GET /api/dashboard`.
 - **Permissão:** usa a mesma função `ocorrencias` (quem registra ocorrências é quem pesquisa). Nenhuma chave nova.
 
 ## Testes
-- **Backend:** 7 testes novos em `tests/test_pesquisa.py` (só dias passados; um operador por dia e um dia por operador; pausas em par e histórico; tempo trabalhado sem pausas; agenda do mês; só o administrador libera e reabre, com motivo; Nova ocorrência só do dia pego, do mesmo mercadinho e data, e não em pausa; permissão). Os testes antigos de ocorrência passaram a pegar o dia antes.
-- **Frontend:** 7 testes novos em `pesquisa.test.jsx` (cores da agenda; pegar com confirmação; não pega com dia aberto; botões em par; histórico e liberar com motivo; operador comum não libera; aba Histórico com filtros). Ajustados: Nova ocorrência (mercadinho e data do dia pego; sem dia manda para a agenda) e Início sem cartão Câmeras.
+- **Backend:** 7 testes novos em `tests/test_pesquisa.py` (só dias passados; um operador por dia e um dia por operador; pausas em par e histórico; tempo trabalhado sem pausas; agenda do mês; só o administrador cancela (apaga os horários do operador, mantém as ocorrências) e reabre, com motivo; Nova ocorrência só do dia pego, do mesmo mercadinho e data, e não em pausa; permissão). Os testes antigos de ocorrência passaram a pegar o dia antes.
+- **Frontend:** 7 testes novos em `pesquisa.test.jsx` (cores da agenda; pegar com confirmação; não pega com dia aberto; botões em par; histórico e cancelar o dia do operador; operador comum não cancela; aba Histórico com filtros). Ajustados: Nova ocorrência (mercadinho e data do dia pego; sem dia manda para a agenda) e Início sem cartão Câmeras.
 - Conferido no navegador, PC e celular (sem rolagem lateral).
 
 ## Roteiro de teste manual
@@ -52,11 +54,11 @@ Pedido do Marcone em 03/12/2026: antes de registrar uma ocorrência, o operador 
 6. **Ana:** toque em **Saí para o almoço**. Só aparece **Voltei do almoço**; a Nova ocorrência some. Toque em **Voltei do almoço**. Depois **Fim do expediente** → só aparece **Início do expediente**. Toque nele.
 7. **Ana → Nova ocorrência:** a tela mostra "Lago Sul · dia (ontem)". Informe a hora, solte uma foto e siga os passos como antes.
 8. **Ana → Terminei o dia → Sim, terminei:** o Lago Sul de ontem fica vermelho. Ninguém mais consegue pegar.
-9. **Administrador:** toque no Meridian de ontem (com Beto) → **Liberar o dia**, escreva o motivo e confirme. Fica verde. Toque no Lago Sul de ontem (vermelho) → **Reabrir o dia** com motivo. Fica verde.
+9. **Administrador:** toque no Meridian de ontem (com Beto) → **Cancelar o dia de Beto** → **Sim, cancelar**. Fica verde e, tocando de novo, os horários do Beto sumiram. Se ele tinha registrado uma ocorrência, ela continua na lista. Toque no Lago Sul de ontem (vermelho) → **Reabrir o dia** com motivo. Fica verde.
 10. **Aba Histórico:** filtre por operador **Ana** e confira o dia com início, término, tempo trabalhado e 1 ocorrência. Toque na linha para ver todos os horários.
 11. **Início:** o cartão Câmeras não aparece mais.
 
 ## O que foi assumido
 - O tempo trabalhado não conta o almoço nem o período fora do expediente.
-- Liberar ou reabrir volta o dia para verde (livre); quem pegar depois continua no mesmo histórico.
+- Cancelar ou reabrir volta o dia para verde (livre); quem pegar depois continua no mesmo registro do dia.
 - As ocorrências já cadastradas antes desta mudança continuam como estão (sem dia de pesquisa).

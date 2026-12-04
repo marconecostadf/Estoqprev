@@ -86,12 +86,13 @@ function DetalheDia({ id, admin, aoFechar, aoMudar }) {
   useEffect(() => { api(`/pesquisa/${id}`).then(setD).catch((e) => setErro(e.message)) }, [id])
   async function admAcao(acao) {
     setErro('')
-    if (!motivo.trim()) return setErro('Escreva o motivo.')
+    if (acao === 'reabrir' && !motivo.trim()) return setErro('Escreva o motivo.')
     try { await api(`/pesquisa/${id}/${acao}`, { metodo: 'POST', corpo: { motivo } }); aoMudar(); aoFechar() } catch (e) { setErro(e.message) }
   }
   if (!d) return <div className="cartao"><Aviso erro={erro} /></div>
   const aberto = ['em_andamento', 'almoco', 'fora_expediente'].includes(d.situacao)
-  const acaoAdm = aberto ? ['liberar', 'Liberar o dia', 'O dia volta a ficar verde e outro operador pode pegar.']
+  // cancelar (04/12): apaga os horários do operador; o dia fica verde e as ocorrências continuam
+  const acaoAdm = aberto ? ['cancelar', `Cancelar o dia de ${d.operador_nome}`, `Os horários de ${d.operador_nome} neste dia são apagados e o dia volta a ficar verde para outro operador pegar. As ocorrências já registradas continuam.`]
     : d.situacao === 'terminado' ? ['reabrir', 'Reabrir o dia', 'O dia volta a ficar verde para alguém pesquisar de novo.'] : null
   return (
     <div className="cartao detalhe-dia" role="dialog" aria-label={`Histórico de ${d.mercadinho_nome} em ${dataBR(d.dia)}`}>
@@ -117,10 +118,10 @@ function DetalheDia({ id, admin, aoFechar, aoMudar }) {
         : (
           <div className="formulario">
             <p className="sutil">{acaoAdm[2]}</p>
-            <label>Motivo<input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="ex.: operador faltou" /></label>
+            <label>{acaoAdm[0] === 'cancelar' ? 'Motivo (opcional)' : 'Motivo'}<input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder={acaoAdm[0] === 'cancelar' ? 'ex.: pegou o dia errado' : 'ex.: faltou ver uma câmera'} /></label>
             <div className="acoes">
-              <button type="button" onClick={() => admAcao(acaoAdm[0])}>{acaoAdm[1]}</button>
-              <button type="button" className="secundario" onClick={() => setPedindo(false)}>Cancelar</button>
+              <button type="button" onClick={() => admAcao(acaoAdm[0])}>{acaoAdm[0] === 'cancelar' ? 'Sim, cancelar' : acaoAdm[1]}</button>
+              <button type="button" className="secundario" onClick={() => setPedindo(false)}>Voltar</button>
             </div>
           </div>
         ))}

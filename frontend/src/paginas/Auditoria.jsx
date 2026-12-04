@@ -60,6 +60,14 @@ export const ACOES = {
   mercadinho_criado: 'Mercadinho cadastrado',
   mercadinho_alterado: 'Mercadinho alterado',
   parametros_alterados: 'Parâmetros alterados',
+  pesquisa_pegou: 'Pesquisa nas câmeras: pegou o dia',
+  pesquisa_saiu_almoco: 'Pesquisa nas câmeras: saiu para o almoço',
+  pesquisa_voltou_almoco: 'Pesquisa nas câmeras: voltou do almoço',
+  pesquisa_fim_expediente: 'Pesquisa nas câmeras: fim do expediente',
+  pesquisa_inicio_expediente: 'Pesquisa nas câmeras: início do expediente',
+  pesquisa_terminou: 'Pesquisa nas câmeras: terminou o dia',
+  pesquisa_cancelado: 'Pesquisa nas câmeras: administrador cancelou o dia do operador',
+  pesquisa_reaberto: 'Pesquisa nas câmeras: administrador reabriu o dia',
 }
 const POR_PAGINA = 50
 
