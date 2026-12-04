@@ -51,27 +51,29 @@ test('quantidade editável com − e +, produto muda de aba e tudo é salvo de u
   expect(cab).toHaveTextContent(`Última contagem: ${new Date('2026-11-30T15:30:00Z').toLocaleString('pt-BR')}`)
   expect(cab).toHaveTextContent('Hoje:')
 
+  // o campo vem vazio; − e + só funcionam com a quantidade da quebra digitada
   const [coca] = screen.getAllByTestId('item-todos')
-  expect(within(coca).getByLabelText('Quantidade de TESTE Coca')).toHaveValue(20)
-  await userEvent.click(within(coca).getByRole('button', { name: 'Diminuir TESTE Coca' }))
-  // foi direto para Menor
+  const campo = within(coca).getByLabelText('Quantidade da quebra de TESTE Coca')
+  expect(campo).toHaveValue(null)
+  expect(within(coca).getByRole('button', { name: 'Menos TESTE Coca' })).toBeDisabled()
+  expect(within(coca).getByRole('button', { name: 'Mais TESTE Coca' })).toBeDisabled()
+  // estoque 20, achamos 17: digita 3 e toca −
+  await userEvent.type(campo, '3')
+  await userEvent.click(within(coca).getByRole('button', { name: 'Menos TESTE Coca' }))
   expect(screen.getByRole('tab', { name: 'Todos os produtos (1)' })).toBeInTheDocument()
   expect(screen.getByRole('tab', { name: 'Menor (1)' })).toBeInTheDocument()
-  expect(screen.getByText('TESTE Coca: 19 un. Foi para Menor.')).toBeInTheDocument()
-
+  expect(screen.getByText('TESTE Coca: -3 un. Foi para Menor.')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('tab', { name: 'Menor (1)' }))
-  const campo = screen.getByLabelText('Quantidade de TESTE Coca')
-  await userEvent.clear(campo)
-  await userEvent.type(campo, '17{Enter}')
-  expect(within(screen.getByTestId('item-menor')).getByText('-3')).toBeInTheDocument()
+  const item = screen.getByTestId('item-menor')
+  expect(within(item).getByLabelText('Quantidade da quebra de TESTE Coca')).toHaveValue(3)
+  expect(within(item).getByText('-3 · contado 17')).toBeInTheDocument()
+  expect(within(item).getByRole('button', { name: 'Menos TESTE Coca' })).toHaveAttribute('aria-pressed', 'true')
 
-  // Bacon digitado acima do saldo vai para Maior (ao sair do campo)
+  // Bacon: estoque 4, contamos 6: digita 2 e toca +
   await userEvent.click(screen.getByRole('tab', { name: 'Todos os produtos (1)' }))
-  const bacon = screen.getByLabelText('Quantidade de TESTE Pipoca Bacon')
-  await userEvent.clear(bacon)
-  await userEvent.type(bacon, '6')
-  expect(screen.getByRole('tab', { name: 'Maior (0)' })).toBeInTheDocument() // ainda digitando
-  await userEvent.tab()
+  await userEvent.type(screen.getByLabelText('Quantidade da quebra de TESTE Pipoca Bacon'), '2')
+  expect(screen.getByRole('tab', { name: 'Maior (0)' })).toBeInTheDocument() // só digitar não muda de aba
+  await userEvent.click(screen.getByRole('button', { name: 'Mais TESTE Pipoca Bacon' }))
   expect(screen.getByRole('tab', { name: 'Maior (1)' })).toBeInTheDocument()
   expect(screen.getByText(/2 produto\(s\) a salvar ao sair/)).toBeInTheDocument()
 
@@ -79,7 +81,7 @@ test('quantidade editável com − e +, produto muda de aba e tudo é salvo de u
   await userEvent.click(screen.getByRole('button', { name: 'Voltar' }))
   const puts = chamadas.filter((c) => c.metodo === 'PUT')
   expect(puts).toHaveLength(1)
-  expect(puts[0].corpo).toEqual({ itens: [{ produto_codigo: '1001', quantidade: 17 }, { produto_codigo: '2001', quantidade: 6 }] })
+  expect(puts[0].corpo).toEqual({ itens: [{ produto_codigo: '1001', diferenca: -3 }, { produto_codigo: '2001', diferenca: 2 }] })
   expect(await screen.findByLabelText('Onde vai contar?')).toBeInTheDocument()
 })
 
@@ -93,11 +95,12 @@ test('trocar de tela também salva o que foi mexido', async () => {
   renderizar('/levantamento-quebras', { logadoComo: U })
   await escolher('Estoque central')
   await userEvent.click(await screen.findByRole('button', { name: 'Continuar' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Aumentar TESTE Pipoca Bacon' }))
+  await userEvent.type(await screen.findByLabelText('Quantidade da quebra de TESTE Pipoca Bacon'), '1')
+  await userEvent.click(screen.getByRole('button', { name: 'Mais TESTE Pipoca Bacon' }))
   expect(screen.getByRole('tab', { name: 'Maior (1)' })).toBeInTheDocument()
   await userEvent.click(screen.getByRole('link', { name: 'Início' }))
   const put = chamadas.find((c) => c.metodo === 'PUT')
-  expect(put.corpo).toEqual({ itens: [{ produto_codigo: '2001', quantidade: 5 }] })
+  expect(put.corpo).toEqual({ itens: [{ produto_codigo: '2001', diferenca: 1 }] })
 })
 
 test('concluir salva o pendente e depois ajusta o saldo', async () => {
@@ -115,7 +118,8 @@ test('concluir salva o pendente e depois ajusta o saldo', async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Continuar' }))
   const concluir = await screen.findByRole('button', { name: 'Concluir levantamento' })
   expect(concluir).toBeDisabled()
-  await userEvent.click(screen.getByRole('button', { name: 'Diminuir TESTE Coca' }))
+  await userEvent.type(screen.getByLabelText('Quantidade da quebra de TESTE Coca'), '1')
+  await userEvent.click(screen.getByRole('button', { name: 'Menos TESTE Coca' }))
   await userEvent.click(concluir)
   expect(screen.getByText(/Menor −1 un e Maior \+0 un/)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Sim, concluir e ajustar o saldo' }))
@@ -123,7 +127,7 @@ test('concluir salva o pendente e depois ajusta o saldo', async () => {
   const ordem = chamadas.filter((c) => c.metodo !== 'GET').map((c) => `${c.metodo} ${c.caminho}`)
   expect(ordem).toEqual(['PUT /acertos/a1/itens', 'POST /acertos/a1/fechar'])
   await userEvent.click(screen.getByRole('tab', { name: 'Menor (1)' }))
-  expect(screen.getByTestId('item-menor')).toHaveTextContent('Contado: 19 un (-1)')
+  expect(screen.getByTestId('item-menor')).toHaveTextContent('Quebra: -1 un (contado 19)')
 })
 
 test('mercadinho: escolhe o local, mostra o que foi achado em ocorrência e concluir não mexe no saldo', async () => {
@@ -152,4 +156,31 @@ test('mercadinho: escolhe o local, mostra o que foi achado em ocorrência e conc
   expect(screen.getByText(/As faltas continuam sendo abatidas pelas ocorrências/)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Sim, concluir' }))
   expect(await screen.findByText('Levantamento concluído.')).toBeInTheDocument()
+})
+
+test('quebra maior que o estoque é barrada e Desfazer volta para Todos os produtos', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /acertos': () => [200, locais({ central: LEV })],
+    'GET /acertos/a1': () => [200, ESTADO],
+    'PUT /acertos/a1/itens': () => [200, ESTADO],
+  })
+  renderizar('/levantamento-quebras', { logadoComo: U })
+  await escolher('Estoque central')
+  await userEvent.click(await screen.findByRole('button', { name: 'Continuar' }))
+  await userEvent.type(await screen.findByLabelText('Quantidade da quebra de TESTE Pipoca Bacon'), '5')
+  await userEvent.click(screen.getByRole('button', { name: 'Menos TESTE Pipoca Bacon' }))
+  expect(screen.getByText('TESTE Pipoca Bacon: a quebra (5) é maior que o estoque (4).')).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'Menor (0)' })).toBeInTheDocument()
+  // com 4 vai
+  const campo = screen.getByLabelText('Quantidade da quebra de TESTE Pipoca Bacon')
+  await userEvent.clear(campo)
+  await userEvent.type(campo, '4')
+  await userEvent.click(screen.getByRole('button', { name: 'Menos TESTE Pipoca Bacon' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Menor (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Desfazer TESTE Pipoca Bacon' }))
+  expect(screen.getByRole('tab', { name: 'Menor (0)' })).toBeInTheDocument()
+  expect(screen.getByText('TESTE Pipoca Bacon voltou para Todos os produtos.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Voltar' }))
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ itens: [{ produto_codigo: '2001', diferenca: 0 }] })
 })

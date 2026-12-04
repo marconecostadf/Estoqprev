@@ -4,7 +4,7 @@ import Aviso from '../componentes/Aviso'
 import { dataHora } from '../formatos'
 
 // Levantamento de quebras (antes "Acerto de estoque"): escolhe o local (um mercadinho ou o Estoque central).
-// A quantidade já abre editável, com − e +. Ao mudar, o produto vai para a aba Menor ou Maior.
+// O campo vem vazio: digita-se a quantidade da quebra e toca − (falta, vai para Menor) ou + (sobra, vai para Maior).
 // O que foi mexido é salvo ao sair da tela (botão Voltar, trocar de tela, fechar ou esconder o app).
 // No mercadinho, a falta mostra o que já foi achado nas ocorrências do mesmo mercadinho.
 
@@ -88,38 +88,34 @@ function Inicio({ abrir, setErro }) {
   )
 }
 
-function Linha({ p, quantidade, mudar, aberto }) {
-  const [texto, setTexto] = useState(String(quantidade ?? ''))
-  useEffect(() => { setTexto(String(quantidade ?? '')) }, [quantidade])
+function Linha({ p, dif, mudar, aberto, setErro }) {
+  const [texto, setTexto] = useState(dif ? String(Math.abs(dif)) : '')
+  useEffect(() => { setTexto(dif ? String(Math.abs(dif)) : '') }, [dif])
   const nome = p.produto_nome || p.produto_codigo
-  const dif = quantidade - p.saldo
-  const confirmar = () => {
-    if (texto === '') { setTexto(String(quantidade)); return }
-    const n = parseInt(texto, 10)
-    if (n !== quantidade) mudar(p, n)
-  }
-  const passo = (d) => {
-    const atual = texto === '' ? quantidade : parseInt(texto, 10)
-    mudar(p, Math.max(0, atual + d))
+  const n = texto === '' ? 0 : parseInt(texto, 10)
+  const marcar = (sentido) => {
+    if (sentido < 0 && n > p.saldo) { setErro(`${nome}: a quebra (${n}) é maior que o estoque (${p.saldo}).`); return }
+    setErro('')
+    mudar(p, sentido * n)
   }
   return (
     <li className="cartao" data-testid={`item-${abaDe(dif)}`}>
       <div className="item">
         <span><strong>{nome}</strong> <span className="sutil">· {p.produto_codigo}{p.codigo_barras && p.codigo_barras !== p.produto_codigo ? ` · ${p.codigo_barras}` : ''}</span></span>
-        <span className="sutil" style={{ whiteSpace: 'nowrap' }}>Saldo: {p.saldo} un</span>
+        <span className="sutil" style={{ whiteSpace: 'nowrap' }}>Estoque: {p.saldo} un</span>
       </div>
       {aberto ? (
         <div className="acoes">
-          <button type="button" className="secundario" aria-label={`Diminuir ${nome}`} onClick={() => passo(-1)} disabled={quantidade === 0 && texto !== ''}>−</button>
-          <label className="sr" htmlFor={`q-${p.produto_codigo}`}>Quantidade de {nome}</label>
-          <input id={`q-${p.produto_codigo}`} type="number" min="0" inputMode="numeric" style={{ maxWidth: '6rem', textAlign: 'center' }}
-            value={texto} onChange={(e) => setTexto(e.target.value.replace(/\D/g, ''))} onBlur={confirmar}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmar() } }} />
-          <button type="button" className="secundario" aria-label={`Aumentar ${nome}`} onClick={() => passo(1)}>+</button>
-          {dif !== 0 && <span className={dif > 0 ? 'etiqueta verde' : 'etiqueta vermelho'}>{sinal(dif)}</span>}
+          <label className="sr" htmlFor={`q-${p.produto_codigo}`}>Quantidade da quebra de {nome}</label>
+          <input id={`q-${p.produto_codigo}`} type="number" min="0" inputMode="numeric" placeholder="Qtd." style={{ maxWidth: '6rem', textAlign: 'center' }}
+            value={texto} onChange={(e) => setTexto(e.target.value.replace(/\D/g, ''))} />
+          <button type="button" className={dif < 0 ? '' : 'secundario'} aria-pressed={dif < 0} aria-label={`Menos ${nome}`} onClick={() => marcar(-1)} disabled={!n}>−</button>
+          <button type="button" className={dif > 0 ? '' : 'secundario'} aria-pressed={dif > 0} aria-label={`Mais ${nome}`} onClick={() => marcar(1)} disabled={!n}>+</button>
+          {dif !== 0 && <span className={dif > 0 ? 'etiqueta verde' : 'etiqueta vermelho'}>{sinal(dif)} · contado {p.saldo + dif}</span>}
+          {dif !== 0 && <button type="button" className="secundario" aria-label={`Desfazer ${nome}`} onClick={() => mudar(p, 0)}>Desfazer</button>}
         </div>
       ) : (
-        <p>Contado: <strong>{quantidade} un</strong>{dif !== 0 ? ` (${sinal(dif)})` : ''}{p.aplicado !== undefined && p.aplicado !== p.diferenca ? ` · aplicado ${sinal(p.aplicado)}` : ''}</p>
+        <p>{dif !== 0 ? <>Quebra: <strong>{sinal(dif)} un</strong> (contado {p.saldo + dif})</> : 'Sem diferença'}{p.aplicado !== undefined && p.aplicado !== p.diferenca ? ` · aplicado ${sinal(p.aplicado)}` : ''}</p>
       )}
       {p.achado_ocorrencia > 0 && (
         <p className="sutil" data-testid="achado">Achado em ocorrência: {p.achado_ocorrencia} un · Quebra que falta achar: <strong>{p.quebra_restante} un</strong></p>
@@ -143,7 +139,7 @@ function Levantamento({ id, sair, setErro, setOk }) {
 
   // Salva o que foi mexido (uma chamada só). Devolve os dados novos ou null se não havia nada.
   const salvar = useCallback(async ({ ao_sair = false } = {}) => {
-    const lista = Object.entries(pendentes.current).map(([produto_codigo, quantidade]) => ({ produto_codigo, quantidade }))
+    const lista = Object.entries(pendentes.current).map(([produto_codigo, diferenca]) => ({ produto_codigo, diferenca }))
     if (!lista.length) return null
     const enviados = { ...pendentes.current }
     const r = await api(`/acertos/${id}/itens`, { metodo: 'PUT', corpo: { itens: lista }, keepalive: ao_sair })
@@ -170,18 +166,19 @@ function Levantamento({ id, sair, setErro, setOk }) {
   const bate = (p) => !termo || [p.produto_nome, p.produto_codigo, p.codigo_barras].some((v) => (v || '').toLowerCase().includes(termo))
   const naLista = new Set(dados.produtos.map((p) => p.produto_codigo))
   const todos = [...dados.produtos, ...cadastro.filter((p) => !naLista.has(p.produto_codigo))]
-  const qtd = (p) => mudancas[p.produto_codigo] ?? p.quantidade
-  const comAba = todos.map((p) => ({ p, q: qtd(p), aba: abaDe(qtd(p) - p.saldo) }))
+  const difDe = (p) => mudancas[p.produto_codigo] ?? (p.diferenca || 0)
+  const comAba = todos.map((p) => ({ p, d: difDe(p), aba: abaDe(difDe(p)) }))
   const conta = (k) => comAba.filter((x) => x.aba === k).length
   const naAba = comAba.filter((x) => x.aba === aba && bate(x.p))
-  const unidades = (k) => comAba.filter((x) => x.aba === k).reduce((s, x) => s + Math.abs(x.q - x.p.saldo), 0)
+  const unidades = (k) => comAba.filter((x) => x.aba === k).reduce((s, x) => s + Math.abs(x.d), 0)
   const naoSalvos = Object.keys(mudancas).length
 
-  function mudar(p, n) {
-    pendentes.current[p.produto_codigo] = n
-    setMudancas((m) => ({ ...m, [p.produto_codigo]: n }))
-    const destino = abaDe(n - p.saldo)
-    if (destino !== aba) setOk(`${p.produto_nome || p.produto_codigo}: ${n} un. Foi para ${ABAS.find(([k]) => k === destino)[1]}.`)
+  function mudar(p, d) {
+    pendentes.current[p.produto_codigo] = d
+    setMudancas((m) => ({ ...m, [p.produto_codigo]: d }))
+    const destino = abaDe(d)
+    const nome = p.produto_nome || p.produto_codigo
+    if (destino !== aba) setOk(d ? `${nome}: ${sinal(d)} un. Foi para ${ABAS.find(([k]) => k === destino)[1]}.` : `${nome} voltou para Todos os produtos.`)
   }
 
   async function voltar() {
@@ -247,7 +244,7 @@ function Levantamento({ id, sair, setErro, setOk }) {
       </div>
 
       <ul className="lista">
-        {naAba.map(({ p, q }) => <Linha key={p.produto_codigo} p={p} quantidade={q} mudar={mudar} aberto={aberto} />)}
+        {naAba.map(({ p, d }) => <Linha key={p.produto_codigo} p={p} dif={d} mudar={mudar} aberto={aberto} setErro={setErro} />)}
       </ul>
       {naAba.length === 0 && (
         <p className="cartao">

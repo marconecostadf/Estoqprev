@@ -132,3 +132,28 @@ async def test_um_aberto_por_vez_buscar_cancelar_e_permissao(client, admin, base
     assert (await client.get("/api/acertos", headers=h)).status_code == 403
     await db.perfis.update_one({"_id": "operador_central"}, {"$set": {"permissoes": ["acerto_estoque"]}})
     assert (await client.get("/api/acertos", headers=h)).status_code == 200
+
+
+async def dif(client, h, aid, difs, esperado=200):
+    r = await client.put(f"/api/acertos/{aid}/itens", headers=h,
+                         json={"itens": [{"produto_codigo": c, "diferenca": d} for c, d in difs.items()]})
+    assert r.status_code == esperado, r.text
+    return r.json()
+
+
+async def test_quebra_digitada_com_menos_e_mais(client, admin, base, db):
+    """04/12/2026: o campo vem vazio; digita a quebra e marca − (Menor) ou + (Maior). Ex.: estoque 20, achou 17 -> 3 e −."""
+    aid = (await novo(client, admin))["acerto"]["id"]
+    res = await dif(client, admin, aid, {"1001": -3, "2001": 2})
+    assert abas(res)["1001"] == ("menor", 17, 20) and abas(res)["2001"] == ("maior", 6, 4)
+    # quebra maior que o estoque é barrada, sem gravar nada
+    r = await dif(client, admin, aid, {"1001": -1, "2001": -5}, esperado=422)
+    assert r["detail"] == "TESTE Pipoca Bacon: a quebra (5) é maior que o estoque (4)."
+    assert abas((await client.get(f"/api/acertos/{aid}", headers=admin)).json())["1001"] == ("menor", 17, 20)
+    # 0 desfaz: volta para Todos os produtos
+    res = await dif(client, admin, aid, {"2001": 0})
+    assert abas(res)["2001"] == ("todos", 4, 4) and res["resumo"]["salvos"] == 1
+    assert (await client.put(f"/api/acertos/{aid}/itens", headers=admin, json={"itens": [{"produto_codigo": "1001"}]})).status_code == 422
+    r = await client.post(f"/api/acertos/{aid}/fechar", headers=admin)
+    assert r.json()["acerto"]["unidades_para_menos"] == 3
+    assert (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 17
