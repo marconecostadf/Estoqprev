@@ -88,6 +88,7 @@ test('validade: arquivo único, liga o ponto na primeira vez e mostra o resumo p
     'POST /planograma/validade/confirmar': () => [200, { pontos: [{ codigo: '144480', mercadinho_nome: 'Meridian', resumo: { ...RES, fora_da_lista: 1 } }] }],
   })
   renderizar('/planograma', { logadoComo: U })
+  await userEvent.click(await screen.findByLabelText('Lista do mercadinho'))
   const q = await screen.findByTestId('validades-planograma')
   expect(q).toHaveTextContent('No TouchPay: Estoque › Relatórios operacionais › Produtos a vencer')
   await userEvent.upload(within(q).getByLabelText('Arquivo de validade (.xlsx)'), arquivo())
@@ -124,4 +125,36 @@ test('depois de importar, a tela volta ao começo e permite uma nova importaçã
   expect(chamadas.filter((c) => c.caminho === '/planograma/confirmar')).toHaveLength(2)
   await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
   expect(await within(q).findByRole('alert')).toHaveTextContent('Escolha de qual mercadinho é este planograma.')
+})
+
+test('seletor de destino: estoque central mostra a rodada e a lista do central; mercadinho mostra a validade', async () => {
+  backend({ 'GET /planograma/central': () => [200, [{ codigo: '789', nome: 'TESTE COCA', preco_venda: 12, saldo: 0, marcado_exclusao: false }]] })
+  renderizar('/planograma', { logadoComo: U })
+  expect(await screen.findByLabelText('Estoque central')).toBeChecked()
+  expect(await screen.findByTestId('rodada-central')).toHaveTextContent('1 de 2 mercadinhos enviaram')
+  expect(await screen.findByTestId('lista-central')).toHaveTextContent('1 produtos, compostos pelos planogramas de todos os mercadinhos.')
+  expect(screen.queryByTestId('validades-planograma')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByLabelText('Lista do mercadinho'))
+  expect(screen.getByTestId('validades-planograma')).toBeInTheDocument()
+  expect(screen.getByTestId('enviar-planograma')).toBeInTheDocument()
+  expect(screen.queryByTestId('rodada-central')).not.toBeInTheDocument()
+})
+
+test('validade: depois de confirmar, volta ao começo pronta para outro arquivo', async () => {
+  const RES = { atualizados: 5, sem_validade: 0, vencidos: 0, vencendo: 0, fora_da_lista: [] }
+  backend({
+    'POST /planograma/validade/previa': () => [200, { ok: true, erros: [], pontos: [{ codigo: '144480', nome: 'M', mercadinho_id: 'm1', mercadinho_nome: 'Meridian', resumo: RES }] }],
+    'POST /planograma/validade/confirmar': () => [200, { pontos: [{ codigo: '144480', mercadinho_nome: 'Meridian', resumo: { ...RES, fora_da_lista: 0 } }] }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  await userEvent.click(await screen.findByLabelText('Lista do mercadinho'))
+  const q = await screen.findByTestId('validades-planograma')
+  for (let vez = 1; vez <= 2; vez++) {
+    await userEvent.upload(within(q).getByLabelText('Arquivo de validade (.xlsx)'), arquivo())
+    await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
+    await userEvent.click(await within(q).findByRole('button', { name: 'Confirmar validades' }))
+    expect(await within(q).findByRole('status')).toHaveTextContent('Validades atualizadas: Meridian (5 produtos).')
+    expect(within(q).getByLabelText('Arquivo de validade (.xlsx)').files).toHaveLength(0)
+    expect(within(q).getByRole('button', { name: 'Conferir validades' })).toBeEnabled()
+  }
 })
