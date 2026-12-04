@@ -1,0 +1,278 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../api'
+import Aviso from './Aviso'
+import { dataBR, dataHora } from '../formatos'
+
+// Pesquisa nas câmeras (03/12/2026): agenda do mês com os mercadinhos dentro de cada dia.
+// Verde = livre, amarelo = um operador está pesquisando (inclui as pausas), vermelho = terminado.
+// Só dias que já passaram podem ser pegos. Cada operador fica com um mercadinho num dia até terminar.
+
+const SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
+export const SITUACAO_DIA = {
+  livre: 'Livre', em_andamento: 'Pesquisando', almoco: 'No almoço', fora_expediente: 'Expediente encerrado', terminado: 'Terminado',
+}
+const hora = (d) => (d ? new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '')
+
+export function duracao(min) {
+  const h = Math.floor((min || 0) / 60)
+  const m = (min || 0) % 60
+  return h ? `${h}h${String(m).padStart(2, '0')}` : `${m} min`
+}
+
+function mesSeguinte(mes, passo) {
+  const [a, m] = mes.split('-').map(Number)
+  const d = new Date(a, m - 1 + passo, 1)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+function diasDoMes(mes) {
+  const [a, m] = mes.split('-').map(Number)
+  const primeiro = new Date(a, m - 1, 1).getDay()
+  const total = new Date(a, m, 0).getDate()
+  const celulas = Array(primeiro).fill(null)
+  for (let d = 1; d <= total; d++) celulas.push(`${mes}-${String(d).padStart(2, '0')}`)
+  return celulas
+}
+
+/** Painel do dia que o operador está segurando: os botões mudam conforme a situação (um depende do outro). */
+export function MeuDia({ dia, aoMudar, aoNovaOcorrencia }) {
+  const [erro, setErro] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [terminar, setTerminar] = useState(false)
+  async function fazer(acao) {
+    setErro(''); setOcupado(true)
+    try { await api(`/pesquisa/${dia.id}/${acao}`, { metodo: 'POST' }); setTerminar(false); aoMudar() } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+  const s = dia.situacao
+  return (
+    <div className={`cartao meu-dia ${s}`} data-testid="meu-dia">
+      <div>
+        <span className="etiqueta amarelo">{SITUACAO_DIA[s]}</span>
+        <h3>Você está com {dia.mercadinho_nome} · {dataBR(dia.dia)}</h3>
+        <p className="sutil">Começou às {hora(dia.inicio)} · {duracao(dia.minutos_trabalhados)} trabalhados (sem contar as pausas)</p>
+      </div>
+      <div className="acoes">
+        {s === 'em_andamento' && (
+          <>
+            <button type="button" onClick={aoNovaOcorrencia}>Nova ocorrência</button>
+            <button type="button" className="secundario" disabled={ocupado} onClick={() => fazer('almoco')}>Saí para o almoço</button>
+            <button type="button" className="secundario" disabled={ocupado} onClick={() => fazer('fim-expediente')}>Fim do expediente</button>
+            {!terminar
+              ? <button type="button" className="secundario" onClick={() => setTerminar(true)}>Terminei o dia</button>
+              : (
+                <span className="acoes">
+                  <span>Terminou de ver as câmeras deste dia?</span>
+                  <button type="button" disabled={ocupado} onClick={() => fazer('terminar')}>Sim, terminei</button>
+                  <button type="button" className="secundario" onClick={() => setTerminar(false)}>Não</button>
+                </span>
+              )}
+          </>
+        )}
+        {s === 'almoco' && <button type="button" disabled={ocupado} onClick={() => fazer('voltar-almoco')}>Voltei do almoço</button>}
+        {s === 'fora_expediente' && <button type="button" disabled={ocupado} onClick={() => fazer('inicio-expediente')}>Início do expediente</button>}
+      </div>
+      <Aviso erro={erro} />
+    </div>
+  )
+}
+
+/** Histórico de um mercadinho num dia: quem pegou, pausas, término e ocorrências. O administrador libera ou reabre. */
+function DetalheDia({ id, admin, aoFechar, aoMudar }) {
+  const [d, setD] = useState(null)
+  const [erro, setErro] = useState('')
+  const [motivo, setMotivo] = useState('')
+  const [pedindo, setPedindo] = useState(false)
+  useEffect(() => { api(`/pesquisa/${id}`).then(setD).catch((e) => setErro(e.message)) }, [id])
+  async function admAcao(acao) {
+    setErro('')
+    if (!motivo.trim()) return setErro('Escreva o motivo.')
+    try { await api(`/pesquisa/${id}/${acao}`, { metodo: 'POST', corpo: { motivo } }); aoMudar(); aoFechar() } catch (e) { setErro(e.message) }
+  }
+  if (!d) return <div className="cartao"><Aviso erro={erro} /></div>
+  const aberto = ['em_andamento', 'almoco', 'fora_expediente'].includes(d.situacao)
+  const acaoAdm = aberto ? ['liberar', 'Liberar o dia', 'O dia volta a ficar verde e outro operador pode pegar.']
+    : d.situacao === 'terminado' ? ['reabrir', 'Reabrir o dia', 'O dia volta a ficar verde para alguém pesquisar de novo.'] : null
+  return (
+    <div className="cartao detalhe-dia" role="dialog" aria-label={`Histórico de ${d.mercadinho_nome} em ${dataBR(d.dia)}`}>
+      <div className="cabecalho">
+        <h3>{d.mercadinho_nome} · {dataBR(d.dia)}</h3>
+        <button type="button" className="secundario pequeno" onClick={aoFechar}>Fechar</button>
+      </div>
+      <p>
+        <span className={`etiqueta ${d.cor}`}>{SITUACAO_DIA[d.situacao]}</span>{' '}
+        {d.operador_nome && <>com <strong>{d.operador_nome}</strong> · </>}
+        {duracao(d.minutos_trabalhados)} trabalhados
+      </p>
+      <ol className="eventos" aria-label="Histórico">
+        {d.eventos.map((e, i) => (
+          <li key={i}><strong>{dataHora(e.em)}</strong> · {e.nome} · {e.por_nome}{e.motivo ? ` · motivo: ${e.motivo}` : ''}</li>
+        ))}
+      </ol>
+      {d.ocorrencias.length > 0 && (
+        <p className="sutil">Ocorrências registradas neste dia: {d.ocorrencias.map((o) => `#${o.numero}`).join(', ')}</p>
+      )}
+      {admin && acaoAdm && (!pedindo
+        ? <button type="button" className="secundario" onClick={() => setPedindo(true)}>{acaoAdm[1]}</button>
+        : (
+          <div className="formulario">
+            <p className="sutil">{acaoAdm[2]}</p>
+            <label>Motivo<input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="ex.: operador faltou" /></label>
+            <div className="acoes">
+              <button type="button" onClick={() => admAcao(acaoAdm[0])}>{acaoAdm[1]}</button>
+              <button type="button" className="secundario" onClick={() => setPedindo(false)}>Cancelar</button>
+            </div>
+          </div>
+        ))}
+      <Aviso erro={erro} />
+    </div>
+  )
+}
+
+/** Consulta do histórico da pesquisa por período, mercadinho e operador. */
+export function HistoricoPesquisa({ mercadinhos }) {
+  const [f, setF] = useState({ de: '', ate: '', mercadinho_id: '', operador_id: '' })
+  const [dados, setDados] = useState(null)
+  const [aberto, setAberto] = useState(null)
+  const [erro, setErro] = useState('')
+  const carregar = useCallback(() => {
+    const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString()
+    api(`/pesquisa/historico${q ? `?${q}` : ''}`).then(setDados).catch((e) => setErro(e.message))
+  }, [f])
+  useEffect(() => { carregar() }, [carregar])
+  const campo = (k) => ({ value: f[k], onChange: (e) => setF({ ...f, [k]: e.target.value }) })
+  return (
+    <div className="historico-pesquisa">
+      <div className="filtros">
+        <div><label htmlFor="h-de">De</label><input id="h-de" type="date" {...campo('de')} /></div>
+        <div><label htmlFor="h-ate">Até</label><input id="h-ate" type="date" {...campo('ate')} /></div>
+        <div>
+          <label htmlFor="h-merc">Mercadinho</label>
+          <select id="h-merc" {...campo('mercadinho_id')}>
+            <option value="">Todos</option>
+            {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="h-op">Operador</label>
+          <select id="h-op" {...campo('operador_id')}>
+            <option value="">Todos</option>
+            {(dados?.operadores || []).map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
+          </select>
+        </div>
+      </div>
+      <Aviso erro={erro} />
+      {dados && dados.dias.length === 0 && <p className="sutil">Nenhum dia pesquisado neste filtro.</p>}
+      <div className="tabela-rolagem">
+        {dados && dados.dias.length > 0 && (
+          <table className="tabela">
+            <thead><tr><th>Dia</th><th>Mercadinho</th><th>Situação</th><th>Operador</th><th>Início</th><th>Término</th><th>Trabalhado</th><th>Ocorrências</th></tr></thead>
+            <tbody>
+              {dados.dias.map((d) => (
+                <tr key={d.id} data-testid="linha-historico" className="clicavel" onClick={() => setAberto(d.id)}>
+                  <td>{dataBR(d.dia)}</td><td>{d.mercadinho_nome}</td>
+                  <td><span className={`etiqueta ${d.cor}`}>{SITUACAO_DIA[d.situacao]}</span></td>
+                  <td>{d.operador_nome || [...d.eventos].reverse().find((e) => e.tipo === 'pegou')?.por_nome || '—'}</td>
+                  <td>{d.inicio ? dataHora(d.inicio) : '—'}</td><td>{d.termino ? dataHora(d.termino) : '—'}</td>
+                  <td>{duracao(d.minutos_trabalhados)}</td><td>{d.ocorrencias}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {aberto && <DetalheDia id={aberto} admin={false} aoFechar={() => setAberto(null)} aoMudar={carregar} />}
+    </div>
+  )
+}
+
+export default function AgendaPesquisa({ aoNovaOcorrencia }) {
+  const [mes, setMes] = useState(null)
+  const [a, setA] = useState(null)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [pegar, setPegar] = useState(null)   // {dia, mercadinho}
+  const [aberto, setAberto] = useState(null) // id do dia para ver o histórico
+  const [aba, setAba] = useState('agenda')
+  const carregar = useCallback(() => {
+    api(`/pesquisa/agenda${mes ? `?mes=${mes}` : ''}`).then((r) => { setA(r); setMes(r.mes) }).catch((e) => setErro(e.message))
+  }, [mes])
+  useEffect(() => { carregar() }, [carregar])
+
+  async function confirmarPegar() {
+    setErro(''); setOk('')
+    try {
+      await api('/pesquisa/pegar', { metodo: 'POST', corpo: { mercadinho_id: pegar.mercadinho.id, dia: pegar.dia } })
+      setOk(`Você pegou ${pegar.mercadinho.nome} em ${dataBR(pegar.dia)}. Bom trabalho!`)
+      setPegar(null); carregar()
+    } catch (e) { setErro(e.message); setPegar(null) }
+  }
+  function tocar(dia, m, reg) {
+    setErro(''); setOk('')
+    if (reg && reg.situacao !== 'livre') return setAberto(reg.id)
+    if (a.meu_dia) return setErro(`Você já está com ${a.meu_dia.mercadinho_nome} em ${dataBR(a.meu_dia.dia)}. Termine esse antes de pegar outro.`)
+    setPegar({ dia, mercadinho: m })
+  }
+  if (!a) return <Aviso erro={erro} />
+  const [ano, mm] = a.mes.split('-').map(Number)
+  return (
+    <div className="pesquisa">
+      {a.meu_dia && <MeuDia dia={a.meu_dia} aoMudar={carregar} aoNovaOcorrencia={aoNovaOcorrencia} />}
+      <div className="abas-filtro" role="group" aria-label="Pesquisa nas câmeras">
+        <button type="button" className={`pequeno ${aba === 'agenda' ? '' : 'secundario'}`} aria-pressed={aba === 'agenda'} onClick={() => setAba('agenda')}>Agenda da pesquisa</button>
+        <button type="button" className={`pequeno ${aba === 'historico' ? '' : 'secundario'}`} aria-pressed={aba === 'historico'} onClick={() => setAba('historico')}>Histórico</button>
+      </div>
+      {aba === 'historico' ? <HistoricoPesquisa mercadinhos={a.mercadinhos} /> : (
+        <>
+          {!a.meu_dia && <p className="sutil">Para registrar ocorrências, toque num mercadinho <strong>verde</strong> de um dia que já passou e pegue o dia.</p>}
+          <div className="legenda-agenda sutil">
+            <span><i className="bolinha verde" /> Livre</span>
+            <span><i className="bolinha amarelo" /> Pesquisando</span>
+            <span><i className="bolinha vermelho" /> Terminado</span>
+          </div>
+          <Aviso erro={erro} ok={ok} />
+          {pegar && (
+            <div className="cartao confirmar-pegar" role="dialog" aria-label="Pegar o dia">
+              <p>Pegar <strong>{pegar.mercadinho.nome}</strong> em <strong>{dataBR(pegar.dia)}</strong>? O dia fica com você até você terminar.</p>
+              <div className="acoes">
+                <button type="button" onClick={confirmarPegar}>Pegar o dia</button>
+                <button type="button" className="secundario" onClick={() => setPegar(null)}>Cancelar</button>
+              </div>
+            </div>
+          )}
+          {aberto && <DetalheDia id={aberto} admin={a.admin} aoFechar={() => setAberto(null)} aoMudar={carregar} />}
+          <div className="cabecalho mes-agenda">
+            <button type="button" className="secundario pequeno" aria-label="Mês anterior" onClick={() => setMes(mesSeguinte(a.mes, -1))}>‹</button>
+            <h3>{MESES[mm - 1].replace(/^./, (c) => c.toUpperCase())} de {ano}</h3>
+            <button type="button" className="secundario pequeno" aria-label="Próximo mês" onClick={() => setMes(mesSeguinte(a.mes, 1))}>›</button>
+          </div>
+          <div className="agenda" data-testid="agenda">
+            {SEMANA.map((s) => <div key={s} className="agenda-semana">{s}</div>)}
+            {diasDoMes(a.mes).map((dia, i) => {
+              if (!dia) return <div key={`v${i}`} className="agenda-vazio" aria-hidden="true" />
+              const passou = dia < a.hoje
+              const regs = a.dias[dia] || {}
+              return (
+                <div key={dia} className={`agenda-dia ${passou ? '' : 'bloqueado'} ${dia === a.hoje ? 'hoje' : ''}`} data-testid={`dia-${dia}`}>
+                  <div className="agenda-num">{Number(dia.slice(8))}<span className="agenda-dia-semana"> {SEMANA[new Date(`${dia}T12:00`).getDay()]}</span></div>
+                  {passou ? a.mercadinhos.map((m) => {
+                    const reg = regs[m.id]
+                    const corDia = reg?.cor || 'verde'
+                    const titulo = reg && reg.situacao !== 'livre' ? `${m.nome}: ${SITUACAO_DIA[reg.situacao]} (${reg.operador_nome || ''})` : `${m.nome}: livre`
+                    return (
+                      <button type="button" key={m.id} className={`chip-merc ${corDia}`} title={titulo} aria-label={`${dataBR(dia)} ${titulo}`}
+                        onClick={() => tocar(dia, m, reg)}>
+                        <span className="chip-nome">{m.nome}</span>
+                        {reg?.operador_nome && reg.situacao !== 'livre' && <span className="chip-op">{reg.operador_nome.split(' ')[0]}</span>}
+                      </button>
+                    )
+                  }) : <span className="sutil agenda-bloq">{dia === a.hoje ? 'Hoje' : ''}</span>}
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

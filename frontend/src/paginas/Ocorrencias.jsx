@@ -1,18 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
+import AgendaPesquisa from '../componentes/AgendaPesquisa'
 import Aviso from '../componentes/Aviso'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { useAuth } from '../auth'
-import { dataHora, real } from '../formatos'
+import { dataBR, dataHora, real } from '../formatos'
 
-const CHAVE_MERCADINHO = 'estoqprev_ocorrencia_mercadinho'
 const toque = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
-const lerLocal = (k) => { try { return localStorage.getItem(k) } catch { return null } }
-const gravarLocal = (k, v) => { try { localStorage.setItem(k, v) } catch { /* sem armazenamento */ } }
 
 function agoraLocal() {
   const d = new Date()
@@ -139,45 +137,51 @@ function SoltarVarios({ arquivos, setArquivos }) {
   )
 }
 
-function Passo1({ mercadinhos, aoCriar }) {
-  const salvo = lerLocal(CHAVE_MERCADINHO)
-  const [merc, setMerc] = useState(mercadinhos.find((m) => m.id === salvo)?.id || mercadinhos[0]?.id || '')
-  const [quando, setQuando] = useState(agoraLocal())
+// Passo 1: a ocorrência é do dia que o operador pegou na agenda da pesquisa (mercadinho e data já vêm do dia).
+function Passo1({ meuDia, aoCriar, aoSair }) {
+  const [hora, setHora] = useState('')
   const [obs, setObs] = useState('')
   const [arquivos, setArquivos] = useState([])
   const [enviando, setEnviando] = useState(false)
   const [erro, setErro] = useState('')
 
+  if (!meuDia || meuDia.situacao !== 'em_andamento') {
+    const msg = !meuDia ? 'Para registrar uma ocorrência, pegue antes um dia na agenda da pesquisa.'
+      : meuDia.situacao === 'almoco' ? 'Você está no almoço. Toque em "Voltei do almoço" na agenda para continuar.'
+        : 'Seu expediente está encerrado. Toque em "Início do expediente" na agenda para continuar.'
+    return (
+      <div className="cartao" data-testid="sem-dia">
+        <p>{msg}</p>
+        <button type="button" onClick={aoSair}>Ir para a agenda</button>
+      </div>
+    )
+  }
   async function avancar(e) {
     e.preventDefault(); setErro('')
+    if (!hora) return setErro('Informe a hora do fato.')
     if (!arquivos.length) return setErro('Adicione pelo menos uma foto ou um vídeo.')
     const fd = new FormData()
-    fd.append('mercadinho_id', merc)
-    fd.append('data_hora', new Date(quando).toISOString())
+    fd.append('mercadinho_id', meuDia.mercadinho_id)
+    fd.append('data_hora', new Date(`${meuDia.dia}T${hora}`).toISOString())
     fd.append('observacao', obs)
     arquivos.forEach((a) => fd.append('arquivos', a.arquivo))
     setEnviando(true)
     try {
-      gravarLocal(CHAVE_MERCADINHO, merc)
       aoCriar(await api('/ocorrencias', { metodo: 'POST', formulario: fd }))
     } catch (err) { setErro(err.message) } finally { setEnviando(false) }
   }
   return (
     <form className="cartao formulario largo" onSubmit={avancar} aria-label="O que aconteceu">
+      <p data-testid="dia-da-ocorrencia"><strong>{meuDia.mercadinho_nome}</strong> · dia <strong>{dataBR(meuDia.dia)}</strong> <span className="sutil">(o dia que você pegou na agenda)</span></p>
       <div className="linha-campos">
-        <label>Mercadinho
-          <select value={merc} onChange={(e) => setMerc(e.target.value)} required>
-            {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
-          </select>
-        </label>
-        <label>Data e hora do fato
-          <input type="datetime-local" value={quando} max={agoraLocal()} onChange={(e) => setQuando(e.target.value)} required />
+        <label>Hora do fato
+          <input type="time" value={hora} onChange={(e) => setHora(e.target.value)} required />
         </label>
       </div>
       <SoltarVarios arquivos={arquivos} setArquivos={setArquivos} />
       <label>Observação (opcional)<input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="ex.: camisa azul, entrou com mochila" /></label>
       <Aviso erro={erro} />
-      <button type="submit" disabled={enviando || !merc}>{enviando ? 'Procurando rostos…' : 'Próximo: quem é →'}</button>
+      <button type="submit" disabled={enviando}>{enviando ? 'Procurando rostos…' : 'Próximo: quem é →'}</button>
     </form>
   )
 }
@@ -466,7 +470,7 @@ function Concluida({ d, setD, novaOcorrencia }) {
   )
 }
 
-function Assistente({ id, mercadinhos, aoTrocarId, aoSair }) {
+function Assistente({ id, meuDia, aoTrocarId, aoSair }) {
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
@@ -502,14 +506,14 @@ function Assistente({ id, mercadinhos, aoTrocarId, aoSair }) {
     <>
       <div className="cabecalho">
         <h2>{o ? `Ocorrência #${o.numero}` : 'Nova ocorrência'}</h2>
-        <button type="button" className="secundario" onClick={aoSair}>← Ocorrências</button>
+        <button type="button" className="secundario" onClick={aoSair}>← Agenda e ocorrências</button>
       </div>
       {passo <= 3 && <Passos atual={passo} />}
       {passo > 1 && passo <= 3 && (
         <DataHora o={o} setD={setD} extra={` · ${o.midias.length} arquivo${o.midias.length === 1 ? '' : 's'}`} />
       )}
       <Aviso erro={erro} ok={ok} />
-      {passo === 1 && <Passo1 mercadinhos={mercadinhos} aoCriar={(r) => { setD(r); aoTrocarId(r.ocorrencia.id) }} />}
+      {passo === 1 && <Passo1 meuDia={meuDia} aoSair={aoSair} aoCriar={(r) => { setD(r); aoTrocarId(r.ocorrencia.id) }} />}
       <div className={ocupado ? 'ocupado' : ''}>
         {passo === 2 && <Passo2 key={o.id} d={d} acao={acao} />}
         {passo === 3 && <Passo3 d={d} setD={setD} acao={acao} concluir={concluir} />}
@@ -545,6 +549,7 @@ export default function Ocorrencias() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const [dados, setDados] = useState(null)
+  const [meuDia, setMeuDia] = useState(undefined)
   const [merc, setMerc] = useState('')
   const [sit, setSit] = useState('')
   const [erro, setErro] = useState('')
@@ -558,12 +563,15 @@ export default function Ocorrencias() {
   useEffect(() => {
     if (!dados && (id || nova)) api('/ocorrencias?situacao=aberta').then(setDados).catch((e) => setErro(e.message))
   }, [dados, id, nova])
+  useEffect(() => {  // a Nova ocorrência é do dia que o operador pegou na agenda
+    if (nova && !id) { setMeuDia(undefined); api('/pesquisa/meu-dia').then(setMeuDia).catch((e) => setErro(e.message)) }
+  }, [nova, id])
 
   if (id || nova) {
-    if (!dados) return <section><Aviso erro={erro} /></section>
+    if (!dados || (nova && !id && meuDia === undefined)) return <section><Aviso erro={erro} /></section>
     return (
       <section>
-        <Assistente id={id} mercadinhos={dados.mercadinhos}
+        <Assistente id={id} meuDia={meuDia}
           aoTrocarId={(novoId) => setParams(novoId ? { id: novoId } : { nova: '1' }, { replace: !!novoId })}
           aoSair={() => { setDados(null); navigate('/ocorrencias') }} />
       </section>
@@ -572,10 +580,11 @@ export default function Ocorrencias() {
   return (
     <section>
       <div className="cabecalho">
-        <h2>Ocorrências</h2>
-        <button onClick={() => setParams({ nova: '1' })}>Nova ocorrência</button>
+        <h2>Pesquisa nas câmeras e ocorrências</h2>
       </div>
-      <p className="sutil">Cada furto visto nas câmeras: fotos, vídeos, quem foi e o orçamento do que levou. O sistema sugere quem é pelo rosto, e você confirma.</p>
+      <p className="sutil">Pegue um dia de um mercadinho na agenda, assista às gravações desse dia e registre cada furto visto: fotos, vídeos, quem foi e o orçamento do que levou. O sistema sugere quem é pelo rosto, e você confirma.</p>
+      <AgendaPesquisa aoNovaOcorrencia={() => setParams({ nova: '1' })} />
+      <h3>Ocorrências registradas</h3>
       <Aviso erro={erro} />
       <div className="filtros">
         <div>
@@ -592,7 +601,7 @@ export default function Ocorrencias() {
         </div>
       </div>
       {dados && dados.ocorrencias.length > 0 && dados.ocorrencias.every((o) => sit && o.situacao !== sit) && <p className="sutil">Nenhuma ocorrência nesta situação.</p>}
-      {dados && dados.ocorrencias.length === 0 && <p className="cartao">Nenhuma ocorrência ainda. Toque em "Nova ocorrência" para registrar a primeira.</p>}
+      {dados && dados.ocorrencias.length === 0 && <p className="cartao">Nenhuma ocorrência ainda. Pegue um dia na agenda e toque em "Nova ocorrência" para registrar a primeira.</p>}
       <ul className="lista">
         {(dados?.ocorrencias || []).filter((o) => !sit || o.situacao === sit).map((o) => (
           <li key={o.id}>

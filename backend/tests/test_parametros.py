@@ -70,6 +70,5 @@ async def test_endereco_das_cameras(client, admin):
     r = await client.put("/api/parametros", headers=admin, json={"endereco_cameras": " https://cameras.exemplo.com.br "})
     assert r.status_code == 200 and r.json()["endereco_cameras"] == "https://cameras.exemplo.com.br"
     assert (await client.put("/api/parametros", headers=admin, json={"endereco_cameras": "javascript:alert(1)"})).status_code == 422
-    d = (await client.get("/api/dashboard", headers=admin)).json()
-    assert d["cameras"] == {"endereco": "https://cameras.exemplo.com.br", "ocorrencias_abertas": 0}
+    assert "cameras" not in (await client.get("/api/dashboard", headers=admin)).json()  # cartão Câmeras saiu do Início (03/12)
     assert (await client.put("/api/parametros", headers=admin, json={"endereco_cameras": ""})).json()["endereco_cameras"] == ""

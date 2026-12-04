@@ -44,7 +44,7 @@ test('alterar e salvar parâmetros envia os valores e confirma', async () => {
   await userEvent.selectOptions(screen.getByLabelText('Prazo de alerta de validade'), '40')
   await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Parâmetros salvos.')
-  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90, endereco_cameras: '', semelhanca_minima: 75, dias_apagar_nao_identificado: 180 })
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90, semelhanca_minima: 75, dias_apagar_nao_identificado: 180 })
 })
 
 test('percentual inválido mostra o erro do servidor', async () => {

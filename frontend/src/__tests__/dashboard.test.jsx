@@ -35,19 +35,10 @@ test('perfil sem permissões não vê cartões', async () => {
   expect(screen.getByText('Ainda não há telas liberadas para o seu perfil.')).toBeInTheDocument()
 })
 
-test('ícone Câmeras: sem endereço explica o SIM Next; com endereço abre numa janela', async () => {
-  const abrir = vi.spyOn(window, 'open').mockImplementation(() => null)
+test('o cartão Câmeras saiu do Início (não há integração com o SIM Next)', async () => {
   simularApi({ 'GET /auth/eu': () => [200, ADMIN], 'GET /dashboard': () => [200, { cameras: { endereco: '' } }] })
-  const { unmount } = renderizar('/', { logadoComo: ADMIN })
-  expect(await screen.findByTestId('card-cameras')).toHaveTextContent('Abra o SIM Next no computador')
+  renderizar('/', { logadoComo: ADMIN })
+  expect(await screen.findByRole('heading', { name: /Olá/ })).toBeInTheDocument()
+  expect(screen.queryByTestId('card-cameras')).toBeNull()
   expect(screen.queryByText('Abrir câmeras')).toBeNull()
-  unmount()
-
-  const PESSOAS = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'pessoas'] }
-  simularApi({ 'GET /auth/eu': () => [200, PESSOAS], 'GET /dashboard': () => [200, { cameras: { endereco: 'https://cameras.exemplo.com.br' } }] })
-  renderizar('/', { logadoComo: PESSOAS })
-  fireEvent.click(await screen.findByText('Abrir câmeras'))
-  expect(abrir).toHaveBeenCalledWith('https://cameras.exemplo.com.br', 'estoqprev-cameras', 'width=1200,height=800')
-  expect(screen.getByText('Cadastrar pessoa')).toHaveAttribute('href', '/pessoas?nova=1')
-  abrir.mockRestore()
 })

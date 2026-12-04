@@ -1,0 +1,149 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { ADMIN, renderizar, simularApi } from './apoio'
+
+// Pesquisa nas câmeras: agenda com os mercadinhos coloridos dentro de cada dia (03/12/2026).
+const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'ocorrencias'] }
+const MERCS = [{ id: 'L', nome: 'Lago' }, { id: 'M', nome: 'Meridian' }]
+const LISTA = { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }
+const agenda = (extra = {}) => ({ mes: '2026-12', hoje: '2026-12-04', mercadinhos: MERCS, dias: {}, meu_dia: null, admin: false, ...extra })
+const DIA = { id: 'pd1', mercadinho_id: 'L', mercadinho_nome: 'Lago', dia: '2026-12-01', situacao: 'em_andamento', inicio: '2026-12-03T11:00:00Z', minutos_trabalhados: 95, eventos: [] }
+
+test('agenda: cada dia passado mostra os mercadinhos com a cor; hoje e futuro não têm botão', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, LISTA],
+    'GET /pesquisa/agenda': () => [200, agenda({ dias: {
+      '2026-12-01': { L: { id: 'pd1', situacao: 'em_andamento', cor: 'amarelo', operador_nome: 'Ana Souza' } },
+      '2026-12-02': { M: { id: 'pd2', situacao: 'terminado', cor: 'vermelho', operador_nome: 'Beto' } },
+    } })],
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  const d1 = await screen.findByTestId('dia-2026-12-01')
+  const lago = within(d1).getByRole('button', { name: /Lago/ })
+  expect(lago).toHaveClass('amarelo')
+  expect(lago).toHaveTextContent('Ana')
+  expect(within(d1).getByRole('button', { name: /Meridian: livre/ })).toHaveClass('verde')
+  expect(within(screen.getByTestId('dia-2026-12-02')).getByRole('button', { name: /Meridian/ })).toHaveClass('vermelho')
+  expect(within(screen.getByTestId('dia-2026-12-04')).queryAllByRole('button')).toHaveLength(0)  // hoje
+  expect(within(screen.getByTestId('dia-2026-12-20')).queryAllByRole('button')).toHaveLength(0)  // futuro
+  expect(screen.getByRole('heading', { name: 'Dezembro de 2026' })).toBeInTheDocument()
+})
+
+test('tocar num mercadinho verde pede confirmação e pega o dia', async () => {
+  let a = agenda()
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, LISTA],
+    'GET /pesquisa/agenda': () => [200, a],
+    'POST /pesquisa/pegar': () => { a = agenda({ meu_dia: DIA, dias: { '2026-12-01': { L: { id: 'pd1', situacao: 'em_andamento', cor: 'amarelo', operador_nome: 'Admin' } } } }); return [201, DIA] },
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  await userEvent.click(within(await screen.findByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago: livre/ }))
+  const confirmar = screen.getByRole('dialog', { name: 'Pegar o dia' })
+  expect(confirmar).toHaveTextContent('Pegar Lago em 01/12/2026?')
+  await userEvent.click(within(confirmar).getByRole('button', { name: 'Pegar o dia' }))
+  expect(chamadas.find((c) => c.caminho === '/pesquisa/pegar').corpo).toEqual({ mercadinho_id: 'L', dia: '2026-12-01' })
+  const meu = await screen.findByTestId('meu-dia')
+  expect(meu).toHaveTextContent('Você está com Lago · 01/12/2026')
+  expect(meu).toHaveTextContent('1h35 trabalhados')
+  expect(within(meu).getByRole('button', { name: 'Nova ocorrência' })).toBeInTheDocument()
+})
+
+test('com um dia aberto não pega outro', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /ocorrencias': () => [200, LISTA], 'GET /pesquisa/agenda': () => [200, agenda({ meu_dia: DIA })] })
+  renderizar('/ocorrencias', { logadoComo: U })
+  await userEvent.click(within(await screen.findByTestId('dia-2026-12-02')).getByRole('button', { name: /Meridian: livre/ }))
+  expect(screen.getByRole('alert')).toHaveTextContent('Você já está com Lago em 01/12/2026. Termine esse antes de pegar outro.')
+  expect(screen.queryByRole('dialog', { name: 'Pegar o dia' })).toBeNull()
+})
+
+test('botões em par: almoço e expediente; terminar pede confirmação', async () => {
+  let dia = DIA
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, LISTA],
+    'GET /pesquisa/agenda': () => [200, agenda({ meu_dia: dia })],
+    'POST /pesquisa/pd1/almoco': () => { dia = { ...dia, situacao: 'almoco' }; return [200, dia] },
+    'POST /pesquisa/pd1/voltar-almoco': () => { dia = { ...dia, situacao: 'em_andamento' }; return [200, dia] },
+    'POST /pesquisa/pd1/fim-expediente': () => { dia = { ...dia, situacao: 'fora_expediente' }; return [200, dia] },
+    'POST /pesquisa/pd1/inicio-expediente': () => { dia = { ...dia, situacao: 'em_andamento' }; return [200, dia] },
+    'POST /pesquisa/pd1/terminar': () => { dia = null; return [200, {}] },
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Saí para o almoço' }))
+  const voltar = await screen.findByRole('button', { name: 'Voltei do almoço' })
+  expect(screen.queryByRole('button', { name: 'Nova ocorrência' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Fim do expediente' })).toBeNull()
+  await userEvent.click(voltar)
+  await userEvent.click(await screen.findByRole('button', { name: 'Fim do expediente' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Início do expediente' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Terminei o dia' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Sim, terminei' }))
+  await screen.findByText(/toque num mercadinho/)
+  expect(screen.queryByTestId('meu-dia')).toBeNull()
+  expect(chamadas.filter((c) => c.metodo === 'POST').map((c) => c.caminho)).toEqual([
+    '/pesquisa/pd1/almoco', '/pesquisa/pd1/voltar-almoco', '/pesquisa/pd1/fim-expediente', '/pesquisa/pd1/inicio-expediente', '/pesquisa/pd1/terminar'])
+})
+
+const DETALHE = {
+  id: 'pd1', mercadinho_nome: 'Lago', dia: '2026-12-01', situacao: 'em_andamento', cor: 'amarelo', operador_nome: 'Ana Souza', minutos_trabalhados: 125,
+  eventos: [{ tipo: 'pegou', nome: 'Pegou o dia', em: '2026-12-03T11:00:00Z', por_nome: 'Ana Souza' },
+    { tipo: 'saiu_almoco', nome: 'Saiu para o almoço', em: '2026-12-03T15:00:00Z', por_nome: 'Ana Souza' }],
+  ocorrencias: [{ id: 'oc1', numero: 7 }],
+}
+
+test('tocar num dia pego mostra o histórico; o administrador libera com motivo', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, LISTA],
+    'GET /pesquisa/agenda': () => [200, agenda({ admin: true, dias: { '2026-12-01': { L: { id: 'pd1', situacao: 'em_andamento', cor: 'amarelo', operador_nome: 'Ana Souza' } } } })],
+    'GET /pesquisa/pd1': () => [200, DETALHE],
+    'POST /pesquisa/pd1/liberar': () => [200, { ...DETALHE, situacao: 'livre' }],
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  await userEvent.click(within(await screen.findByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago/ }))
+  const det = await screen.findByRole('dialog', { name: 'Histórico de Lago em 01/12/2026' })
+  expect(det).toHaveTextContent('com Ana Souza · 2h05 trabalhados')
+  expect(within(det).getAllByRole('listitem')).toHaveLength(2)
+  expect(det).toHaveTextContent('Saiu para o almoço · Ana Souza')
+  expect(det).toHaveTextContent('Ocorrências registradas neste dia: #7')
+  await userEvent.click(within(det).getByRole('button', { name: 'Liberar o dia' }))
+  await userEvent.click(within(det).getAllByRole('button', { name: 'Liberar o dia' }).at(-1))
+  expect(within(det).getByRole('alert')).toHaveTextContent('Escreva o motivo.')
+  await userEvent.type(within(det).getByLabelText('Motivo'), 'Operador faltou')
+  await userEvent.click(within(det).getAllByRole('button', { name: 'Liberar o dia' }).at(-1))
+  expect(chamadas.find((c) => c.caminho === '/pesquisa/pd1/liberar').corpo).toEqual({ motivo: 'Operador faltou' })
+})
+
+test('operador comum vê o histórico mas não libera', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, LISTA],
+    'GET /pesquisa/agenda': () => [200, agenda({ dias: { '2026-12-01': { L: { id: 'pd1', situacao: 'em_andamento', cor: 'amarelo', operador_nome: 'Ana Souza' } } } })],
+    'GET /pesquisa/pd1': () => [200, DETALHE],
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  await userEvent.click(within(await screen.findByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago/ }))
+  const det = await screen.findByRole('dialog', { name: /Histórico de Lago/ })
+  expect(within(det).queryByRole('button', { name: 'Liberar o dia' })).toBeNull()
+})
+
+test('aba Histórico: consulta por período, mercadinho e operador', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, LISTA],
+    'GET /pesquisa/agenda': () => [200, agenda()],
+    'GET /pesquisa/historico': () => [200, { operadores: [{ id: 'f1', nome: 'Ana Souza' }], dias: [{ ...DETALHE, situacao: 'terminado', cor: 'vermelho', inicio: '2026-12-03T11:00:00Z', termino: '2026-12-03T20:00:00Z', ocorrencias: 2 }] }],
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Histórico' }))
+  const linha = await screen.findByTestId('linha-historico')
+  expect(linha).toHaveTextContent('01/12/2026')
+  expect(linha).toHaveTextContent('Terminado')
+  expect(linha).toHaveTextContent('Ana Souza')
+  expect(linha).toHaveTextContent('2h05')
+  await userEvent.selectOptions(screen.getByLabelText('Operador'), 'f1')
+  await userEvent.selectOptions(screen.getAllByLabelText('Mercadinho')[0], 'L')  // o primeiro é o do histórico
+  expect(chamadas.at(-1).caminho).toBe('/pesquisa/historico?mercadinho_id=L&operador_id=f1')
+})

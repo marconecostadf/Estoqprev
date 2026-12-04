@@ -1,0 +1,166 @@
+"""Pesquisa nas câmeras: agenda dos dias por mercadinho (03/12/2026)."""
+from datetime import datetime, timedelta
+
+from .test_cobranca import base  # noqa: F401
+from .test_lista_compra import cenario  # noqa: F401
+from .test_ocorrencias import ASTRONAUTA, BRASILIA, nova_ocorrencia
+
+HOJE = lambda: datetime.now(BRASILIA).date()  # noqa: E731
+ONTEM = lambda: (HOJE() - timedelta(days=1)).isoformat()  # noqa: E731
+ANTEONTEM = lambda: (HOJE() - timedelta(days=2)).isoformat()  # noqa: E731
+
+
+async def pegar(client, h, merc="P", dia=None, esperado=201):
+    r = await client.post("/api/pesquisa/pegar", headers=h, json={"mercadinho_id": merc, "dia": dia or ONTEM()})
+    assert r.status_code == esperado, r.text
+    return r.json()
+
+
+async def acao(client, h, pid, nome, esperado=200, **corpo):
+    r = await client.post(f"/api/pesquisa/{pid}/{nome}", headers=h, json=corpo or None)
+    assert r.status_code == esperado, r.text
+    return r.json()
+
+
+async def test_so_dias_que_ja_passaram(client, admin, base):
+    r = await pegar(client, admin, dia=HOJE().isoformat(), esperado=422)
+    assert "já passaram" in r["detail"]
+    await pegar(client, admin, dia=(HOJE() + timedelta(days=3)).isoformat(), esperado=422)
+    await pegar(client, admin, merc="XX", esperado=422)
+    p = await pegar(client, admin)
+    assert p["situacao"] == "em_andamento" and p["cor"] == "amarelo" and p["operador_nome"] == "Admin Teste" and p["inicio"]
+    assert p["is_test"] is True
+
+
+async def test_um_operador_por_dia_e_um_dia_por_operador(client, admin, base, criar_funcionario, db):
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
+    _, h = await criar_funcionario("operador_mercadinho", nome="Operador Um")
+    p = await pegar(client, h)
+    # outro operador não pega o mesmo mercadinho no mesmo dia
+    r = await pegar(client, admin, esperado=409)
+    assert "Operador Um" in r["detail"]
+    # mas pega outro mercadinho no mesmo dia (cada operador pega um mercadinho)
+    await pegar(client, admin, merc="A")
+    # quem já está com um dia não abre outro até terminar
+    r = await pegar(client, h, merc="B", esperado=409)
+    assert "Termine" in r["detail"]
+    # nem durante a pausa
+    await acao(client, h, p["id"], "almoco")
+    await pegar(client, h, merc="B", esperado=409)
+    # outro operador não mexe no dia dele
+    await acao(client, admin, p["id"], "voltar-almoco", esperado=409)
+    await acao(client, h, p["id"], "voltar-almoco")
+    await acao(client, h, p["id"], "terminar")
+    # terminado: ninguém pega de novo e ele já pode pegar outro
+    meu = (await client.get("/api/pesquisa/meu-dia", headers=admin)).json()
+    await acao(client, admin, meu["id"], "terminar")
+    r = await pegar(client, admin, esperado=409)
+    assert "terminado" in r["detail"]
+    await pegar(client, h, merc="B")
+
+
+async def test_pausas_em_par_e_historico(client, admin, base, db):
+    p = await pegar(client, admin)
+    pid = p["id"]
+    await acao(client, admin, pid, "voltar-almoco", esperado=409)      # não saiu
+    await acao(client, admin, pid, "inicio-expediente", esperado=409)  # não encerrou
+    assert (await acao(client, admin, pid, "almoco"))["situacao"] == "almoco"
+    await acao(client, admin, pid, "almoco", esperado=409)
+    await acao(client, admin, pid, "fim-expediente", esperado=409)     # volte do almoço antes
+    await acao(client, admin, pid, "terminar", esperado=409)
+    assert (await acao(client, admin, pid, "voltar-almoco"))["situacao"] == "em_andamento"
+    f = await acao(client, admin, pid, "fim-expediente")
+    assert f["situacao"] == "fora_expediente" and f["cor"] == "amarelo"
+    await acao(client, admin, pid, "voltar-almoco", esperado=409)
+    await acao(client, admin, pid, "inicio-expediente")
+    t = await acao(client, admin, pid, "terminar")
+    assert t["situacao"] == "terminado" and t["cor"] == "vermelho" and t["termino"]
+    tipos = [e["tipo"] for e in t["eventos"]]
+    assert tipos == ["pegou", "saiu_almoco", "voltou_almoco", "fim_expediente", "inicio_expediente", "terminou"]
+    assert all(e["por_nome"] == "Admin Teste" and e["em"] for e in t["eventos"])
+    assert await db.auditoria.count_documents({"acao": {"$regex": "^pesquisa_"}}) == 6
+
+    # tempo trabalhado não conta as pausas
+    base_t = datetime(2026, 12, 1, 8, 0, tzinfo=BRASILIA)
+    eventos = [(0, "pegou"), (60, "saiu_almoco"), (120, "voltou_almoco"), (180, "fim_expediente"),
+               (24 * 60, "inicio_expediente"), (24 * 60 + 30, "terminou")]
+    await db.pesquisa_dias.update_one({"_id": pid}, {"$set": {"eventos": [
+        {"tipo": tp, "em": base_t + timedelta(minutes=m), "por_id": "x", "por_nome": "x"} for m, tp in eventos]}})
+    d = (await client.get(f"/api/pesquisa/{pid}", headers=admin)).json()
+    assert d["minutos_trabalhados"] == 60 + 60 + 30
+
+    h = (await client.get(f"/api/pesquisa/historico?de={ONTEM()}&ate={ONTEM()}", headers=admin)).json()
+    assert [x["id"] for x in h["dias"]] == [pid] and h["dias"][0]["ocorrencias"] == 0
+    assert (await client.get(f"/api/pesquisa/historico?ate={ANTEONTEM()}", headers=admin)).json()["dias"] == []
+
+
+async def test_agenda_do_mes(client, admin, base):
+    p = await pegar(client, admin, merc="A")
+    a = (await client.get(f"/api/pesquisa/agenda?mes={ONTEM()[:7]}", headers=admin)).json()
+    assert [m["nome"] for m in a["mercadinhos"]] == ["Mercadinho A", "Mercadinho B", "Mercadinho P"]
+    assert a["dias"][ONTEM()]["A"] == {"id": p["id"], "situacao": "em_andamento", "cor": "amarelo", "operador_nome": "Admin Teste"}
+    assert "P" not in a["dias"][ONTEM()]  # sem registro = verde
+    assert a["meu_dia"]["id"] == p["id"] and a["admin"] is True and a["hoje"] == HOJE().isoformat()
+    assert (await client.get("/api/pesquisa/agenda?mes=xx", headers=admin)).status_code == 422
+
+
+async def test_so_administrador_libera_e_reabre(client, admin, base, criar_funcionario, db):
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
+    _, h = await criar_funcionario("operador_mercadinho", nome="Operador Um")
+    _, h2 = await criar_funcionario("operador_mercadinho", login="func.dois", nome="Operador Dois")
+    p = await pegar(client, h)
+    await acao(client, h2, p["id"], "liberar", esperado=403, motivo="faltou")
+    await acao(client, h, p["id"], "liberar", esperado=403, motivo="faltou")
+    await acao(client, admin, p["id"], "liberar", esperado=422, motivo=" ")  # motivo obrigatório
+    livre = await acao(client, admin, p["id"], "liberar", motivo="Operador faltou")
+    assert livre["situacao"] == "livre" and livre["cor"] == "verde" and livre["operador_nome"] is None
+    # o operador fica livre e outro pega o mesmo dia; o histórico continua no mesmo registro
+    assert (await client.get("/api/pesquisa/meu-dia", headers=h)).json() is None
+    p2 = await pegar(client, h2)
+    assert p2["id"] == p["id"]
+    await acao(client, admin, p["id"], "reabrir", esperado=409, motivo="x")  # não terminado
+    await acao(client, h2, p["id"], "terminar")
+    await acao(client, h2, p["id"], "reabrir", esperado=403, motivo="x")
+    r = await acao(client, admin, p["id"], "reabrir", motivo="Faltou ver a câmera 2")
+    assert r["situacao"] == "livre"
+    assert [e["tipo"] for e in r["eventos"]] == ["pegou", "liberado", "pegou", "terminou", "reaberto"]
+    assert r["eventos"][1]["motivo"] == "Operador faltou" and r["eventos"][1]["por_nome"] == "Admin Teste"
+    # consulta por operador: dias em que ele trabalhou
+    _, op1 = None, (await client.get("/api/pesquisa/historico", headers=admin)).json()
+    um = next(o for o in op1["operadores"] if o["nome"] == "Operador Um")
+    assert len((await client.get(f"/api/pesquisa/historico?operador_id={um['id']}", headers=admin)).json()["dias"]) == 1
+
+
+async def test_nova_ocorrencia_so_a_partir_do_dia_pego(client, admin, base):
+    foto = ("a.jpg", ASTRONAUTA, "image/jpeg")
+    ontem_15h = f"{ONTEM()}T15:00"
+    r = await nova_ocorrencia(client, admin, foto, data_hora=ontem_15h, esperado=409, pegar=False)
+    assert "pegue antes um dia" in r["detail"]
+    p = await pegar(client, admin)
+    # outro mercadinho ou outra data: recusa
+    r = await nova_ocorrencia(client, admin, foto, mercadinho="A", data_hora=ontem_15h, esperado=422, pegar=False)
+    assert "Mercadinho P" in r["detail"]
+    r = await nova_ocorrencia(client, admin, foto, data_hora=f"{ANTEONTEM()}T15:00", esperado=422, pegar=False)
+    assert "data da ocorrência" in r["detail"]
+    # pausado: recusa
+    await acao(client, admin, p["id"], "almoco")
+    r = await nova_ocorrencia(client, admin, foto, data_hora=ontem_15h, esperado=409, pegar=False)
+    assert "almoço" in r["detail"]
+    await acao(client, admin, p["id"], "voltar-almoco")
+    await acao(client, admin, p["id"], "fim-expediente")
+    r = await nova_ocorrencia(client, admin, foto, data_hora=ontem_15h, esperado=409, pegar=False)
+    assert "expediente" in r["detail"]
+    await acao(client, admin, p["id"], "inicio-expediente")
+    # trabalhando no dia: aceita e liga a ocorrência ao dia
+    d = await nova_ocorrencia(client, admin, foto, data_hora=ontem_15h, pegar=False)
+    assert d["ocorrencia"]["pesquisa_id"] == p["id"]
+    det = (await client.get(f"/api/pesquisa/{p['id']}", headers=admin)).json()
+    assert [o["id"] for o in det["ocorrencias"]] == [d["ocorrencia"]["id"]]
+    h = (await client.get("/api/pesquisa/historico", headers=admin)).json()
+    assert h["dias"][0]["ocorrencias"] == 1
+
+
+async def test_permissao(client, base, criar_funcionario):
+    _, h = await criar_funcionario("comprador")
+    assert (await client.get("/api/pesquisa/agenda", headers=h)).status_code == 403
+    assert (await client.post("/api/pesquisa/pegar", headers=h, json={"mercadinho_id": "P", "dia": ONTEM()})).status_code == 403

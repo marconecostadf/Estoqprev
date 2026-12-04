@@ -24,6 +24,7 @@ from ..db import get_db, marca_teste
 from ..security import exige
 from ..util import saida
 from .parametros import ler_parametros
+from .pesquisa import exige_dia_para_ocorrencia
 from .pessoas import (PessoaEdicao, _pessoa, _pessoa_saida, alterar_pessoa, apagar_midias_ocorrencia, assinaturas_do_mercadinho, fechar_orcamento,
                       guardar_assinaturas, inserir_numerado, recalcula, rotulo, saldo_pendente)
 
@@ -157,6 +158,7 @@ async def criar(mercadinho_id: str = Form(...), data_hora: str = Form(...), obse
     if not m:
         raise HTTPException(422, "Escolha o mercadinho.")
     quando = _data_hora(data_hora)
+    dia_pesquisa = await exige_dia_para_ocorrencia(usuario, m["_id"], quando)  # só a partir do dia pego no calendário
     arquivos = [a for a in arquivos if a.filename or a.size]
     if not arquivos:
         raise HTTPException(422, "Adicione pelo menos uma foto ou um vídeo.")
@@ -184,7 +186,7 @@ async def criar(mercadinho_id: str = Form(...), data_hora: str = Form(...), obse
     o = marca_teste({"_id": oid, "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "data_hora": quando,
                      "observacao": observacao.strip()[:500] or None, "situacao": "aberta", "midias": lista_midias,
                      "rostos": lista_rostos, "recusadas": [], "pessoa_id": None, "orcamento_id": None,
-                     "criado_em": datetime.now(timezone.utc), "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"]})
+                     "pesquisa_id": dia_pesquisa["_id"], "criado_em": datetime.now(timezone.utc), "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"]})
     await inserir_numerado("ocorrencias", o)
     await registrar("ocorrencia_criada", usuario, "ocorrencia", oid,
                     {"mercadinho": m["nome"], "arquivos": len(lista_midias), "rostos": len(lista_rostos)})
