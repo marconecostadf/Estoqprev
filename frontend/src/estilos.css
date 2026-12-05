@@ -489,3 +489,4 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .opcao input { width: auto; }
 .notificacoes { display: grid; gap: .4rem; }
 .saldo-nivel { display: flex; gap: .4rem; align-items: center; white-space: nowrap; }
+.aviso-rascunho { padding: .5rem .8rem; border-radius: 8px; background: #fffbeb; border: 1px solid var(--ouro); }

@@ -294,3 +294,49 @@ test('lista: filtro por situação e quanto falta pagar', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Concluídas' }))
   expect(screen.getAllByTestId('ocorrencia')).toHaveLength(2)
 })
+
+test('saiu da tela no passo 1: ao voltar, hora, observação e fotos estão como deixou; Limpar rascunho apaga', async () => {
+  const rotas = {
+    'GET /auth/eu': () => [200, U],
+    'GET /pesquisa/meu-dia': () => [200, MEU_DIA],
+    'GET /pesquisa/agenda': () => [200, { mes: '2026-12', hoje: '2026-12-04', mercadinhos: MERCS, dias: {}, meu_dia: null, admin: false }],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+  }
+  simularApi(rotas)
+  const { unmount } = renderizar('/ocorrencias?nova=1', { logadoComo: U })
+  await userEvent.type(await screen.findByLabelText('Hora do fato'), '14:20')
+  await userEvent.type(screen.getByLabelText('Observação (opcional)'), 'boné vermelho')
+  await userEvent.upload(screen.getByLabelText('Fotos e vídeos'), [new File(['x'], 'a.jpg', { type: 'image/jpeg' })])
+  expect(screen.queryByTestId('rascunho-restaurado')).toBeNull()
+  unmount() // foi para outra tela
+  renderizar('/ocorrencias', { logadoComo: U })
+  expect(await screen.findByRole('heading', { name: 'Nova ocorrência' })).toBeInTheDocument()
+  expect(await screen.findByTestId('rascunho-restaurado')).toHaveTextContent('Voltou como você deixou.')
+  expect(screen.getByLabelText('Hora do fato')).toHaveValue('14:20')
+  expect(screen.getByLabelText('Observação (opcional)')).toHaveValue('boné vermelho')
+  expect(screen.getAllByTestId('miniatura')).toHaveLength(1)
+  await userEvent.click(screen.getByRole('button', { name: 'Limpar rascunho' }))
+  expect(screen.getByLabelText('Hora do fato')).toHaveValue('')
+  expect(screen.queryAllByTestId('miniatura')).toHaveLength(0)
+})
+
+test('saiu da tela com a ocorrência em andamento: volta nela; "← Agenda e ocorrências" esquece', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /pesquisa/agenda': () => [200, { mes: '2026-12', hoje: '2026-12-04', mercadinhos: MERCS, dias: {}, meu_dia: null, admin: false }],
+    'GET /pesquisa/meu-dia': () => [200, null],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: OC, sugestoes: { r1: [] } }],
+    ...arquivosGET,
+  })
+  const { unmount } = renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  expect(await screen.findByRole('heading', { name: 'Ocorrência #7' })).toBeInTheDocument()
+  unmount()
+  const r2 = renderizar('/ocorrencias', { logadoComo: U })
+  expect(await screen.findByRole('heading', { name: 'Ocorrência #7' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '← Agenda e ocorrências' }))
+  expect(await screen.findByRole('heading', { name: 'Pesquisa nas câmeras e ocorrências' })).toBeInTheDocument()
+  r2.unmount()
+  renderizar('/ocorrencias', { logadoComo: U })
+  expect(await screen.findByRole('heading', { name: 'Pesquisa nas câmeras e ocorrências' })).toBeInTheDocument()
+})
