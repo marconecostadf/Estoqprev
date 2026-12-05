@@ -245,6 +245,10 @@ label { font-size: .95rem; }
 .orc-caixa.sobre { background: #fef3c7; }
 .orc-caixa h4 { margin: 0; }
 .orc-item { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+/* Levou sem pagar / Pagou: − qtd + fica numa linha só; a descrição quebra em quantas linhas precisar */
+.orc-item.com-qtd { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.orc-qtd, .orc-valor { display: flex; align-items: center; gap: .35rem; white-space: nowrap; }
+.orc-nome { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
 .orc-total { display: flex; justify-content: space-between; border-top: 1px solid var(--borda); padding-top: .4rem; font-size: 1.1rem; }
 .atribuir { background: #fff; border-radius: 8px; padding: .4rem .5rem; margin-top: .4rem; display: grid; gap: .3rem; }
 .pendencia { display: grid; gap: .5rem; }
