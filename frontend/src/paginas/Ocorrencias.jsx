@@ -9,6 +9,7 @@ import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { useAuth } from '../auth'
 import { dataBR, dataHora, real } from '../formatos'
+import * as rascunho from '../rascunhoOcorrencia'
 
 const toque = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
 
@@ -139,11 +140,44 @@ function SoltarVarios({ arquivos, setArquivos }) {
 
 // Passo 1: a ocorrência é do dia que o operador pegou na agenda da pesquisa (mercadinho e data já vêm do dia).
 function Passo1({ meuDia, aoCriar, aoSair }) {
+  const { usuario } = useAuth()
+  const uid = usuario?.id
   const [hora, setHora] = useState('')
   const [obs, setObs] = useState('')
   const [arquivos, setArquivos] = useState([])
   const [enviando, setEnviando] = useState(false)
   const [erro, setErro] = useState('')
+  const [pronto, setPronto] = useState(false) // só grava o rascunho depois de ler o que estava guardado
+  const [deOutroDia, setDeOutroDia] = useState(null)
+  const [restaurado, setRestaurado] = useState(false)
+
+  // volta como estava: hora, observação e arquivos escolhidos antes de sair da tela
+  useEffect(() => {
+    let vivo = true
+    const t = rascunho.lerTexto(uid)
+    rascunho.lerArquivos(uid).then((lista) => {
+      if (!vivo) return
+      if (t) {
+        setHora(t.hora || ''); setObs(t.obs || '')
+        if (meuDia && t.dia && (t.dia !== meuDia.dia || t.mercadinho_id !== meuDia.mercadinho_id)) setDeOutroDia(t)
+      }
+      if (lista.length) setArquivos(lista.map((a) => ({ arquivo: a, url: a.type?.startsWith('image/') ? URL.createObjectURL(a) : null })))
+      if ((t && (t.hora || t.obs)) || lista.length) setRestaurado(true)
+      setPronto(true)
+    })
+    return () => { vivo = false }
+  }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!pronto || !meuDia) return
+    rascunho.gravarTexto(uid, { hora, obs, dia: meuDia.dia, mercadinho_id: meuDia.mercadinho_id, mercadinho_nome: meuDia.mercadinho_nome })
+  }, [pronto, uid, hora, obs, meuDia])
+  useEffect(() => {
+    if (pronto) rascunho.gravarArquivos(uid, arquivos.map((a) => a.arquivo))
+  }, [pronto, uid, arquivos])
+  async function limpar() {
+    await rascunho.limparRascunho(uid)
+    setHora(''); setObs(''); setArquivos([]); setDeOutroDia(null); setRestaurado(false)
+  }
 
   if (!meuDia || meuDia.situacao !== 'em_andamento') {
     const msg = !meuDia ? 'Para registrar uma ocorrência, pegue antes um dia na agenda da pesquisa.'
@@ -167,12 +201,21 @@ function Passo1({ meuDia, aoCriar, aoSair }) {
     arquivos.forEach((a) => fd.append('arquivos', a.arquivo))
     setEnviando(true)
     try {
-      aoCriar(await api('/ocorrencias', { metodo: 'POST', formulario: fd }))
+      const r = await api('/ocorrencias', { metodo: 'POST', formulario: fd })
+      setPronto(false)
+      await rascunho.limparRascunho(uid)
+      aoCriar(r)
     } catch (err) { setErro(err.message) } finally { setEnviando(false) }
   }
   return (
     <form className="cartao formulario largo" onSubmit={avancar} aria-label="O que aconteceu">
       <p data-testid="dia-da-ocorrencia"><strong>{meuDia.mercadinho_nome}</strong> · dia <strong>{dataBR(meuDia.dia)}</strong> <span className="sutil">(o dia que você pegou na agenda)</span></p>
+      {restaurado && (
+        <p className="aviso-rascunho" data-testid="rascunho-restaurado">
+          Voltou como você deixou.{deOutroDia ? <strong> Atenção: este rascunho foi começado em {deOutroDia.mercadinho_nome} no dia {dataBR(deOutroDia.dia)}.</strong> : null}{' '}
+          <button type="button" className="link" onClick={limpar}>Limpar rascunho</button>
+        </p>
+      )}
       <div className="linha-campos">
         <label>Hora do fato
           <input type="time" value={hora} onChange={(e) => setHora(e.target.value)} required />
@@ -471,6 +514,8 @@ function Concluida({ d, setD, novaOcorrencia }) {
 }
 
 function Assistente({ id, meuDia, aoTrocarId, aoSair }) {
+  const { usuario } = useAuth()
+  const uid = usuario?.id
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
@@ -479,9 +524,16 @@ function Assistente({ id, meuDia, aoTrocarId, aoSair }) {
 
   useEffect(() => {
     setErro(''); setOk('')
-    if (!id) { setD(null); return }
-    api(`/ocorrencias/${id}`).then(setD).catch((e) => setErro(e.message))
-  }, [id])
+    if (!id) { setD(null); rascunho.marcarOnde(uid, 'nova'); return }
+    api(`/ocorrencias/${id}`).then(setD).catch((e) => { rascunho.esquecerOnde(uid); setErro(e.message) })
+  }, [id, uid])
+  // em andamento: ao voltar para Ocorrências, abre nela de novo; concluída: o registro acabou
+  const situacao = d?.ocorrencia?.situacao
+  useEffect(() => {
+    if (!id || !situacao) return
+    if (situacao === 'aberta') rascunho.marcarOnde(uid, 'id', id)
+    else rascunho.esquecerOnde(uid)
+  }, [id, situacao, uid])
 
   const acao = useCallback(async (caminho, corpo) => {
     setErro(''); setOcupado(true)
@@ -495,7 +547,7 @@ function Assistente({ id, meuDia, aoTrocarId, aoSair }) {
   }
   async function confirmarDescarte() {
     setErro('')
-    try { await api(`/ocorrencias/${d.ocorrencia.id}`, { metodo: 'DELETE' }); aoSair() } catch (e) { setErro(e.message) }
+    try { await api(`/ocorrencias/${d.ocorrencia.id}`, { metodo: 'DELETE' }); rascunho.esquecerOnde(uid); aoSair() } catch (e) { setErro(e.message) }
   }
 
   const o = d?.ocorrencia
@@ -548,6 +600,8 @@ function Pagamento({ o }) {
 export default function Ocorrencias() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
+  const { usuario } = useAuth()
+  const uid = usuario?.id
   const [dados, setDados] = useState(null)
   const [meuDia, setMeuDia] = useState(undefined)
   const [merc, setMerc] = useState('')
@@ -555,6 +609,11 @@ export default function Ocorrencias() {
   const [erro, setErro] = useState('')
   const id = params.get('id')
   const nova = params.get('nova') === '1'
+  // saiu da tela no meio do registro: volta para onde estava
+  const [voltando] = useState(() => (!id && !nova ? rascunho.ondeEstava(uid) : null))
+  useEffect(() => {
+    if (voltando) setParams(voltando.onde === 'id' && voltando.id ? { id: voltando.id } : { nova: '1' }, { replace: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (id || nova) return
@@ -573,7 +632,7 @@ export default function Ocorrencias() {
       <section>
         <Assistente id={id} meuDia={meuDia}
           aoTrocarId={(novoId) => setParams(novoId ? { id: novoId } : { nova: '1' }, { replace: !!novoId })}
-          aoSair={() => { setDados(null); navigate('/ocorrencias') }} />
+          aoSair={() => { rascunho.esquecerOnde(uid); setDados(null); navigate('/ocorrencias') }} />
       </section>
     )
   }
