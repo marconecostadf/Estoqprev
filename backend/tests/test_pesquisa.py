@@ -192,3 +192,48 @@ async def test_permissao(client, base, criar_funcionario):
     _, h = await criar_funcionario("comprador")
     assert (await client.get("/api/pesquisa/agenda", headers=h)).status_code == 403
     assert (await client.post("/api/pesquisa/pegar", headers=h, json={"mercadinho_id": "P", "dia": ONTEM()})).status_code == 403
+
+
+async def test_nao_houve_quebra(client, admin, base, criar_funcionario, db):
+    """05/12/2026: botão azul "Não houve quebra" no dia verde e ao lado de "Terminei o dia"; fica no histórico."""
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
+    _, h = await criar_funcionario("operador_mercadinho", nome="Operador Um")
+    # direto no dia verde, sem pegar
+    r = await client.post("/api/pesquisa/sem-quebra", headers=h, json={"mercadinho_id": "P", "dia": HOJE().isoformat()})
+    assert r.status_code == 422
+    r = await client.post("/api/pesquisa/sem-quebra", headers=h, json={"mercadinho_id": "P", "dia": ANTEONTEM()})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["situacao"] == "sem_quebra" and d["cor"] == "azul" and d["operador_nome"] == "Operador Um" and d["is_test"] is True
+    assert [(e["tipo"], e["nome"], e["por_nome"]) for e in d["eventos"]] == [("sem_quebra", "Não houve quebra", "Operador Um")]
+    assert await db.auditoria.find_one({"acao": "pesquisa_sem_quebra"})
+    assert (await client.get("/api/pesquisa/meu-dia", headers=h)).json() is None  # não segura o dia
+    ag = (await client.get(f"/api/pesquisa/agenda?mes={ANTEONTEM()[:7]}", headers=h)).json()
+    assert ag["dias"][ANTEONTEM()]["P"]["cor"] == "azul"
+    # já marcado: ninguém pega nem marca de novo
+    r = await pegar(client, admin, dia=ANTEONTEM(), esperado=409)
+    assert "sem quebra" in r["detail"]
+    r = await client.post("/api/pesquisa/sem-quebra", headers=admin, json={"mercadinho_id": "P", "dia": ANTEONTEM()})
+    assert r.status_code == 409
+    # o administrador reabre (dia verde) e o histórico continua
+    rr = await acao(client, admin, d["id"], "reabrir", motivo="Rever câmera 1")
+    assert rr["situacao"] == "livre" and [e["tipo"] for e in rr["eventos"]] == ["sem_quebra", "reaberto"]
+    # ao lado de "Terminei o dia": termina o dia pego como sem quebra
+    p = await pegar(client, h)
+    await acao(client, h, p["id"], "almoco")
+    await acao(client, h, p["id"], "sem-quebra", esperado=409)  # pausado
+    await acao(client, h, p["id"], "voltar-almoco")
+    t = await acao(client, h, p["id"], "sem-quebra")
+    assert t["situacao"] == "sem_quebra" and t["cor"] == "azul" and t["termino"]
+    assert [e["tipo"] for e in t["eventos"]] == ["pegou", "saiu_almoco", "voltou_almoco", "sem_quebra"]
+    assert (await client.get("/api/pesquisa/meu-dia", headers=h)).json() is None
+    hist = (await client.get("/api/pesquisa/historico", headers=admin)).json()["dias"]
+    assert {x["situacao"] for x in hist} == {"sem_quebra", "livre"}
+
+
+async def test_nao_houve_quebra_recusa_com_ocorrencia(client, admin, base):
+    p = await pegar(client, admin)
+    await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"), data_hora=f"{ONTEM()}T15:00", pegar=False)
+    r = await acao(client, admin, p["id"], "sem-quebra", esperado=409)
+    assert "houve quebra" in r["detail"]
+    await acao(client, admin, p["id"], "terminar")

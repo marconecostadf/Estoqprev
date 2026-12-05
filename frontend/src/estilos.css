@@ -384,7 +384,7 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .meu-dia.almoco, .meu-dia.fora_expediente { border-left-color: #9ca3af; }
 .legenda-agenda { display: flex; gap: 1rem; flex-wrap: wrap; }
 .bolinha { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; vertical-align: -1px; }
-.bolinha.verde { background: #22c55e; } .bolinha.amarelo { background: #eab308; } .bolinha.vermelho { background: #ef4444; }
+.bolinha.verde { background: #22c55e; } .bolinha.amarelo { background: #eab308; } .bolinha.vermelho { background: #ef4444; } .bolinha.azul { background: #2563eb; }
 .mes-agenda { justify-content: center; gap: 1rem; }
 .mes-agenda h3 { margin: 0; min-width: 11rem; text-align: center; }
 .agenda { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
@@ -401,6 +401,11 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .chip-merc.verde { background: #22c55e; color: #fff; }
 .chip-merc.amarelo { background: #facc15; color: #422006; }
 .chip-merc.vermelho { background: #ef4444; color: #fff; }
+.chip-merc.azul { background: #2563eb; color: #fff; }
+/* não houve quebra (05/12/2026): botão e etiqueta azuis */
+button.azul { background: #2563eb; color: #fff; }
+button.azul:hover { background: #1d4ed8; }
+.etiqueta.azul { background: #dbeafe; color: #1e40af; }
 .detalhe-dia .eventos { margin: .5rem 0; padding-left: 1.2rem; display: grid; gap: .2rem; }
 .confirmar-pegar { border-left: 6px solid #22c55e; }
 /* janela sobreposta logo abaixo do nome tocado (confirmar que pegou o dia da pesquisa) */

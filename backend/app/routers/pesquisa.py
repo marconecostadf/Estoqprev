@@ -4,7 +4,8 @@ Antes de registrar uma ocorrência, o operador pega um dia (que já passou) de u
 daquele dia. Cada mercadinho em cada dia tem uma cor:
   - verde: livre, ninguém pegou;
   - amarelo: um operador está pesquisando (inclui as pausas de almoço e de fim do expediente, o dia continua dele);
-  - vermelho: terminado.
+  - vermelho: terminado;
+  - azul: não houve quebra (05/12/2026), marcado direto no dia verde ou no lugar de "Terminei o dia".
 Regras do Marcone:
   - só dias que já passaram (nem hoje, nem futuro);
   - um operador por mercadinho e dia; o operador com um dia em aberto não pega outro até terminar;
@@ -35,11 +36,12 @@ ABERTAS = ("em_andamento", "almoco", "fora_expediente")  # o dia está com o ope
 NOMES_EVENTO = {
     "pegou": "Pegou o dia", "saiu_almoco": "Saiu para o almoço", "voltou_almoco": "Voltou do almoço",
     "fim_expediente": "Fim do expediente", "inicio_expediente": "Início do expediente", "terminou": "Terminou",
-    "liberado": "Dia liberado pelo administrador", "reaberto": "Dia reaberto pelo administrador",
+    "sem_quebra": "Não houve quebra", "liberado": "Dia liberado pelo administrador", "reaberto": "Dia reaberto pelo administrador",
 }
 # o que conta como trabalho: do início (pegou/voltou/início do expediente) até a próxima pausa ou fim
 INICIA = {"pegou", "voltou_almoco", "inicio_expediente"}
-PARA = {"saiu_almoco", "fim_expediente", "terminou", "liberado"}
+PARA = {"saiu_almoco", "fim_expediente", "terminou", "sem_quebra", "liberado"}
+FECHADAS = ("terminado", "sem_quebra")  # dia pronto: vermelho (terminado) ou azul (não houve quebra)
 
 
 class Pegar(BaseModel):
@@ -104,7 +106,9 @@ def _saida(p: dict) -> dict:
 
 
 def cor(situacao: str) -> str:
-    return "amarelo" if situacao in ABERTAS else "vermelho" if situacao == "terminado" else "verde"
+    if situacao in ABERTAS:
+        return "amarelo"
+    return {"terminado": "vermelho", "sem_quebra": "azul"}.get(situacao, "verde")
 
 
 async def dia_do_operador(usuario_id: str) -> dict | None:
@@ -142,7 +146,7 @@ async def _mudar(p: dict, usuario: dict, de: tuple[str, ...], para: str, tipo: s
         raise HTTPException(409, erro)
     ev = _evento(tipo, usuario)
     mud: dict = {"$set": {"situacao": para}, "$push": {"eventos": ev}}
-    if para == "terminado":
+    if para in FECHADAS:
         mud["$set"]["termino"] = ev["em"]
         mud["$unset"] = {"aberto_por": ""}
     r = await get_db().pesquisa_dias.find_one_and_update(
@@ -179,21 +183,33 @@ async def meu_dia(usuario: dict = Depends(pode)):
     return _saida(p) if p else None
 
 
-@router.post("/pegar", status_code=201)
-async def pegar(dados: Pegar, usuario: dict = Depends(pode)):
-    db = get_db()
+async def _dia_e_mercadinho(dados: Pegar) -> tuple[str, dict]:
     d = _dia(dados.dia)
     if d >= hoje():
         raise HTTPException(422, "Só dá para pegar dias que já passaram.")
-    m = await db.mercadinhos.find_one({"_id": dados.mercadinho_id, "ativo": True})
+    m = await get_db().mercadinhos.find_one({"_id": dados.mercadinho_id, "ativo": True})
     if not m:
         raise HTTPException(422, "Escolha o mercadinho.")
+    return d.isoformat(), m
+
+
+def _ja_ocupado(outro: dict, dia: str, m: dict) -> HTTPException:
+    if outro.get("situacao") == "terminado":
+        return HTTPException(409, f"O dia {_br(dia)} do {m['nome']} já foi terminado por {outro.get('operador_nome')}.")
+    if outro.get("situacao") == "sem_quebra":
+        return HTTPException(409, f"O dia {_br(dia)} do {m['nome']} já foi marcado sem quebra por {outro.get('operador_nome')}.")
+    return HTTPException(409, f"O dia {_br(dia)} do {m['nome']} já está com {outro.get('operador_nome', 'outro operador')}.")
+
+
+@router.post("/pegar", status_code=201)
+async def pegar(dados: Pegar, usuario: dict = Depends(pode)):
+    db = get_db()
+    dia, m = await _dia_e_mercadinho(dados)
     atual = await dia_do_operador(usuario["_id"])
     if atual:
         raise HTTPException(409, f"Você já está com o dia {_br(atual['dia'])} do {atual['mercadinho_nome']}. Termine esse antes de pegar outro.")
     ev = _evento("pegou", usuario)
     novo = {"situacao": "em_andamento", "aberto_por": usuario["_id"], "operador_id": usuario["_id"], "operador_nome": usuario["nome"], "inicio": ev["em"], "termino": None}
-    dia = d.isoformat()
     # dia cancelado ou reaberto pelo administrador volta a ser pego no mesmo registro (as ocorrências continuam ligadas a ele)
     try:
         p = await db.pesquisa_dias.find_one_and_update({"mercadinho_id": m["_id"], "dia": dia, "situacao": "livre"},
@@ -209,10 +225,29 @@ async def pegar(dados: Pegar, usuario: dict = Depends(pode)):
             if await dia_do_operador(usuario["_id"]):
                 raise HTTPException(409, "Você já está com outro dia. Termine esse antes de pegar outro.")
             outro = await db.pesquisa_dias.find_one({"mercadinho_id": m["_id"], "dia": dia}) or {}
-            if outro.get("situacao") == "terminado":
-                raise HTTPException(409, f"O dia {_br(dia)} do {m['nome']} já foi terminado por {outro.get('operador_nome')}.")
-            raise HTTPException(409, f"O dia {_br(dia)} do {m['nome']} já está com {outro.get('operador_nome', 'outro operador')}.")
+            raise _ja_ocupado(outro, dia, m)
     await registrar("pesquisa_pegou", usuario, "pesquisa_dia", p["_id"], {"mercadinho": m["nome"], "dia": dia})
+    return _saida(p)
+
+
+@router.post("/sem-quebra", status_code=201)
+async def sem_quebra_direto(dados: Pegar, usuario: dict = Depends(pode)):
+    """Dia verde (05/12/2026): o operador marca direto que não houve quebra, sem pegar o dia. O dia fica azul."""
+    db = get_db()
+    dia, m = await _dia_e_mercadinho(dados)
+    ev = _evento("sem_quebra", usuario)
+    novo = {"situacao": "sem_quebra", "operador_id": usuario["_id"], "operador_nome": usuario["nome"], "inicio": ev["em"], "termino": ev["em"]}
+    p = await db.pesquisa_dias.find_one_and_update({"mercadinho_id": m["_id"], "dia": dia, "situacao": "livre"},
+                                                   {"$set": novo, "$push": {"eventos": ev}}, return_document=True)
+    if not p:
+        p = marca_teste({"_id": str(uuid.uuid4()), "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "dia": dia,
+                         **novo, "eventos": [ev], "criado_em": ev["em"]})
+        try:
+            await db.pesquisa_dias.insert_one(p)
+        except DuplicateKeyError:
+            outro = await db.pesquisa_dias.find_one({"mercadinho_id": m["_id"], "dia": dia}) or {}
+            raise _ja_ocupado(outro, dia, m)
+    await registrar("pesquisa_sem_quebra", usuario, "pesquisa_dia", p["_id"], {"mercadinho": m["nome"], "dia": dia})
     return _saida(p)
 
 
@@ -246,6 +281,17 @@ async def terminar(pid: str, usuario: dict = Depends(pode)):
     p = await _do_operador(pid, usuario)
     return await _mudar(p, usuario, ("em_andamento",), "terminado", "terminou",
                         "Para terminar, o dia tem que estar em andamento (volte da pausa antes).")
+
+
+@router.post("/{pid}/sem-quebra")
+async def sem_quebra(pid: str, usuario: dict = Depends(pode)):
+    """No lugar de "Terminei o dia" (05/12/2026): o operador termina o dia dizendo que não houve quebra. Fica azul.
+    Se já registrou ocorrência neste dia, houve quebra: tem que usar "Terminei o dia"."""
+    p = await _do_operador(pid, usuario)
+    if await get_db().ocorrencias.count_documents({"pesquisa_id": pid}, limit=1):
+        raise HTTPException(409, "Você registrou ocorrência neste dia, então houve quebra. Use \"Terminei o dia\".")
+    return await _mudar(p, usuario, ("em_andamento",), "sem_quebra", "sem_quebra",
+                        "Para marcar que não houve quebra, o dia tem que estar em andamento (volte da pausa antes).")
 
 
 async def _admin_libera(pid: str, dados: Motivo, usuario: dict, de: tuple[str, ...], tipo: str, erro: str) -> dict:
@@ -302,8 +348,8 @@ async def cancelar(pid: str, dados: Motivo | None = None, usuario: dict = Depend
 
 @router.post("/{pid}/reabrir")
 async def reabrir(pid: str, dados: Motivo, usuario: dict = Depends(pode)):
-    """Administrador reabre um dia terminado. O dia volta a ficar verde para alguém pegar."""
-    return await _admin_libera(pid, dados, usuario, ("terminado",), "reaberto", "Só um dia terminado pode ser reaberto.")
+    """Administrador reabre um dia terminado ou sem quebra. O dia volta a ficar verde para alguém pegar."""
+    return await _admin_libera(pid, dados, usuario, FECHADAS, "reaberto", "Só um dia terminado ou sem quebra pode ser reaberto.")
 
 
 @router.get("/historico")
