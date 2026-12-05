@@ -242,3 +242,26 @@ async def test_lista_de_pessoas_com_saldo(client, admin, base, asaas_simulado):
     await orcamento_fechado(client, admin, p["id"], [{"produto_codigo": "2001", "quantidade": 2}])
     d = (await client.get("/api/pessoas?busca=b-203", headers=admin)).json()
     assert [(x["nome"], x["saldo_pendente"]) for x in d["pessoas"]] == [("Carlos", 11.0)]
+
+
+async def test_produtos_do_orcamento_vem_do_estoque_central(client, admin, base, db):
+    """05/12/2026: a lista do orçamento (e da ocorrência) traz os produtos do Estoque central, com o nome de lá;
+    preço do planograma do mercadinho e, se faltar, o do central. Sem preço nenhum aparece, mas não lança."""
+    await db.produtos_central.insert_many([
+        {"_id": "c1", "produto_codigo": "1001", "nome": "TESTE Coca Lata 350", "preco_venda": 7.0, "ativo": True, "is_test": True},
+        {"_id": "c3", "produto_codigo": "3001", "nome": "TESTE Chocolate", "preco_venda": 4.0, "ativo": True, "is_test": True},
+        {"_id": "c4", "produto_codigo": "4001", "nome": "TESTE Sem preço", "ativo": True, "is_test": True},
+        {"_id": "c5", "produto_codigo": "5001", "nome": "TESTE Excluído", "preco_venda": 1.0, "ativo": False, "is_test": True}])
+    p = await nova_pessoa(client, admin, nome="Carlos")
+    o = (await client.get(f"/api/pessoas/{p['id']}/orcamento", headers=admin)).json()
+    prods = {x["produto_codigo"]: x for x in (await client.get(f"/api/orcamentos/{o['id']}/produtos", headers=admin)).json()}
+    assert set(prods) == {"1001", "2001", "3001", "4001"}
+    assert (prods["1001"]["produto_nome"], prods["1001"]["preco_venda"]) == ("TESTE Coca Lata 350", 6.0)  # preço do mercadinho
+    assert (prods["3001"]["preco_venda"], prods["3001"]["preco_cobrado"]) == (4.0, 4.4)  # preço do central
+    assert prods["4001"]["preco_venda"] is None
+    busca = (await client.get(f"/api/orcamentos/{o['id']}/produtos?busca=choco", headers=admin)).json()
+    assert [x["produto_codigo"] for x in busca] == ["3001"]
+    r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=admin, json={"itens": [{"produto_codigo": "3001", "quantidade": 2}]})
+    assert r.status_code == 200 and r.json()["itens"][0]["produto_nome"] == "TESTE Chocolate" and r.json()["total"] == 8.8
+    r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=admin, json={"itens": [{"produto_codigo": "4001", "quantidade": 1}]})
+    assert r.status_code == 422 and "não tem preço" in r.json()["detail"]

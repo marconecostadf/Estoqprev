@@ -8,6 +8,7 @@ export const TELAS = [
   { caminho: '/levantamento-quebras', nome: 'Levantamento de quebras', permissao: 'acerto_estoque' },
   { caminho: '/critica-perdas', nome: 'Crítica de perdas', permissao: 'critica_perdas' },
   { caminho: '/ocorrencias', nome: 'Ocorrências', permissao: 'ocorrencias' },
+  { caminho: '/base-perdas', nome: 'Base de perdas', permissao: 'base_perdas' },
   { caminho: '/pessoas', nome: 'Pessoas e orçamento', permissao: ['pessoas', 'cobranca', 'ocorrencias'] },
   { caminho: '/sindicos', nome: 'Síndicos', permissao: 'sindicos' },
   { caminho: '/cobranca', nome: 'Cobrança', permissao: 'cobranca' },
@@ -26,7 +27,7 @@ export const TELAS = [
 export const GRUPOS_PADRAO = [
   { nome: 'Compras', caminhos: ['/lista-compra', '/compras', '/separacao', '/recebimento'] },
   { nome: 'Estoque', caminhos: ['/estoque-central', '/validade', '/levantamento-quebras', '/critica-perdas', '/planograma'] },
-  { nome: 'Prevenção de perdas', caminhos: ['/ocorrencias', '/pessoas', '/sindicos', '/cobranca'] },
+  { nome: 'Prevenção de perdas', caminhos: ['/ocorrencias', '/base-perdas', '/pessoas', '/sindicos', '/cobranca'] },
   { nome: 'Cadastros e configurações', caminhos: ['/mercadinhos', '/funcionarios', '/aprovacao-acesso', '/perfis', '/parametros', '/ordem-menu', '/auditoria'] },
 ]
 

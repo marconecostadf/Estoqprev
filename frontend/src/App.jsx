@@ -24,6 +24,7 @@ import Pessoas from './paginas/Pessoas'
 import Cobranca from './paginas/Cobranca'
 import Ocorrencias from './paginas/Ocorrencias'
 import Sindicos from './paginas/Sindicos'
+import BasePerdas from './paginas/BasePerdas'
 import OrdemMenu from './paginas/OrdemMenu'
 
 export default function App() {
@@ -50,6 +51,7 @@ export default function App() {
         <Route path="/acerto-estoque" element={<Navigate to="/levantamento-quebras" replace />} />
         <Route path="/critica-perdas" element={<Protegida permissao="critica_perdas"><CriticaPerdas /></Protegida>} />
         <Route path="/ocorrencias" element={<Protegida permissao="ocorrencias"><Ocorrencias /></Protegida>} />
+        <Route path="/base-perdas" element={<Protegida permissao="base_perdas"><BasePerdas /></Protegida>} />
         <Route path="/sindicos" element={<Protegida permissao="sindicos"><Sindicos /></Protegida>} />
         <Route path="/pessoas" element={<Protegida permissao={['pessoas', 'cobranca', 'ocorrencias']}><Pessoas /></Protegida>} />
         <Route path="/cobranca" element={<Protegida permissao="cobranca"><Cobranca /></Protegida>} />

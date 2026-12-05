@@ -12,6 +12,7 @@ import { real } from '../formatos'
 // rascunho e só valem ao tocar "Salvar alterações" (com motivo opcional), entrando no histórico do orçamento.
 // Na ocorrência, `aoFechar` troca o "Fechar orçamento" por "Concluir ocorrência".
 
+const LIMITE = 100 // a lista do Estoque central é grande: mostra os 100 primeiros e a busca filtra o resto
 const pago = (i) => i.tipo === 'pago'
 const chave = (i) => `${i.tipo || 'retirado'}:${i.produto_codigo}`
 const unit = (i) => (pago(i) ? (i.preco_venda || 0) : (i.preco_cobrado ?? i.preco_venda ?? 0))
@@ -69,8 +70,10 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
   const pagos = manuais.filter(pago)
   const filtrados = useMemo(() => {
     const t = busca.trim().toLowerCase()
-    return t ? produtos.filter((p) => p.produto_nome.toLowerCase().includes(t) || p.produto_codigo === t) : produtos
+    return t ? produtos.filter((p) => (p.produto_nome || '').toLowerCase().includes(t) || p.produto_codigo.includes(t)) : produtos
   }, [busca, produtos])
+  const mostrados = filtrados.slice(0, LIMITE)
+  const comPreco = useMemo(() => produtos.filter((p) => p.preco_venda != null), [produtos])
 
   const valorRetirado = sub(daConferencia) + sub(retirados)
   const valorAbatido = sub(pagos)
@@ -117,21 +120,27 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
   return (
     <div className="orcamento">
       <div className="orc-produtos">
-        <label htmlFor={`busca-orc-${o.id}`}>Produtos do mercadinho</label>
-        <input id={`busca-orc-${o.id}`} placeholder="Buscar produto" value={busca} onChange={(e) => setBusca(e.target.value)} />
+        <label htmlFor={`busca-orc-${o.id}`}>Produtos do Estoque central</label>
+        <input id={`busca-orc-${o.id}`} placeholder="Buscar pelo nome ou código" value={busca} onChange={(e) => setBusca(e.target.value)} />
         <p className="sutil so-pc">Arraste o produto para a caixa "Levou sem pagar", ou toque em +.</p>
         <p className="sutil">Toque <strong>+</strong> no que a pessoa levou sem pagar.</p>
         <ul className="orc-lista">
-          {filtrados.map((p) => (
-            <li key={p.produto_codigo} draggable data-testid="produto-orcamento"
-              onDragStart={(e) => { e.dataTransfer.setData('text/plain', p.produto_codigo); e.dataTransfer.effectAllowed = 'copy' }}>
-              <span><strong>{p.produto_nome}</strong> <span className="sutil">{real(p.preco_cobrado ?? p.preco_venda)}</span></span>
-              <span className="acoes">
-                <button type="button" className="pequeno" aria-label={`Adicionar ${p.produto_nome}`} onClick={() => somar(p.produto_codigo, 1)}>+</button>
-              </span>
-            </li>
-          ))}
-          {produtos.length === 0 && <li className="sutil">Importe a tabela de preços deste mercadinho para ver os produtos.</li>}
+          {mostrados.map((p) => {
+            const semPreco = p.preco_venda == null
+            return (
+              <li key={p.produto_codigo} draggable={!semPreco} data-testid="produto-orcamento"
+                onDragStart={semPreco ? undefined : (e) => { e.dataTransfer.setData('text/plain', p.produto_codigo); e.dataTransfer.effectAllowed = 'copy' }}>
+                <span><strong>{p.produto_nome}</strong> <span className="sutil">{semPreco ? 'sem preço' : real(p.preco_cobrado ?? p.preco_venda)}</span></span>
+                <span className="acoes">
+                  <button type="button" className="pequeno" disabled={semPreco} title={semPreco ? 'Sem preço no planograma do mercadinho nem no Estoque central' : undefined}
+                    aria-label={`Adicionar ${p.produto_nome}`} onClick={() => somar(p.produto_codigo, 1)}>+</button>
+                </span>
+              </li>
+            )
+          })}
+          {filtrados.length > LIMITE && <li className="sutil">Mostrando {LIMITE} de {filtrados.length}. Digite na busca para achar o produto.</li>}
+          {produtos.length > 0 && filtrados.length === 0 && <li className="sutil">Nenhum produto com “{busca.trim()}”.</li>}
+          {produtos.length === 0 && <li className="sutil">O Estoque central ainda não tem produtos. Envie os planogramas dos mercadinhos.</li>}
         </ul>
       </div>
       <div className="orc-caixas">
@@ -142,7 +151,7 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
           <div className="acoes escolher-pago">
             <select aria-label="Produto pago no caixa" value={escolhaPago} onChange={(e) => setEscolhaPago(e.target.value)}>
               <option value="">Escolha o produto pago…</option>
-              {produtos.map((p) => <option key={p.produto_codigo} value={p.produto_codigo}>{p.produto_nome} · {real(p.preco_venda)}</option>)}
+              {comPreco.map((p) => <option key={p.produto_codigo} value={p.produto_codigo}>{p.produto_nome} · {real(p.preco_venda)}</option>)}
             </select>
             <button type="button" className="pequeno" disabled={!escolhaPago} onClick={() => { somar(escolhaPago, 1, 'pago'); setEscolhaPago('') }}>Lançar pago</button>
           </div>

@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .db import conectar, desconectar
 from .avisos import rotina_avisos
-from .routers import acertos, niveis_central, push, auditoria, auth, central, cobranca, compras, critica, dashboard, lista_compra, funcionarios, menu, mercadinhos, ocorrencias, parametros, perfis, pesquisa, pessoas, planograma, separacao, sindicos, validade
+from .routers import acertos, niveis_central, push, auditoria, auth, central, cobranca, compras, critica, dashboard, lista_compra, funcionarios, menu, mercadinhos, ocorrencias, parametros, perdas, perfis, pesquisa, pessoas, planograma, separacao, sindicos, validade
 from .seed import garantir_dados_iniciais
 
 
@@ -33,7 +33,7 @@ def criar_app(com_lifespan: bool = True) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria, central, lista_compra, dashboard, compras, separacao, validade, critica, pessoas, ocorrencias, pesquisa, cobranca, planograma, acertos, sindicos, menu, niveis_central, push):
+    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria, central, lista_compra, dashboard, compras, separacao, validade, critica, pessoas, ocorrencias, perdas, pesquisa, cobranca, planograma, acertos, sindicos, menu, niveis_central, push):
         app.include_router(r.router, prefix="/api")
 
     app.add_api_websocket_route("/api/ws/compras", compras.tempo_real)
