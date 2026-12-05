@@ -399,6 +399,13 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .chip-merc.vermelho { background: #ef4444; color: #fff; }
 .detalhe-dia .eventos { margin: .5rem 0; padding-left: 1.2rem; display: grid; gap: .2rem; }
 .confirmar-pegar { border-left: 6px solid #22c55e; }
+/* janela sobreposta logo abaixo do nome tocado (confirmar que pegou o dia da pesquisa) */
+.janela-fundo { position: fixed; inset: 0; background: transparent; z-index: 999; }
+.janela { position: absolute; top: 30%; left: 50%; z-index: 1000; background: #fff; border-radius: 12px; padding: 1rem; width: min(340px, calc(100vw - 16px));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28); border: 1px solid #e5e7eb; }
+.janela h3 { margin: 0 0 .4rem; font-size: 1rem; }
+.janela .janela-alvo { font-size: 1.05rem; margin: .2rem 0 .4rem; }
+.janela .acoes { margin-top: .8rem; }
 .clicavel { cursor: pointer; }
 .clicavel:hover { background: #f9fafb; }
 @media (max-width: 640px) {
