@@ -64,3 +64,54 @@ async def test_permissao(client, admin, base, criar_funcionario, db):
     assert (await client.get("/api/perdas", headers=h)).status_code == 403
     await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["base_perdas"]}})
     assert (await client.get("/api/perdas", headers=h)).status_code == 200
+
+
+async def test_pagar_produto_da_lista_total_ou_parcial(client, admin, base, db):
+    """05/12/2026: na ocorrência, cada produto da lista pode ser marcado como pago (total ou parcial) e abate do total."""
+    oid, orc, o = await ocorrencia_concluida(client, admin, [{"produto_codigo": "2001", "quantidade": 3},
+                                                             {"produto_codigo": "1001", "quantidade": 1}])
+    total = o["total"]  # 3 x 5,50 + 1 x 6,60 = 23,10 (10% de acréscimo)
+    assert total == 23.1
+    url = f"/api/cobranca/orcamentos/{orc}/itens/pagamento"
+    # parcial: 1 de 3 pipocas
+    r = await client.post(url, headers=admin, json={"produto_codigo": "2001", "quantidade": 1, "forma": "pix"})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    pip = next(i for i in d["itens"] if i["produto_codigo"] == "2001")
+    assert pip["quantidade_paga"] == 1 and d["pago"] == 5.5 and d["saldo"] == 17.6 and d["situacao"] == "pendente"
+    # não passa do que falta
+    r = await client.post(url, headers=admin, json={"produto_codigo": "2001", "quantidade": 3})
+    assert r.status_code == 422 and "Falta pagar só 2" in r.json()["detail"]
+    assert (await client.post(url, headers=admin, json={"produto_codigo": "9999", "quantidade": 1})).status_code == 404
+    # ainda na base de perdas (parcial não tira nada)
+    assert (await perdas(client, admin))["totais"]["base"]["unidades"] == 4
+    # o pagamento aparece na Cobrança com o produto
+    pags = (await client.get(f"/api/cobranca/orcamentos/{orc}", headers=admin)).json()["pagamentos"]
+    assert pags[0]["observacao"] == "1x TESTE Pipoca Bacon" and pags[0]["forma"] == "pix"
+    # alterar o orçamento mantém as unidades já pagas
+    r = await client.put(f"/api/orcamentos/{orc}/itens", headers=admin,
+                         json={"itens": [{"produto_codigo": "2001", "quantidade": 3}, {"produto_codigo": "1001", "quantidade": 2}]})
+    assert r.status_code == 200, r.text
+    assert next(i for i in r.json()["itens"] if i["produto_codigo"] == "2001")["quantidade_paga"] == 1
+    # total do resto: quita e sai da base
+    await client.post(url, headers=admin, json={"produto_codigo": "2001", "quantidade": 2})
+    r = await client.post(url, headers=admin, json={"produto_codigo": "1001", "quantidade": 2})
+    d = r.json()
+    assert d["situacao"] == "pago" and d["saldo"] == 0
+    assert (await perdas(client, admin))["linhas"] == []
+    assert (await client.post(url, headers=admin, json={"produto_codigo": "1001", "quantidade": 1})).status_code == 409
+    assert await db.auditoria.count_documents({"acao": "pagamento_item"}) == 3
+
+
+async def test_pagar_produto_nunca_passa_do_saldo_e_permissao(client, admin, base, criar_funcionario, db):
+    _, orc, o = await ocorrencia_concluida(client, admin, [{"produto_codigo": "2001", "quantidade": 2}])  # 11,00
+    r = await client.post(f"/api/cobranca/orcamentos/{orc}/pagamentos", headers=admin, json={"valor": 10, "forma": "dinheiro"})
+    assert r.json()["saldo"] == 1.0
+    _, oc = await criar_funcionario("operador_mercadinho")
+    url = f"/api/cobranca/orcamentos/{orc}/itens/pagamento"
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["compras"]}})
+    assert (await client.post(url, headers=oc, json={"produto_codigo": "2001", "quantidade": 1})).status_code == 403
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
+    r = await client.post(url, headers=oc, json={"produto_codigo": "2001", "quantidade": 1})
+    assert r.status_code == 201, r.text
+    assert r.json()["situacao"] == "pago" and r.json()["pago"] == 11.0  # abateu só o 1,00 que faltava

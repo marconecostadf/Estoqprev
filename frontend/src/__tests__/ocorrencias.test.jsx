@@ -340,3 +340,46 @@ test('saiu da tela com a ocorrência em andamento: volta nela; "← Agenda e oco
   renderizar('/ocorrencias', { logadoComo: U })
   expect(await screen.findByRole('heading', { name: 'Pesquisa nas câmeras e ocorrências' })).toBeInTheDocument()
 })
+
+test('concluída: tocar no produto abre janela para marcar como pago (total ou parcial) e abate do total', async () => {
+  const itens = [{ produto_codigo: '1001', produto_nome: 'Coca Lata', quantidade: 1, preco_venda: 6, preco_cobrado: 6.6 },
+    { produto_codigo: '2001', produto_nome: 'Pipoca Bacon', quantidade: 3, preco_venda: 5, preco_cobrado: 5.5 }]
+  const PEND = { id: 'o1', situacao: 'pendente', percentual_acrescimo: 10, pago: 0, itens, total: 23.1, saldo: 23.1, valor_abatido: 0, alteracoes: [] }
+  const conc = { ...BASE, ocorrencia: { ...OC, situacao: 'concluida', pessoa_id: 'p13', orcamento_id: 'o1', total: 23.1 }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: PEND }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, conc],
+    'POST /cobranca/orcamentos/o1/itens/pagamento': (c) => [201, { ...PEND, pago: 11, saldo: 12.1,
+      itens: itens.map((i) => (i.produto_codigo === c.produto_codigo ? { ...i, quantidade_paga: c.quantidade } : i)) }],
+    'GET /ocorrencias/oc1/midias/m1': () => [200, {}],
+    ...arquivosGET,
+  })
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  const doc = await screen.findByTestId('orcamento-concluido')
+  // produto com 1 unidade: a quantidade já vem 1
+  await userEvent.click(within(doc).getByRole('button', { name: 'Coca Lata' }))
+  let janela = screen.getByRole('dialog', { name: 'Marcar como pago' })
+  expect(within(janela).getByLabelText('Quantidade paga')).toHaveValue('1')
+  expect(within(janela).getByTestId('valor-abater')).toHaveTextContent('R$ 6,60')
+  await userEvent.click(within(janela).getByRole('button', { name: 'Cancelar' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  // produto com 3: vem zerada; preenche 2 e marca parcial
+  await userEvent.click(within(doc).getByRole('button', { name: 'Pipoca Bacon' }))
+  janela = screen.getByRole('dialog', { name: 'Marcar como pago' })
+  const campo = within(janela).getByLabelText('Quantidade paga')
+  expect(campo).toHaveValue('0')
+  expect(within(janela).getByRole('button', { name: 'Pago parcial' })).toBeDisabled()
+  await userEvent.click(within(janela).getByRole('button', { name: 'Mais' }))
+  await userEvent.click(within(janela).getByRole('button', { name: 'Mais' }))
+  expect(within(janela).getByTestId('valor-abater')).toHaveTextContent('R$ 11,00')
+  await userEvent.selectOptions(within(janela).getByLabelText('Forma'), 'pix')
+  await userEvent.click(within(janela).getByRole('button', { name: 'Pago parcial' }))
+  const post = chamadas.find((c) => c.metodo === 'POST')
+  expect(post.corpo).toEqual({ produto_codigo: '2001', quantidade: 2, forma: 'pix' })
+  expect(await screen.findByText(/2x Pipoca Bacon pago \(parcial\): R\$ 11,00 abatido do total/)).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(within(doc).getByText('2 de 3 pago')).toBeInTheDocument()
+  expect(within(doc).getByText('Já pago').closest('tr')).toHaveTextContent('R$ 11,00')
+  expect(doc).toHaveTextContent('Falta pagarR$ 12,10')
+})

@@ -20,7 +20,7 @@ from .. import asaas
 from ..auditoria import registrar
 from ..config import settings
 from ..db import get_db, marca_teste
-from ..security import exige
+from ..security import exige, exige_alguma
 from ..util import saida
 from .pessoas import brl, recalcula, whatsapp_url
 
@@ -31,6 +31,13 @@ DIAS_LINK = 7
 
 class NovoLink(BaseModel):
     valor: float | None = Field(default=None, gt=0)
+
+
+class PagamentoItem(BaseModel):
+    """Pagamento de um produto da lista (05/12/2026): total (todas as unidades que faltam) ou parcial."""
+    produto_codigo: str
+    quantidade: int = Field(gt=0)
+    forma: Literal["dinheiro", "pix", "cartao", "outro"] = "dinheiro"
 
 
 class PagamentoManual(BaseModel):
@@ -154,13 +161,63 @@ async def aplicar_pagamento(o: dict, valor_pago: float, origem: str, ref: str, e
     return True
 
 
+def _item_levado(o: dict, codigo: str) -> dict | None:
+    return next((i for i in o["itens"] if i["produto_codigo"] == codigo and i.get("tipo") != "pago"), None)
+
+
+@router.post("/cobranca/orcamentos/{oid}/itens/pagamento", status_code=201)
+async def pagamento_item(oid: str, dados: PagamentoItem, usuario: dict = Depends(exige_alguma("cobranca", "ocorrencias"))):
+    """Marca unidades de um produto da lista como pagas (pedido do Marcone, 05/12/2026).
+
+    O valor é a quantidade x o preço cobrado do produto (já com o acréscimo) e abate do total do orçamento, como um
+    pagamento registrado à mão. Nunca passa do saldo em aberto. A ocorrência só sai da Base de perdas quando a dívida
+    inteira for quitada."""
+    db = get_db()
+    o = await _orcamento(oid)
+    if o["situacao"] != "pendente":
+        raise HTTPException(409, "Este orçamento não está pendente.")
+    item = _item_levado(o, dados.produto_codigo)
+    if not item:
+        raise HTTPException(404, "Produto não está na lista deste orçamento.")
+    falta = item["quantidade"] - (item.get("quantidade_paga") or 0)
+    if falta <= 0:
+        raise HTTPException(409, f"{item['produto_nome']} já está todo pago.")
+    if dados.quantidade > falta:
+        raise HTTPException(422, f"Falta pagar só {falta} de {item['produto_nome']}.")
+    recalcula(o)
+    v = min(round(dados.quantidade * item["preco_cobrado"], 2), o["saldo"])
+    if v < 0.005:
+        raise HTTPException(409, "Não há saldo em aberto para abater.")
+    r = await db.orcamentos.update_one(
+        {"_id": oid, "situacao": "pendente",
+         "itens": {"$elemMatch": {"produto_codigo": dados.produto_codigo, "tipo": {"$ne": "pago"}}}},
+        {"$inc": {"itens.$.quantidade_paga": dados.quantidade}})
+    if not r.modified_count:
+        raise HTTPException(409, "O orçamento mudou. Atualize a tela.")
+    await aplicar_pagamento(o, v, "manual", f"item-{uuid.uuid4()}",
+                            {"forma": dados.forma, "observacao": f"{dados.quantidade}x {item['produto_nome']}",
+                             "produto_codigo": dados.produto_codigo, "item_quantidade": dados.quantidade,
+                             "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"]})
+    await registrar("pagamento_item", usuario, "orcamento", oid,
+                    {"produto": item["produto_nome"], "quantidade": dados.quantidade, "valor": v, "forma": dados.forma,
+                     "total": dados.quantidade == falta})
+    return saida(await _orcamento(oid))
+
+
 async def estornar_pagamento(ref: str) -> bool:
     """Pagamento cancelado/estornado: tira do saldo pago e a dívida volta às pendências."""
     db = get_db()
     pag = await db.pagamentos.find_one_and_delete({"_id": ref})
     if not pag:
         return False
-    o = await db.orcamentos.find_one_and_update({"_id": pag["orcamento_id"]}, {"$inc": {"pago": -pag["valor"]}}, return_document=True)
+    inc: dict = {"pago": -pag["valor"]}
+    filtro: dict = {"_id": pag["orcamento_id"]}
+    if pag.get("item_quantidade") and pag.get("produto_codigo"):  # pagamento de produto: a unidade volta a "falta pagar"
+        filtro["itens"] = {"$elemMatch": {"produto_codigo": pag["produto_codigo"], "tipo": {"$ne": "pago"}}}
+        inc["itens.$.quantidade_paga"] = -pag["item_quantidade"]
+    o = await db.orcamentos.find_one_and_update(filtro, {"$inc": inc}, return_document=True)
+    if not o:
+        o = await db.orcamentos.find_one_and_update({"_id": pag["orcamento_id"]}, {"$inc": {"pago": -pag["valor"]}}, return_document=True)
     recalcula(o)
     mud: dict = {"saldo": o["saldo"]}
     if o["situacao"] == "pago" and o["saldo"] > 0.004:

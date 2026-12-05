@@ -43,7 +43,7 @@ function Pendencia({ o, aoMudar, destaque }) {
         </div>
       </div>
       <ul className="mini">
-        {o.itens.map((i, k) => <li key={k}>{i.quantidade}x {i.produto_nome}{i.tipo === 'pago' ? ' (pagou no caixa)' : ''}{i.preco_cobrado != null ? ` · ${real(i.quantidade * i.preco_cobrado)}` : ''}</li>)}
+        {o.itens.map((i, k) => <li key={k}>{i.quantidade}x {i.produto_nome}{i.tipo === 'pago' ? ' (pagou no caixa)' : ''}{i.quantidade_paga ? ` (${i.quantidade_paga} pago)` : ''}{i.preco_cobrado != null ? ` · ${real(i.quantidade * i.preco_cobrado)}` : ''}</li>)}
       </ul>
       {o.responsavel_nome && <div className="sutil">Responsável: {o.responsavel_nome}{o.responsavel_parentesco ? ` (${o.responsavel_parentesco})` : ''}</div>}
       <div className="sutil">{o.valor_abatido > 0 ? `Levou ${real(o.valor_retirado)} − pagou no caixa ${real(o.valor_abatido)} = ` : 'Total '}{real(o.total)}</div>

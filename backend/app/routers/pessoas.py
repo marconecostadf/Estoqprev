@@ -522,8 +522,11 @@ async def definir_itens(oid: str, dados: ItensOrcamento, usuario: dict = Depends
             raise HTTPException(422, f"Produto {cod} não encontrado.")
         if pv is None:
             raise HTTPException(422, f"{nome} não tem preço de venda na tabela do mercadinho.")
-        novos.append({"produto_codigo": cod, "produto_nome": nome, "quantidade": q, "preco_venda": pv,
-                      "origem": "manual", "tipo": tipo})
+        novo = {"produto_codigo": cod, "produto_nome": nome, "quantidade": q, "preco_venda": pv,
+                "origem": "manual", "tipo": tipo}
+        if antigo and antigo.get("quantidade_paga"):  # unidades já pagas pela lista continuam pagas
+            novo["quantidade_paga"] = min(antigo["quantidade_paga"], q)
+        novos.append(novo)
     antes = _resumo_itens(o) if pendente else None
     if not pendente:  # em montagem, o preço acompanha o percentual atual dos Parâmetros
         o["percentual_acrescimo"] = (await ler_parametros())["percentual_acrescimo_cobranca"]
