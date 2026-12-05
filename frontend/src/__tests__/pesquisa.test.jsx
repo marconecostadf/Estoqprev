@@ -166,3 +166,46 @@ test('aba Histórico: consulta por período, mercadinho e operador', async () =>
   await userEvent.selectOptions(screen.getAllByLabelText('Mercadinho')[0], 'L')  // o primeiro é o do histórico
   expect(chamadas.at(-1).caminho).toBe('/pesquisa/historico?mercadinho_id=L&operador_id=f1')
 })
+
+// 05/12/2026: botão azul "Não houve quebra" na janela do dia verde e ao lado de "Terminei o dia"
+test('janela do dia verde: Não houve quebra marca o dia de azul sem pegar', async () => {
+  let a = agenda()
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, LISTA],
+    'GET /pesquisa/agenda': () => [200, a],
+    'POST /pesquisa/sem-quebra': () => { a = agenda({ dias: { '2026-12-01': { L: { id: 'pd9', situacao: 'sem_quebra', cor: 'azul', operador_nome: 'Admin' } } } }); return [201, {}] },
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  expect(await screen.findByText('Não houve quebra', { selector: 'span' })).toBeInTheDocument()  // legenda
+  await userEvent.click(within(screen.getByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago: livre/ }))
+  const janela = screen.getByRole('dialog', { name: 'Confirmar que você pegou o dia' })
+  const botao = within(janela).getByRole('button', { name: 'Não houve quebra' })
+  expect(botao).toHaveClass('azul')
+  await userEvent.click(botao)
+  expect(chamadas.find((c) => c.caminho === '/pesquisa/sem-quebra').corpo).toEqual({ mercadinho_id: 'L', dia: '2026-12-01' })
+  expect(await screen.findByText('Lago em 01/12/2026 marcado como sem quebra.')).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: 'Confirmar que você pegou o dia' })).toBeNull()
+  expect(within(screen.getByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago: Não houve quebra/ })).toHaveClass('azul')
+  expect(chamadas.find((c) => c.caminho === '/pesquisa/pegar')).toBeUndefined()
+})
+
+test('ao lado de Terminei o dia: Não houve quebra pede confirmação e termina o dia', async () => {
+  let dia = DIA
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, LISTA],
+    'GET /pesquisa/agenda': () => [200, agenda({ meu_dia: dia })],
+    'POST /pesquisa/pd1/sem-quebra': () => { dia = null; return [200, {}] },
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  const meu = await screen.findByTestId('meu-dia')
+  expect(within(meu).getByRole('button', { name: 'Terminei o dia' })).toBeInTheDocument()
+  await userEvent.click(within(meu).getByRole('button', { name: 'Não houve quebra' }))
+  expect(meu).toHaveTextContent('Terminou de ver as câmeras e não houve quebra neste dia?')
+  await userEvent.click(within(meu).getByRole('button', { name: 'Não' }))
+  await userEvent.click(within(meu).getByRole('button', { name: 'Não houve quebra' }))
+  await userEvent.click(within(meu).getByRole('button', { name: 'Sim, não houve quebra' }))
+  await screen.findByText(/toque num mercadinho/)
+  expect(chamadas.filter((c) => c.metodo === 'POST').map((c) => c.caminho)).toEqual(['/pesquisa/pd1/sem-quebra'])
+})

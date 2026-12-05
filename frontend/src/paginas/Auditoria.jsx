@@ -66,6 +66,7 @@ export const ACOES = {
   pesquisa_fim_expediente: 'Pesquisa nas câmeras: fim do expediente',
   pesquisa_inicio_expediente: 'Pesquisa nas câmeras: início do expediente',
   pesquisa_terminou: 'Pesquisa nas câmeras: terminou o dia',
+  pesquisa_sem_quebra: 'Pesquisa nas câmeras: não houve quebra',
   pesquisa_cancelado: 'Pesquisa nas câmeras: administrador cancelou o dia do operador',
   pesquisa_reaberto: 'Pesquisa nas câmeras: administrador reabriu o dia',
 }

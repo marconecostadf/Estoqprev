@@ -6,7 +6,8 @@ Pedido do Marcone em 03/12/2026: antes de registrar uma ocorrência, o operador 
 - **Uma agenda por mercadinho:** cada dia mostra os nomes dos mercadinhos, cada um com a sua cor:
   - **verde**: livre, ninguém pegou;
   - **amarelo**: um operador está pesquisando (também durante o almoço e fora do expediente: o dia continua dele);
-  - **vermelho**: terminado.
+  - **vermelho**: terminado;
+  - **azul**: não houve quebra (05/12/2026).
 - **Só dias que já passaram** podem ser pegos. Hoje e os dias futuros ficam cinza, sem botão.
 - **Um operador por mercadinho e dia.** Quando um operador pega, ninguém mais pega o mesmo mercadinho naquele dia.
 - **Um dia por operador:** quem já está com um dia e um mercadinho não pega outro até terminar (nem durante as pausas).
@@ -14,6 +15,7 @@ Pedido do Marcone em 03/12/2026: antes de registrar uma ocorrência, o operador 
   - "Saí para o almoço" → "Voltei do almoço";
   - "Fim do expediente" → "Início do expediente".
 - **"Terminei o dia"** pede confirmação e deixa o dia vermelho. Só dá para terminar com o dia em andamento (volte da pausa antes).
+- **"Não houve quebra"** (botão azul, 05/12/2026) fica em dois lugares: na janela do mercadinho verde (marca direto, sem pegar o dia) e ao lado de "Terminei o dia" (pede confirmação e termina o dia). Nos dois o dia fica **azul** e a ação entra no histórico do dia (quem e quando) e na Auditoria. Se já houver ocorrência registrada no dia, o botão ao lado de "Terminei o dia" recusa (houve quebra). O administrador reabre um dia azul como reabre um vermelho.
 - **Só o administrador** cancela o dia que está com um operador ou reabre um dia terminado. O dia volta a ficar verde.
   - **Cancelar o dia de (operador)** (04/12/2026): apaga os horários desse operador no dia (do "Pegou o dia" em diante) e deixa o dia livre para outro pegar. O motivo é opcional. As ocorrências que ele já registrou **continuam** no dia e aparecem para quem pegar depois. Fica só um registro na Auditoria (`pesquisa_cancelado`: quem cancelou, de quem e o motivo).
   - **Reabrir o dia** (terminado) pede o motivo, que fica no histórico do dia.
@@ -54,6 +56,7 @@ Pedido do Marcone em 03/12/2026: antes de registrar uma ocorrência, o operador 
 6. **Ana:** toque em **Saí para o almoço**. Só aparece **Voltei do almoço**; a Nova ocorrência some. Toque em **Voltei do almoço**. Depois **Fim do expediente** → só aparece **Início do expediente**. Toque nele.
 7. **Ana → Nova ocorrência:** a tela mostra "Lago Sul · dia (ontem)". Informe a hora, solte uma foto e siga os passos como antes.
 8. **Ana → Terminei o dia → Sim, terminei:** o Lago Sul de ontem fica vermelho. Ninguém mais consegue pegar.
+8a. **Não houve quebra (05/12):** toque num mercadinho verde de anteontem → **Não houve quebra** (azul). A janela fecha e o nome fica azul; tocando nele, o histórico mostra "Não houve quebra · seu nome". Depois pegue outro dia verde e toque em **Não houve quebra** ao lado de "Terminei o dia" → **Sim, não houve quebra**: o dia fica azul e o painel some. Com uma ocorrência registrada no dia, o sistema recusa e pede "Terminei o dia".
 9. **Administrador:** toque no Meridian de ontem (com Beto) → **Cancelar o dia de Beto** → **Sim, cancelar**. Fica verde e, tocando de novo, os horários do Beto sumiram. Se ele tinha registrado uma ocorrência, ela continua na lista. Toque no Lago Sul de ontem (vermelho) → **Reabrir o dia** com motivo. Fica verde.
 10. **Aba Histórico:** filtre por operador **Ana** e confira o dia com início, término, tempo trabalhado e 1 ocorrência. Toque na linha para ver todos os horários.
 11. **Início:** o cartão Câmeras não aparece mais.

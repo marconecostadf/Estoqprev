@@ -5,13 +5,14 @@ import Aviso from './Aviso'
 import { dataBR, dataHora } from '../formatos'
 
 // Pesquisa nas câmeras (03/12/2026): agenda do mês com os mercadinhos dentro de cada dia.
-// Verde = livre, amarelo = um operador está pesquisando (inclui as pausas), vermelho = terminado.
+// Verde = livre, amarelo = um operador está pesquisando (inclui as pausas), vermelho = terminado,
+// azul = não houve quebra (05/12/2026: botão na janela do dia verde e ao lado de "Terminei o dia").
 // Só dias que já passaram podem ser pegos. Cada operador fica com um mercadinho num dia até terminar.
 
 const SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 export const SITUACAO_DIA = {
-  livre: 'Livre', em_andamento: 'Pesquisando', almoco: 'No almoço', fora_expediente: 'Expediente encerrado', terminado: 'Terminado',
+  livre: 'Livre', em_andamento: 'Pesquisando', almoco: 'No almoço', fora_expediente: 'Expediente encerrado', terminado: 'Terminado', sem_quebra: 'Não houve quebra',
 }
 const hora = (d) => (d ? new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '')
 
@@ -40,10 +41,10 @@ function diasDoMes(mes) {
 export function MeuDia({ dia, aoMudar, aoNovaOcorrencia }) {
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
-  const [terminar, setTerminar] = useState(false)
+  const [terminar, setTerminar] = useState(null) // 'terminar' ou 'sem-quebra' esperando confirmação
   async function fazer(acao) {
     setErro(''); setOcupado(true)
-    try { await api(`/pesquisa/${dia.id}/${acao}`, { metodo: 'POST' }); setTerminar(false); aoMudar() } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+    try { await api(`/pesquisa/${dia.id}/${acao}`, { metodo: 'POST' }); setTerminar(null); aoMudar() } catch (e) { setErro(e.message) } finally { setOcupado(false) }
   }
   const s = dia.situacao
   return (
@@ -60,12 +61,18 @@ export function MeuDia({ dia, aoMudar, aoNovaOcorrencia }) {
             <button type="button" className="secundario" disabled={ocupado} onClick={() => fazer('almoco')}>Saí para o almoço</button>
             <button type="button" className="secundario" disabled={ocupado} onClick={() => fazer('fim-expediente')}>Fim do expediente</button>
             {!terminar
-              ? <button type="button" className="secundario" onClick={() => setTerminar(true)}>Terminei o dia</button>
-              : (
+              ? (
+                <>
+                  <button type="button" className="secundario" onClick={() => setTerminar('terminar')}>Terminei o dia</button>
+                  <button type="button" className="azul" onClick={() => setTerminar('sem-quebra')}>Não houve quebra</button>
+                </>
+              ) : (
                 <span className="acoes">
-                  <span>Terminou de ver as câmeras deste dia?</span>
-                  <button type="button" disabled={ocupado} onClick={() => fazer('terminar')}>Sim, terminei</button>
-                  <button type="button" className="secundario" onClick={() => setTerminar(false)}>Não</button>
+                  <span>{terminar === 'terminar' ? 'Terminou de ver as câmeras deste dia?' : 'Terminou de ver as câmeras e não houve quebra neste dia?'}</span>
+                  <button type="button" className={terminar === 'terminar' ? '' : 'azul'} disabled={ocupado} onClick={() => fazer(terminar)}>
+                    {terminar === 'terminar' ? 'Sim, terminei' : 'Sim, não houve quebra'}
+                  </button>
+                  <button type="button" className="secundario" onClick={() => setTerminar(null)}>Não</button>
                 </span>
               )}
           </>
@@ -94,7 +101,7 @@ function DetalheDia({ id, admin, aoFechar, aoMudar }) {
   const aberto = ['em_andamento', 'almoco', 'fora_expediente'].includes(d.situacao)
   // cancelar (04/12): apaga os horários do operador; o dia fica verde e as ocorrências continuam
   const acaoAdm = aberto ? ['cancelar', `Cancelar o dia de ${d.operador_nome}`, `Os horários de ${d.operador_nome} neste dia são apagados e o dia volta a ficar verde para outro operador pegar. As ocorrências já registradas continuam.`]
-    : d.situacao === 'terminado' ? ['reabrir', 'Reabrir o dia', 'O dia volta a ficar verde para alguém pesquisar de novo.'] : null
+    : ['terminado', 'sem_quebra'].includes(d.situacao) ? ['reabrir', 'Reabrir o dia', 'O dia volta a ficar verde para alguém pesquisar de novo.'] : null
   return (
     <div className="cartao detalhe-dia" role="dialog" aria-label={`Histórico de ${d.mercadinho_nome} em ${dataBR(d.dia)}`}>
       <div className="cabecalho">
@@ -190,7 +197,7 @@ export function HistoricoPesquisa({ mercadinhos }) {
 
 /** Janela (05/12/2026): ao tocar num mercadinho verde, abre sobreposta logo abaixo do nome tocado
  * (onde está o mouse/dedo) para a pessoa confirmar que pegou o dia. Sem espaço embaixo, abre em cima. */
-function ConfirmarPegar({ pegar, aoConfirmar, aoCancelar }) {
+function ConfirmarPegar({ pegar, aoConfirmar, aoSemQuebra, aoCancelar }) {
   const [ocupado, setOcupado] = useState(false)
   const ref = useRef(null)
   const [pos, setPos] = useState(null)
@@ -209,7 +216,7 @@ function ConfirmarPegar({ pegar, aoConfirmar, aoCancelar }) {
     const top = embaixo + alt > window.innerHeight - m && r.top - alt - 6 > m ? r.top - alt - 6 : embaixo
     setPos({ top: top + window.scrollY, left: left + window.scrollX })
   }, [pegar])
-  async function confirmar() { setOcupado(true); try { await aoConfirmar() } finally { setOcupado(false) } }
+  async function confirmar(acao) { setOcupado(true); try { await acao() } finally { setOcupado(false) } }
   return createPortal(
     <>
       <div className="janela-fundo" data-testid="janela-fundo" onClick={aoCancelar} />
@@ -217,9 +224,11 @@ function ConfirmarPegar({ pegar, aoConfirmar, aoCancelar }) {
         style={pos ? { top: pos.top, left: pos.left } : { visibility: pegar.ancora ? 'hidden' : 'visible' }}>
         <h3 id="titulo-pegar">Confirmar que você pegou o dia</h3>
         <p className="janela-alvo"><strong>{pegar.mercadinho.nome}</strong> · {dataBR(pegar.dia)}</p>
-        <p className="sutil">O dia fica com você até você terminar. Ninguém mais pode pegar este mercadinho neste dia.</p>
+        <p className="sutil">O dia fica com você até você terminar. Ninguém mais pode pegar este mercadinho neste dia.
+          Se já viu as câmeras e não houve quebra, toque em <strong>Não houve quebra</strong>: o dia fica azul.</p>
         <div className="acoes">
-          <button type="button" autoFocus disabled={ocupado} onClick={confirmar}>Pegar o dia</button>
+          <button type="button" autoFocus disabled={ocupado} onClick={() => confirmar(aoConfirmar)}>Pegar o dia</button>
+          <button type="button" className="azul" disabled={ocupado} onClick={() => confirmar(aoSemQuebra)}>Não houve quebra</button>
           <button type="button" className="secundario" onClick={aoCancelar}>Cancelar</button>
         </div>
       </div>
@@ -249,6 +258,14 @@ export default function AgendaPesquisa({ aoNovaOcorrencia }) {
       setPegar(null); carregar()
     } catch (e) { setErro(e.message); setPegar(null) }
   }
+  async function marcarSemQuebra() {
+    setErro(''); setOk('')
+    try {
+      await api('/pesquisa/sem-quebra', { metodo: 'POST', corpo: { mercadinho_id: pegar.mercadinho.id, dia: pegar.dia } })
+      setOk(`${pegar.mercadinho.nome} em ${dataBR(pegar.dia)} marcado como sem quebra.`)
+      setPegar(null); carregar()
+    } catch (e) { setErro(e.message); setPegar(null) }
+  }
   function tocar(dia, m, reg, ev) {
     setErro(''); setOk('')
     if (reg && reg.situacao !== 'livre') return setAberto(reg.id)
@@ -271,9 +288,10 @@ export default function AgendaPesquisa({ aoNovaOcorrencia }) {
             <span><i className="bolinha verde" /> Livre</span>
             <span><i className="bolinha amarelo" /> Pesquisando</span>
             <span><i className="bolinha vermelho" /> Terminado</span>
+            <span><i className="bolinha azul" /> Não houve quebra</span>
           </div>
           <Aviso erro={erro} ok={ok} />
-          {pegar && <ConfirmarPegar pegar={pegar} aoConfirmar={confirmarPegar} aoCancelar={() => setPegar(null)} />}
+          {pegar && <ConfirmarPegar pegar={pegar} aoConfirmar={confirmarPegar} aoSemQuebra={marcarSemQuebra} aoCancelar={() => setPegar(null)} />}
           {aberto && <DetalheDia id={aberto} admin={a.admin} aoFechar={() => setAberto(null)} aoMudar={carregar} />}
           <div className="cabecalho mes-agenda">
             <button type="button" className="secundario pequeno" aria-label="Mês anterior" onClick={() => setMes(mesSeguinte(a.mes, -1))}>‹</button>
