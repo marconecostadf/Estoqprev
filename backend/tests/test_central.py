@@ -194,6 +194,24 @@ async def test_saldo_por_produto_e_por_lote_com_destaque_de_validade(client, adm
     assert [p["produto_codigo"] for p in so["produtos"]] == ["1003", "1001"]
 
 
+async def test_filtro_todos_mostra_produtos_do_central_sem_saldo(client, admin, produtos, db):
+    await db.produtos_central.insert_many([
+        {"_id": "c1", "produto_codigo": "1001", "nome": "TESTE Coca 350ml", "ativo": True, "is_test": True},
+        {"_id": "c2", "produto_codigo": "1002", "nome": "TESTE Pipoca", "ativo": True, "is_test": True},
+        {"_id": "c3", "produto_codigo": "1009", "nome": "TESTE Excluído", "ativo": False, "is_test": True},
+    ])
+    await entrar(client, admin, qtd=4, validade=dia(60))
+    s = (await client.get("/api/central/saldo", headers=admin)).json()
+    assert [p["produto_codigo"] for p in s["produtos"]] == ["1001"]
+    t = (await client.get("/api/central/saldo", headers=admin, params={"todos": True})).json()
+    assert [p["produto_codigo"] for p in t["produtos"]] == ["1001", "1002"]  # sem saldo por último; inativo fora
+    pipoca = t["produtos"][1]
+    assert pipoca["quantidade"] == 0 and pipoca["situacao"] == "sem_saldo" and pipoca["lotes"] == []
+    assert t["total_unidades"] == 4
+    b = (await client.get("/api/central/saldo", headers=admin, params={"todos": True, "busca": "pipo"})).json()
+    assert [p["produto_codigo"] for p in b["produtos"]] == ["1002"]
+
+
 async def test_prazo_de_40_dias_muda_o_destaque(client, admin, produtos):
     await entrar(client, admin, qtd=1, validade=dia(35))
     s = (await client.get("/api/central/saldo", headers=admin)).json()

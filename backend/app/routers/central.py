@@ -240,15 +240,17 @@ async def ajuste(dados: Ajuste, usuario: dict = Depends(pode)):
 
 
 @router.get("/saldo")
-async def saldo(busca: str | None = None, so_alerta: bool = False, _: dict = Depends(pode)):
-    """Saldo por produto e por lote, com a situação de validade de cada lote."""
+async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool = False, _: dict = Depends(pode)):
+    """Saldo por produto e por lote, com a situação de validade de cada lote.
+
+    todos=true: mostra também os produtos cadastrados no estoque central que estão sem saldo (pedido 05/12/2026)."""
     prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
     filtro: dict = {"quantidade": {"$gt": 0}}
     if busca:
         termo = re.escape(busca.strip())
         filtro["$or"] = [{"produto_codigo": busca.strip()}, {"produto_nome": {"$regex": termo, "$options": "i"}}]
     produtos: dict[str, dict] = {}
-    ordem = {"vencido": 0, "alerta": 1, "ok": 2, "sem_validade": 3}
+    ordem = {"vencido": 0, "alerta": 1, "ok": 2, "sem_validade": 3, "sem_saldo": 4}
     async for l in get_db().lotes_central.find(filtro).sort([("validade", 1)]):
         sit, dias = situacao_validade(l.get("validade"), prazo)
         p = produtos.setdefault(l["produto_codigo"], {
@@ -264,6 +266,15 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, _: dict = Dep
                            "valor_total": valor(l["quantidade"], l["custo_unitario"])})
         if ordem[sit] < ordem[p["situacao"]]:
             p["situacao"] = sit
+    if todos and not so_alerta:
+        filtro_base: dict = {"ativo": {"$ne": False}}
+        if busca:
+            filtro_base["$or"] = [{"produto_codigo": busca.strip()}, {"nome": {"$regex": termo, "$options": "i"}}]
+        async for c in get_db().produtos_central.find(filtro_base):
+            if c["produto_codigo"] not in produtos:
+                produtos[c["produto_codigo"]] = {
+                    "produto_codigo": c["produto_codigo"], "produto_nome": c.get("nome"), "quantidade": 0,
+                    "valor_total": 0.0, "situacao": "sem_saldo", "lotes": []}
     lista = sorted(produtos.values(), key=lambda p: (ordem[p["situacao"]], p["produto_nome"] or ""))
     for p in lista:  # lotes: vencem primeiro no topo, sem validade por último
         p["lotes"].sort(key=lambda l: (l["validade"] is None, l["validade"] or ""))
