@@ -19,6 +19,8 @@ function endereçoTempoReal() {
 }
 
 const SEM_CATEGORIA = 'Sem categoria'
+// mesma chave do backend: ignora maiúsculas, acentos e espaços extras ("congelados" = "Congelados")
+const chaveCategoria = (c) => String(c || '').replace(/\s+/g, ' ').trim().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
 function ordenar(itens) {
   return [...itens].sort((a, b) => (ORDEM[a.situacao] - ORDEM[b.situacao]) || (a.produto_nome || '').localeCompare(b.produto_nome || ''))
@@ -93,7 +95,7 @@ function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
   )
 }
 
-function Item({ item, executar, ocupado, mercadinho }) {
+function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
   const [comprando, setComprando] = useState(false)
   const [ajustando, setAjustando] = useState(false)
   const [novaQtd, setNovaQtd] = useState(String(item.quantidade))
@@ -112,8 +114,11 @@ function Item({ item, executar, ocupado, mercadinho }) {
         <strong>{item.produto_nome}</strong>
         <strong className="qtd" data-testid="qtd-item">{doFiltro ? doFiltro.quantidade : item.quantidade} un</strong>
       </div>
-      <div className="sutil">Cód. {item.produto_codigo}{item.codigo_barras ? ` · Barras ${item.codigo_barras}` : ''}{item.categoria ? ` · ${item.categoria}` : ''}</div>
-      <div>Compra prevista {real(item.preco_compra)}{item.preco_venda ? ` · Venda ${real(item.preco_venda)}` : ''}</div>
+      <div className="categoria-item"><span className="etiqueta categoria" data-testid="categoria-item">{categoriaDoItem || SEM_CATEGORIA}</span></div>
+      <div className="precos-item">
+        <span className="preco-compra" data-testid="preco-compra">Compra prevista {real(item.preco_compra)}</span>
+        {item.preco_venda ? <span className="sutil">Venda {real(item.preco_venda)}</span> : null}
+      </div>
       <div className="destinos">
         {item.destino === 'central'
           ? <span className="etiqueta destaque">Direto para o estoque central</span>
@@ -244,8 +249,11 @@ export default function Compras() {
   const [filtro, setFiltro] = useState('todos')
   const [mercadinho, setMercadinho] = useState('')
   const [categoria, setCategoria] = useState('')
+  const [baseCategorias, setBaseCategorias] = useState([])
 
-  const carregar = useCallback(() => api('/compras/lista').then((r) => { setGeracao(r.geracao); setItens(ordenar(r.itens)) })
+  const carregar = useCallback(() => api('/compras/lista').then((r) => {
+    setGeracao(r.geracao); setItens(ordenar(r.itens)); setBaseCategorias(r.categorias || [])
+  })
     .catch((e) => setErro(e.message)), [])
   useEffect(() => { carregar() }, [carregar])
 
@@ -275,9 +283,15 @@ export default function Compras() {
   const temCentral = (itens || []).some((i) => i.destino === 'central')
   const doMercadinho = (i) => !mercadinho || (mercadinho === 'central' ? i.destino === 'central'
     : (i.destinos || []).some((d) => d.mercadinho_id === mercadinho))
-  const categorias = [...new Set((itens || []).map((i) => i.categoria || SEM_CATEGORIA))].sort((a, b) => a.localeCompare(b))
-  const daCategoria = (i) => !categoria || (i.categoria || SEM_CATEGORIA) === categoria
-  const daLista = (itens || []).filter((i) => doMercadinho(i) && daCategoria(i))
+  // base de categorias montada a partir dos produtos; o item mostra a categoria com o nome da base
+  const nomePorChave = new Map(baseCategorias.map((c) => [chaveCategoria(c.nome), c.nome]))
+  const categoriaDe = (i) => (chaveCategoria(i.categoria) ? nomePorChave.get(chaveCategoria(i.categoria)) || i.categoria.trim() : SEM_CATEGORIA)
+  const doMercadinhoLista = (itens || []).filter(doMercadinho)
+  const porCategoria = doMercadinhoLista.reduce((m, i) => m.set(categoriaDe(i), (m.get(categoriaDe(i)) || 0) + 1), new Map())
+  const categorias = [...new Set([...baseCategorias.map((c) => c.nome), ...porCategoria.keys()])]
+    .sort((a, b) => (a === SEM_CATEGORIA) - (b === SEM_CATEGORIA) || a.localeCompare(b))
+  const daCategoria = (i) => !categoria || categoriaDe(i) === categoria
+  const daLista = doMercadinhoLista.filter(daCategoria)
   // com uma categoria escolhida, os produtos dela aparecem em ordem alfabética
   const visiveis = daLista.filter((i) => filtro === 'todos' || i.situacao === filtro)
     .sort(categoria ? (a, b) => (a.produto_nome || '').localeCompare(b.produto_nome || '') : () => 0)
@@ -308,7 +322,7 @@ export default function Compras() {
             <label htmlFor="filtro-categoria">Categoria</label>
             <select id="filtro-categoria" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
               <option value="">Todas as categorias</option>
-              {categorias.map((c) => <option key={c} value={c}>{c}</option>)}
+              {categorias.map((c) => <option key={c} value={c}>{c} ({porCategoria.get(c) || 0})</option>)}
             </select>
           </div>
         </div>
@@ -326,7 +340,7 @@ export default function Compras() {
       )}
       {itens && itens.length > 0 && visiveis.length === 0 && <p className="sutil">Nenhum item nesta aba para os filtros escolhidos.</p>}
       <ul className="lista">
-        {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} mercadinho={mercadinho} />)}
+        {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} mercadinho={mercadinho} categoriaDoItem={categoriaDe(i)} />)}
       </ul>
 
       <CompraCentral aoIncluir={(item) => { atualizarItem(item); setErro(''); setOk(`${item.produto_nome} incluído na lista, direto para o estoque central.`) }}

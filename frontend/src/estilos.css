@@ -466,3 +466,8 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 
 /* 6 últimos dígitos do código na frente do nome do produto (Estoque central) */
 .codigo-curto { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; color: var(--cor-escura); }
+/* card do Comprar no mercado: categoria e preço de compra destacado (05/12/2026) */
+.categoria-item { margin: .15rem 0 .25rem; }
+.etiqueta.categoria { background: #e0e7ff; color: #3730a3; font-weight: 600; }
+.precos-item { display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; }
+.preco-compra { font-weight: 800; font-size: 1.05rem; color: #065f46; background: #d1fae5; padding: .1rem .5rem; border-radius: 6px; }
