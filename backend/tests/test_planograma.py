@@ -347,7 +347,7 @@ async def test_limpar_base_zera_tambem_o_comprar_no_mercado(client, admin, mercs
     assert r.status_code == 200, r.text
     assert r.json()["itens_compra_zerados"] == 2 and r.json()["reservas_canceladas"] == 1
     lista = (await client.get("/api/compras/lista", headers=admin)).json()
-    assert lista == {"geracao": None, "itens": []}
+    assert lista["geracao"] is None and lista["itens"] == []
     # compra já feita continua valendo (a entrega enviada fica)
     assert (await db.separacoes.find_one({"_id": "s2"}))["situacao"] == "enviada"
     assert (await db.separacoes.find_one({"_id": "s1"}))["situacao"] == "cancelada"

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSock
 from pydantic import BaseModel, Field
 
 from ..auditoria import registrar
+from ..categorias import base_categorias, canonica
 from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
 from ..security import exige, usuario_do_token
@@ -93,7 +94,16 @@ async def lista(_: dict = Depends(pode)):
     g = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
     itens = [saida(i) async for i in db.itens_compra.find({"ativa": True})]
     itens.sort(key=lambda i: (ORDEM.get(i["situacao"], 9), i["produto_nome"] or ""))
-    return {"geracao": saida(g) if g else None, "itens": itens}
+    base = await base_categorias(db)
+    for i in itens:
+        i["categoria"] = canonica(i.get("categoria"), base)
+    return {"geracao": saida(g) if g else None, "itens": itens, "categorias": base}
+
+
+@router.get("/categorias")
+async def categorias(_: dict = Depends(pode)):
+    """Base de categorias montada a partir do cadastro de produtos."""
+    return await base_categorias(get_db())
 
 
 @router.post("/itens/{item_id}/avancar")

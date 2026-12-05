@@ -226,11 +226,31 @@ test('filtra por categoria e mostra os produtos dela em ordem alfabética', asyn
   expect(await screen.findAllByTestId('item-compra')).toHaveLength(5)
   const filtro = screen.getByLabelText('Categoria')
   expect(within(filtro).getAllByRole('option').map((o) => o.textContent)).toEqual(
-    ['Todas as categorias', 'Bebidas', 'Limpeza', 'Sem categoria'])
+    ['Todas as categorias', 'Bebidas (1)', 'Limpeza (3)', 'Sem categoria (1)'])
   await userEvent.selectOptions(filtro, 'Limpeza')
   expect(screen.getAllByTestId('item-compra').map((i) => within(i).getByText(/TESTE/).textContent))
     .toEqual(['TESTE Água sanitária', 'TESTE Detergente', 'TESTE Veja'])
   expect(screen.getByRole('tab', { name: 'Todos (3)' })).toBeInTheDocument()
   await userEvent.selectOptions(filtro, 'Sem categoria')
   expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Pipoca')
+})
+
+test('card sem código, com a categoria da base e o preço de compra em destaque; filtro usa a base de categorias', async () => {
+  const mk = (id, nome, categoria) => ({ ...ITEM, id, produto_codigo: `cod${id}`, codigo_barras: `barras${id}`, produto_nome: nome, categoria })
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /compras/lista': () => [200, { ...LISTA,
+    itens: [mk('1', 'TESTE Pizza', 'congelados'), mk('2', 'TESTE Água', 'Bebidas')],
+    categorias: [{ nome: 'Bebidas', produtos: 4 }, { nome: 'Congelados', produtos: 2 }, { nome: 'Mercearia', produtos: 7 }] }] })
+  renderizar('/compras', { logadoComo: U })
+  const itens = await screen.findAllByTestId('item-compra')
+  for (const it of itens) expect(it.textContent).not.toMatch(/Cód\.|Barras|cod\d|barras\d/)
+  expect(itens.map((i) => within(i).getByTestId('categoria-item').textContent)).toEqual(['Bebidas', 'Congelados'])
+  expect(within(itens[0]).getByTestId('preco-compra')).toHaveClass('preco-compra')
+  expect(within(itens[0]).getByTestId('preco-compra')).toHaveTextContent('Compra prevista R$')
+  const filtro = screen.getByLabelText('Categoria')
+  expect(within(filtro).getAllByRole('option').map((o) => o.textContent)).toEqual(
+    ['Todas as categorias', 'Bebidas (1)', 'Congelados (1)', 'Mercearia (0)'])
+  await userEvent.selectOptions(filtro, 'Congelados')
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Pizza')
+  await userEvent.selectOptions(filtro, 'Mercearia')
+  expect(screen.getByText('Nenhum item nesta aba para os filtros escolhidos.')).toBeInTheDocument()
 })

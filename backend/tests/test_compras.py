@@ -297,3 +297,29 @@ async def test_peguei_com_filtro_compra_so_a_parte_do_mercadinho(client, admin, 
     # mercadinho que não está no item
     r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin, json={"mercadinho_id": "B"})
     assert r.status_code == 200  # um destino só: compra o item inteiro normalmente
+
+
+async def test_base_de_categorias_vem_dos_produtos_e_junta_escritas_diferentes(client, admin, cenario, db, criar_funcionario):  # noqa: F811
+    await db.produtos.update_one({"_id": "p1"}, {"$set": {"categoria": "congelados"}})
+    await db.produtos.insert_many([
+        {"_id": "pc1", "codigo": "9001", "nome": "TESTE Pizza", "categoria": "Congelados", "is_test": True},
+        {"_id": "pc2", "codigo": "9002", "nome": "TESTE Lasanha", "categoria": " Congelados ", "is_test": True},
+        {"_id": "pc3", "codigo": "9003", "nome": "TESTE Sabão", "categoria": "Limpeza", "is_test": True},
+        {"_id": "pc4", "codigo": "9004", "nome": "TESTE Feijão", "categoria": "Mercearia", "is_test": True},
+        {"_id": "pc5", "codigo": "9005", "nome": "TESTE Água", "categoria": "Bebidas", "is_test": True},
+        {"_id": "pc6", "codigo": "9006", "nome": "TESTE Sem", "is_test": True},
+    ])
+    r = await client.get("/api/compras/categorias", headers=admin)
+    assert r.status_code == 200, r.text
+    assert [(c["nome"], c["produtos"]) for c in r.json()] == [
+        ("Bebidas", 1), ("Congelados", 3), ("Limpeza", 1), ("Mercearia", 1)]
+    # o item da lista com a categoria escrita de outro jeito sai com o nome da base
+    estoque, _ = cenario
+    await estoque("P", minimo=8, local=0)
+    await gerar(client, admin)
+    await db.itens_compra.update_many({"ativa": True}, {"$set": {"categoria": "CONGELADOS"}})
+    r = (await client.get("/api/compras/lista", headers=admin)).json()
+    assert {i["categoria"] for i in r["itens"]} == {"Congelados"}
+    assert "Congelados" in [c["nome"] for c in r["categorias"]]
+    _, h = await criar_funcionario("comprador")
+    assert (await client.get("/api/compras/categorias", headers=h)).status_code == 403
