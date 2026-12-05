@@ -219,7 +219,7 @@ function ConfirmarPegar({ pegar, aoConfirmar, aoCancelar }) {
         <p className="janela-alvo"><strong>{pegar.mercadinho.nome}</strong> · {dataBR(pegar.dia)}</p>
         <p className="sutil">O dia fica com você até você terminar. Ninguém mais pode pegar este mercadinho neste dia.</p>
         <div className="acoes">
-          <button type="button" autoFocus disabled={ocupado} onClick={confirmar}>Sim, peguei o dia</button>
+          <button type="button" autoFocus disabled={ocupado} onClick={confirmar}>Pegar o dia</button>
           <button type="button" className="secundario" onClick={aoCancelar}>Cancelar</button>
         </div>
       </div>

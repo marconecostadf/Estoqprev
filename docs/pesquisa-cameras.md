@@ -23,7 +23,7 @@ Pedido do Marcone em 03/12/2026: antes de registrar uma ocorrência, o operador 
 ## O que foi feito
 - A tela **Ocorrências** virou **Pesquisa nas câmeras e ocorrências**:
   - painel **"Você está com Lago Sul · 02/12/2026"**: situação, hora em que começou, tempo trabalhado (sem as pausas) e os botões;
-  - aba **Agenda da pesquisa**: o mês, com ‹ e › para trocar. Tocar no nome de um mercadinho verde abre uma **janela sobreposta logo abaixo do nome tocado** (05/12/2026; sem espaço embaixo, abre em cima) para confirmar que você pegou o dia: "Confirmar que você pegou o dia · Lago Sul · 02/12/2026", com **Sim, peguei o dia** e **Cancelar** (Esc ou tocar fora também fecham sem pegar). Tocar num amarelo ou vermelho mostra o histórico daquele dia;
+  - aba **Agenda da pesquisa**: o mês, com ‹ e › para trocar. Tocar no nome de um mercadinho verde abre uma **janela sobreposta logo abaixo do nome tocado** (05/12/2026; sem espaço embaixo, abre em cima) para confirmar que você pegou o dia: "Confirmar que você pegou o dia · Lago Sul · 02/12/2026", com **Pegar o dia** e **Cancelar**; ao clicar em qualquer um dos dois a janela some (Esc ou tocar fora também fecham sem pegar). Tocar num amarelo ou vermelho mostra o histórico daquele dia;
   - aba **Histórico**: consulta por período (de/até), mercadinho e operador, com dia, situação, operador, início, término, tempo trabalhado e quantas ocorrências foram registradas;
   - abaixo, a lista de **Ocorrências registradas** (igual antes).
 - No celular a agenda vira lista: um dia por linha, só os dias que já passaram.
@@ -48,7 +48,7 @@ Pedido do Marcone em 03/12/2026: antes de registrar uma ocorrência, o operador 
 ## Roteiro de teste manual
 1. **Administrador → Perfis:** confira que o perfil do operador tem **Ocorrências**. Cadastre (ou use) dois operadores, Ana e Beto.
 2. **Ana, no PC → Ocorrências:** a agenda do mês aparece com os mercadinhos em verde nos dias que já passaram. Hoje e os dias futuros ficam cinza, sem botão.
-3. Toque no **Lago Sul de ontem**: abre a janela "Confirmar que você pegou o dia". Teste **Cancelar** (nada muda), depois toque de novo → **Sim, peguei o dia**. O nome fica amarelo com "Ana" e aparece o painel "Você está com Lago Sul…".
+3. Toque no **Lago Sul de ontem**: abre a janela "Confirmar que você pegou o dia". Teste **Cancelar** (nada muda), depois toque de novo → **Pegar o dia**. O nome fica amarelo com "Ana" e aparece o painel "Você está com Lago Sul…".
 4. Toque em outro mercadinho verde: deve aparecer "Você já está com Lago Sul… Termine esse antes de pegar outro."
 5. **Beto, no celular:** a agenda aparece em lista. O Lago Sul de ontem está amarelo; tocando, mostra o histórico (Ana pegou às …). Beto pega o **Meridian de ontem** (pode: outro mercadinho).
 6. **Ana:** toque em **Saí para o almoço**. Só aparece **Voltei do almoço**; a Nova ocorrência some. Toque em **Voltei do almoço**. Depois **Fim do expediente** → só aparece **Início do expediente**. Toque nele.

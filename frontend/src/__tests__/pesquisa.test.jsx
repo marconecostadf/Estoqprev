@@ -42,7 +42,7 @@ test('tocar num mercadinho verde pede confirmação e pega o dia', async () => {
   await userEvent.click(within(await screen.findByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago: livre/ }))
   const confirmar = screen.getByRole('dialog', { name: 'Confirmar que você pegou o dia' })
   expect(confirmar).toHaveTextContent('Lago · 01/12/2026')
-  await userEvent.click(within(confirmar).getByRole('button', { name: 'Sim, peguei o dia' }))
+  await userEvent.click(within(confirmar).getByRole('button', { name: 'Pegar o dia' }))
   expect(chamadas.find((c) => c.caminho === '/pesquisa/pegar').corpo).toEqual({ mercadinho_id: 'L', dia: '2026-12-01' })
   const meu = await screen.findByTestId('meu-dia')
   expect(meu).toHaveTextContent('Você está com Lago · 01/12/2026')
