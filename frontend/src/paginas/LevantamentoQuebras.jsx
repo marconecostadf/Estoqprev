@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { dataHora } from '../formatos'
+import CampoBusca from '../componentes/CampoBusca'
 
 // Levantamento de quebras (antes "Acerto de estoque"): escolhe o local (um mercadinho ou o Estoque central).
 // O campo vem vazio: digita-se a quantidade da quebra e toca − (falta, vai para Menor) ou + (sobra, vai para Maior).
@@ -236,7 +237,7 @@ function Levantamento({ id, sair, setErro, setOk }) {
       <div className="filtros">
         <div>
           <label htmlFor="filtro">Procurar na lista (nome, código ou código de barras)</label>
-          <input id="filtro" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
+          <CampoBusca id="filtro" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
         </div>
         {aberto && aba === 'todos' && filtro.trim().length >= 2 && (
           <div><button type="button" className="secundario" onClick={buscarCadastro}>Buscar no cadastro</button></div>

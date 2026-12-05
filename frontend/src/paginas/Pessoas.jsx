@@ -9,6 +9,7 @@ import MontarOrcamento from '../componentes/MontarOrcamento'
 import { ehPC, enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { dataHora, real } from '../formatos'
+import CampoBusca from '../componentes/CampoBusca'
 
 const SITUACAO = { aberto: 'Em montagem', pendente: 'Furto/pendente', pago: 'Recuperado', cancelado: 'Cancelado' }
 
@@ -271,7 +272,7 @@ export default function Pessoas() {
         </div>
         <div>
           <label htmlFor="p-busca">Buscar (nome, telefone, apartamento ou nº)</label>
-          <input id="p-busca" value={filtro.busca} onChange={(e) => setFiltro({ ...filtro, busca: e.target.value })} />
+          <CampoBusca id="p-busca" value={filtro.busca} onChange={(e) => setFiltro({ ...filtro, busca: e.target.value })} />
         </div>
       </div>
       {dados && dados.pessoas.length === 0 && <p className="cartao">Nenhuma pessoa cadastrada.</p>}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import Aviso from './Aviso'
 import { real } from '../formatos'
+import CampoBusca from './CampoBusca'
 
 // Orçamento: arrastar o produto para uma das caixas (PC) ou tocar nos botões (celular). Preço de venda do mercadinho.
 // Duas caixas: "Levou sem pagar" (é cobrado) e "Pagou no caixa" (abate do valor não pago).
@@ -123,8 +124,9 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
     <div className="orcamento">
       <div className="orc-produtos">
         <label htmlFor={`busca-orc-${o.id}`}>Produtos do Estoque central</label>
-        <input id={`busca-orc-${o.id}`} placeholder="Buscar pelo nome ou código" value={busca} autoComplete="off"
-          onChange={(e) => { setBusca(e.target.value); setEscolheu(false) }} onFocus={limparSeEscolheu} onClick={limparSeEscolheu} />
+        <CampoBusca id={`busca-orc-${o.id}`} placeholder="Buscar pelo nome ou código" value={busca} autoComplete="off"
+          onChange={(e) => { setBusca(e.target.value); setEscolheu(false) }} onFocus={limparSeEscolheu} onClick={limparSeEscolheu}
+          aoLimpar={() => { setBusca(''); setEscolheu(false) }} />
         <p className="sutil so-pc">Arraste o produto para a caixa "Levou sem pagar", ou toque em +.</p>
         <p className="sutil">Toque <strong>+</strong> no que a pessoa levou sem pagar.</p>
         <ul className="orc-lista">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { dataBR, dataHora, real } from '../formatos'
+import CampoBusca from '../componentes/CampoBusca'
 
 const ONDE = ['Vendas', 'Planograma geral']
 
@@ -319,7 +320,7 @@ function ListaCentral({ produtos }) {
       <h3>Lista do estoque central</h3>
       <p className="sutil">{produtos.length} produtos, compostos pelos planogramas de todos os mercadinhos.</p>
       <label htmlFor="busca-central">Buscar</label>
-      <input id="busca-central" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome ou código de barras" />
+      <CampoBusca id="busca-central" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome ou código de barras" />
       <ul className="mini">
         {vistos.slice(0, 200).map((p) => (
           <li key={p.codigo}>{p.nome} <span className="sutil">· {p.codigo} · {real(p.preco_venda)} · saldo {p.saldo}</span>

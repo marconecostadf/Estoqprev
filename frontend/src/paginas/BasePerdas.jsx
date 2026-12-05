@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { dataHora, real } from '../formatos'
+import CampoBusca from '../componentes/CampoBusca'
 
 // Base de perdas (05/12/2026): os produtos levados sem pagar nas ocorrências concluídas.
 // Ficam na base até a dívida ser quitada inteira; orçamento cancelado vira perda definitiva.
@@ -57,7 +58,7 @@ export default function BasePerdas() {
         </div>
         <div><label htmlFor="bp-de">De</label><input id="bp-de" type="date" value={f.de} onChange={campo('de')} /></div>
         <div><label htmlFor="bp-ate">Até</label><input id="bp-ate" type="date" value={f.ate} onChange={campo('ate')} /></div>
-        <div><label htmlFor="bp-busca">Produto</label><input id="bp-busca" placeholder="Nome ou código" value={f.busca} onChange={campo('busca')} /></div>
+        <div><label htmlFor="bp-busca">Produto</label><CampoBusca id="bp-busca" placeholder="Nome ou código" value={f.busca} onChange={campo('busca')} /></div>
         <div>
           <label htmlFor="bp-ver">Ver</label>
           <select id="bp-ver" value={ver} onChange={(e) => setVer(e.target.value)}>

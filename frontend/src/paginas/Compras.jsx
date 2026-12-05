@@ -3,6 +3,7 @@ import { api, token } from '../api'
 import Aviso from '../componentes/Aviso'
 import CampoData from '../componentes/CampoData'
 import { dataBR, dataHora, real } from '../formatos'
+import CampoBusca from '../componentes/CampoBusca'
 
 const ESTADOS = {
   a_comprar: ['A comprar', 'cinza'],
@@ -201,7 +202,7 @@ function CompraCentral({ aoIncluir, aoErrar }) {
         <form className="linha-campos" onSubmit={pesquisar}>
           <div>
             <label htmlFor="central-busca">Nome do produto</label>
-            <input id="central-busca" placeholder="Nome, código ou código de barras" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <CampoBusca id="central-busca" placeholder="Nome, código ou código de barras" value={busca} onChange={(e) => setBusca(e.target.value)} aoLimpar={() => { setBusca(''); setAchados(null) }} />
           </div>
           <div><button type="submit" className="secundario">Pesquisar</button></div>
         </form>
