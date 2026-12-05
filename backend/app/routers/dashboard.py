@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from ..calculos import valor
 from ..db import get_db
+from ..quebras import produtos_acabando
 from ..validades_mercadinho import registros_validade
 from ..security import usuario_atual
 from ..util import saida
@@ -54,6 +55,9 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
             }
         else:
             cards["lista_compra"] = None
+
+    if perms & {"lista_compra", "compras"}:
+        cards["produtos_acabando"] = await produtos_acabando(db)
 
     if perms & {"lista_compra", "estoque_central", "separacao"}:
         por_merc: dict[str, dict] = {}

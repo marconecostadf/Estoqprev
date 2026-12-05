@@ -25,7 +25,7 @@ async def test_dashboard_admin_tem_os_8_cartoes(client, admin, db):
                                                                     "custo_unitario": 2.5, "motivo": "Saldo inicial"})
     await client.post("/api/lista-compra/gerar", headers=admin)
     d = (await client.get("/api/dashboard", headers=admin)).json()
-    assert set(d) == {"validade", "validade_mercadinhos", "central", "movimentacoes", "lista_compra", "separacao", "importacoes"}
+    assert set(d) == {"validade", "validade_mercadinhos", "central", "movimentacoes", "lista_compra", "separacao", "importacoes", "produtos_acabando"}
     assert len(d["validade"]["vencidos"]) == 1
     assert d["central"] == {"produtos": 1, "unidades": 4, "valor_total": 10.0}
     assert len(d["movimentacoes"]) == 1
@@ -50,5 +50,5 @@ async def test_dashboard_respeita_o_perfil(client, admin, criar_funcionario):
     assert (await client.get("/api/dashboard", headers=token)).json() == {}
     await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["lista_compra"]})
     d = (await client.get("/api/dashboard", headers=token)).json()
-    assert set(d) == {"lista_compra", "separacao", "importacoes"}
+    assert set(d) == {"lista_compra", "separacao", "importacoes", "produtos_acabando"}
     assert "central" not in d and "validade" not in d
