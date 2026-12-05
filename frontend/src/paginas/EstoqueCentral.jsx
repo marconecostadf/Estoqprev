@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import AlertaValidade from '../componentes/AlertaValidade'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
+import CampoBusca from '../componentes/CampoBusca'
+import JanelaAncorada from '../componentes/JanelaAncorada'
 import { dataBR, dataHora, numeroBR, real } from '../formatos'
 
 const SITUACAO = {
@@ -66,19 +68,22 @@ function Saldo({ aviso, alertaInicial }) {
     return () => clearTimeout(t)
   }, [busca, soAlerta]) // eslint-disable-line
 
+  const [erroAjuste, setErroAjuste] = useState('')
+  const fecharAjuste = useCallback(() => { setAjuste(null); setErroAjuste('') }, [])
+
   async function salvarAjuste(e) {
     e.preventDefault()
-    setErro('')
-    if (ajuste.quantidade === '') { setErro('Informe quantas unidades ficaram no lote (pode ser 0).'); return }
+    setErroAjuste('')
+    if (ajuste.quantidade === '') { setErroAjuste('Informe quantas unidades ficaram no lote (pode ser 0).'); return }
     const n = parseInt(ajuste.quantidade, 10)
     const dif = n - ajuste.lote.quantidade
-    if (dif === 0) { setErro(`O lote já tem ${n} unidade(s). Informe uma quantidade diferente.`); return }
+    if (dif === 0) { setErroAjuste(`O lote já tem ${n} unidade(s). Informe uma quantidade diferente.`); return }
     try {
       await api('/central/ajustes', { metodo: 'POST', corpo: { lote_id: ajuste.lote.id, quantidade_final: n, motivo: ajuste.motivo } })
       aviso(`Ajuste registrado: ${dif > 0 ? '+' : ''}${dif} unidade(s). O lote ficou com ${n}.`)
       setAjuste(null)
       carregar()
-    } catch (e) { setErro(e.message) }
+    } catch (e) { setErroAjuste(e.message) }
   }
 
   async function salvarValidade(e) {
@@ -100,9 +105,10 @@ function Saldo({ aviso, alertaInicial }) {
   return (
     <div>
       <form className="acoes" onSubmit={(e) => { e.preventDefault(); carregar() }}>
-        <div className="com-janela" style={{ maxWidth: 280, width: '100%' }}>
-          <input aria-label="Buscar produto" placeholder="Digite o código ou o nome" value={busca} autoComplete="off"
-            onChange={(e) => { setBusca(e.target.value); setJanela(true) }} onBlur={() => setJanela(false)} onFocus={() => setJanela(true)} />
+        <div className="com-janela busca-saldo">
+          <CampoBusca aria-label="Buscar produto" placeholder="Digite o código ou o nome" value={busca} autoComplete="off"
+            onChange={(e) => { setBusca(e.target.value); setJanela(true) }} onBlur={() => setJanela(false)} onFocus={() => setJanela(true)}
+            aoLimpar={() => { setBusca(''); setJanela(false) }} />
           {janela && busca.trim() && dados && (
             <JanelaPesquisa rotulo="Produtos encontrados"
               itens={dados.produtos.map((p) => ({ codigo: p.produto_codigo, nome: p.produto_nome, detalhe: `${p.quantidade} un` }))}
@@ -139,7 +145,7 @@ function Saldo({ aviso, alertaInicial }) {
                       <td>{l.quantidade}</td>
                       <td>{real(l.custo_unitario)}</td>
                       <td className="acoes-lote">
-                        <button className="secundario pequeno" onClick={() => { setNovaVal(null); setAjuste({ lote: l, produto: p, quantidade: '', motivo: '' }) }}>Ajustar</button>
+                        <button className="secundario pequeno" onClick={(ev) => { setNovaVal(null); setErroAjuste(''); setAjuste({ lote: l, produto: p, quantidade: '', motivo: '', ancora: ev.currentTarget.getBoundingClientRect() }) }}>Ajustar</button>
                         <button className="secundario pequeno" onClick={() => { setAjuste(null); setNovaVal({ lote: l, produto: p, validade: l.validades_posteriores?.[0] || '', semValidade: false, motivo: '', conferido: false }) }}>Alterar validade</button>
                       </td>
                     </tr>
@@ -168,16 +174,19 @@ function Saldo({ aviso, alertaInicial }) {
         </form>
       )}
       {ajuste && (
-        <form className="cartao formulario" onSubmit={salvarAjuste} aria-label="Ajuste de lote">
-          <h3>Ajustar lote</h3>
-          <p>{ajuste.produto.produto_nome} · validade {dataBR(ajuste.lote.validade)} · saldo {ajuste.lote.quantidade}</p>
-          <label>Quantidade que ficou no lote (0 zera o lote)<input inputMode="numeric" value={ajuste.quantidade} onChange={(e) => setAjuste({ ...ajuste, quantidade: e.target.value.replace(/\D/g, '') })} /></label>
-          <label>Motivo<input value={ajuste.motivo} onChange={(e) => setAjuste({ ...ajuste, motivo: e.target.value })} placeholder="Opcional" /></label>
-          <div className="acoes">
-            <button type="submit">Salvar ajuste</button>
-            <button type="button" className="secundario" onClick={() => setAjuste(null)}>Cancelar</button>
-          </div>
-        </form>
+        <JanelaAncorada ancora={ajuste.ancora} aoFechar={fecharAjuste} className="janela-ajuste">
+          <form onSubmit={salvarAjuste} aria-label="Ajuste de lote">
+            <h3>Ajustar lote</h3>
+            <Aviso erro={erroAjuste} />
+            <p className="janela-alvo">{ajuste.produto.produto_nome} · validade {dataBR(ajuste.lote.validade)} · saldo {ajuste.lote.quantidade}</p>
+            <label>Quantidade que ficou no lote (0 zera o lote)<input autoFocus inputMode="numeric" value={ajuste.quantidade} onChange={(e) => setAjuste({ ...ajuste, quantidade: e.target.value.replace(/\D/g, '') })} /></label>
+            <label>Motivo<input value={ajuste.motivo} onChange={(e) => setAjuste({ ...ajuste, motivo: e.target.value })} placeholder="Opcional" /></label>
+            <div className="acoes">
+              <button type="submit">Salvar ajuste</button>
+              <button type="button" className="secundario" onClick={fecharAjuste}>Cancelar</button>
+            </div>
+          </form>
+        </JanelaAncorada>
       )}
     </div>
   )
@@ -243,7 +252,7 @@ function NovaEntrada({ aviso }) {
         <>
           <form className="acoes" onSubmit={(e) => e.preventDefault()}>
             <div className="com-janela" style={{ maxWidth: 340, width: '100%' }}>
-              <input aria-label="Produto" placeholder="Digite o código, código de barras ou nome" value={busca} autoComplete="off" onChange={(e) => setBusca(e.target.value)} />
+              <CampoBusca aria-label="Produto" placeholder="Digite o código, código de barras ou nome" value={busca} autoComplete="off" onChange={(e) => setBusca(e.target.value)} />
               <JanelaPesquisa rotulo="Produtos encontrados" escolher={(p) => escolher(achados.find((a) => a.codigo === p.codigo))}
                 itens={achados.map((p) => ({ codigo: p.codigo, nome: p.nome,
                   detalhe: [p.codigo_barras && p.codigo_barras !== p.codigo ? p.codigo_barras : null, `venda ${real(p.preco_venda)}`].filter(Boolean).join(' · ') }))} />
@@ -295,7 +304,7 @@ function Historico() {
             {Object.entries(dados.tipos).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
-        <label>Código do produto<input value={filtro.produto_codigo} onChange={(e) => setFiltro({ ...filtro, produto_codigo: e.target.value })} /></label>
+        <label>Código do produto<CampoBusca value={filtro.produto_codigo} onChange={(e) => setFiltro({ ...filtro, produto_codigo: e.target.value })} /></label>
         <label>De<input type="date" value={filtro.de} onChange={(e) => setFiltro({ ...filtro, de: e.target.value })} /></label>
         <label>Até<input type="date" value={filtro.ate} onChange={(e) => setFiltro({ ...filtro, ate: e.target.value })} /></label>
         <button type="submit" className="secundario">Filtrar</button>
@@ -371,7 +380,7 @@ function NiveisCentral({ aviso }) {
       <Aviso erro={erro} />
       <p className="sutil">Quando o saldo chega no estoque crítico ou abaixo, o produto entra na lista de compra direto para o estoque central, comprando até o estoque ideal. Com crítico zero, o produto não entra.</p>
       <div className="filtros-compra">
-        <div><label htmlFor="busca-nivel">Produto</label><input id="busca-nivel" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome ou código de barras" /></div>
+        <div><label htmlFor="busca-nivel">Produto</label><CampoBusca id="busca-nivel" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome ou código de barras" /></div>
         <label className="opcao"><input type="checkbox" checked={soAbaixo} onChange={(e) => setSoAbaixo(e.target.checked)} /> Só os que precisam comprar</label>
       </div>
       {itens && visiveis.length === 0 && <p className="sutil">Nenhum produto.</p>}

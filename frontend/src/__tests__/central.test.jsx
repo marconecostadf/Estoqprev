@@ -213,3 +213,41 @@ test('lista e janela mostram os 6 últimos dígitos do código na frente do nome
   const janela = await screen.findByRole('listbox', { name: 'Produtos encontrados' })
   expect(within(janela).getByRole('button', { name: /567890 TESTE Biscoito/ })).toBeInTheDocument()
 })
+
+test('Ajustar abre janela sobreposta logo abaixo do botão; fecha tocando fora ou com Esc', async () => {
+  backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  const botao = screen.getAllByRole('button', { name: 'Ajustar' })[1]
+  botao.getBoundingClientRect = () => ({ top: 200, bottom: 240, left: 100, right: 180, width: 80, height: 40 })
+  await userEvent.click(botao)
+  const form = screen.getByRole('form', { name: 'Ajuste de lote' })
+  const janela = form.closest('.janela')
+  expect(janela).toHaveClass('janela-ajuste')
+  expect(janela.style.top).toBe('246px') // 6px abaixo do botão
+  expect(janela.style.left).toBe('100px')
+  expect(within(form).getByLabelText('Quantidade que ficou no lote (0 zera o lote)')).toHaveFocus()
+  // erro aparece dentro da janela
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
+  expect(within(form).getByRole('alert')).toHaveTextContent('Informe quantas unidades ficaram no lote')
+  await userEvent.click(screen.getByTestId('janela-fundo'))
+  expect(screen.queryByRole('form', { name: 'Ajuste de lote' })).not.toBeInTheDocument()
+  await userEvent.click(botao)
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('form', { name: 'Ajuste de lote' })).not.toBeInTheDocument()
+})
+
+test('busca do saldo: campo largo e X apaga o que foi digitado', async () => {
+  backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await screen.findByRole('button', { name: /TESTE Coca/ })
+  const campo = screen.getByLabelText('Buscar produto')
+  expect(campo.closest('.busca-saldo')).not.toBeNull()
+  expect(screen.queryByRole('button', { name: 'Limpar busca' })).not.toBeInTheDocument()
+  await userEvent.type(campo, 'coca')
+  await userEvent.click(screen.getByRole('button', { name: 'Limpar busca' }))
+  expect(campo).toHaveValue('')
+  expect(campo).toHaveFocus()
+  expect(screen.queryByRole('button', { name: 'Limpar busca' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('listbox', { name: 'Produtos encontrados' })).not.toBeInTheDocument()
+})

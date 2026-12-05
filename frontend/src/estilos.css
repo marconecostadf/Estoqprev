@@ -494,3 +494,13 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .notificacoes { display: grid; gap: .4rem; }
 .saldo-nivel { display: flex; gap: .4rem; align-items: center; white-space: nowrap; }
 .aviso-rascunho { padding: .5rem .8rem; border-radius: 8px; background: #fffbeb; border: 1px solid var(--ouro); }
+
+/* Campo de busca com X para limpar (05/12/2026) */
+.campo-busca { position: relative; display: block; width: 100%; }
+.campo-busca > input { padding-right: 2.6rem; }
+.campo-busca > .limpar-busca { position: absolute; right: .25rem; top: calc(50% + .125rem); transform: translateY(-50%);
+  background: transparent; color: var(--sutil); border: 0; padding: 0; min-height: 36px; width: 36px; font-size: 1.5rem; line-height: 1; border-radius: 50%; }
+.campo-busca > .limpar-busca:hover, .campo-busca > .limpar-busca:focus { background: #f3f4f6; color: var(--texto); }
+/* Estoque central, aba Saldo: busca larga */
+.busca-saldo { flex: 1 1 420px; max-width: 640px; min-width: 0; }
+.janela.janela-ajuste label { display: block; margin-top: .5rem; }
