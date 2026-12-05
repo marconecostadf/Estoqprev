@@ -91,19 +91,35 @@ test('nova entrada: busca o produto, sugere o custo e registra', async () => {
     produto_codigo: '1001', quantidade: 12, custo_unitario: 9.59, motivo: 'Saldo inicial', validade: '2027-03-10' })
 })
 
-test('pesquisa dinâmica: o saldo filtra a cada letra digitada, sem botão Buscar', async () => {
+test('pesquisa dinâmica: o saldo filtra a cada letra digitada, sem botão Buscar e sem lista suspensa', async () => {
   const chamadas = backend()
   renderizar('/estoque-central', { logadoComo: U })
   await screen.findByRole('button', { name: /TESTE Coca/ })
   expect(screen.queryByRole('button', { name: 'Buscar' })).not.toBeInTheDocument()
   await userEvent.type(screen.getByLabelText('Buscar produto'), 'co')
   await waitFor(() => expect(chamadas.some((c) => c.caminho === '/central/saldo?busca=co')).toBe(true))
-  // janela com até 5 produtos; escolher abre o produto
-  const janela = await screen.findByRole('listbox', { name: 'Produtos encontrados' })
-  await userEvent.click(within(janela).getByRole('button', { name: /TESTE Coca/ }))
+  // a lista de produtos é que filtra; nada fica sobreposto a ela
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-  expect(screen.getByLabelText('Buscar produto')).toHaveValue('1001')
-  expect(screen.getByRole('button', { name: /TESTE Coca/ })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('button', { name: /TESTE Coca/ })).toBeInTheDocument()
+})
+
+test('filtro Todos mostra os produtos cadastrados no central, inclusive sem saldo', async () => {
+  const comZero = { ...SALDO, produtos: [...SALDO.produtos, { produto_codigo: '1002', produto_nome: 'TESTE Pipoca', quantidade: 0,
+    valor_total: 0, situacao: 'sem_saldo', lotes: [] }] }
+  const chamadas = backend({ 'GET /central/saldo': (_c, url) => [200, String(url).includes('todos=true') ? comZero : SALDO] })
+  renderizar('/estoque-central', { logadoComo: U })
+  await screen.findByRole('button', { name: /TESTE Coca/ })
+  expect(screen.getByLabelText('Mostrar')).toHaveValue('saldo')
+  expect(screen.queryByRole('button', { name: /TESTE Pipoca/ })).not.toBeInTheDocument()
+  await userEvent.selectOptions(screen.getByLabelText('Mostrar'), 'todos')
+  await waitFor(() => expect(chamadas.some((c) => c.caminho === '/central/saldo?todos=true')).toBe(true))
+  const pipoca = await screen.findByRole('button', { name: /TESTE Pipoca/ })
+  expect(pipoca).toHaveTextContent('0 un')
+  expect(pipoca).toHaveTextContent('Sem saldo')
+  await userEvent.click(pipoca)
+  expect(screen.getByText(/Sem saldo no estoque central/)).toBeInTheDocument()
+  await userEvent.selectOptions(screen.getByLabelText('Mostrar'), 'alerta')
+  await waitFor(() => expect(chamadas.some((c) => c.caminho === '/central/saldo?so_alerta=true')).toBe(true))
 })
 
 test('nova entrada: janela com rolagem mostra todos os produtos encontrados', async () => {
@@ -199,7 +215,7 @@ test('alterar validade exige a conferência e envia a nova data', async () => {
   expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ validade: '2027-02-27', motivo: 'Vencidos retirados', conferido_sem_vencidos: true })
 })
 
-test('lista e janela mostram os 6 últimos dígitos do código na frente do nome', async () => {
+test('lista mostra os 6 últimos dígitos do código na frente do nome', async () => {
   simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /central/saldo': () => [200, { produtos: [{ produto_codigo: '7891234567890', produto_nome: 'TESTE Biscoito', quantidade: 3, valor_total: 6,
@@ -209,9 +225,6 @@ test('lista e janela mostram os 6 últimos dígitos do código na frente do nome
   const linha = await screen.findByRole('button', { name: /TESTE Biscoito/ })
   expect(linha).toHaveTextContent(/^567890 TESTE Biscoito/)
   expect(linha).not.toHaveTextContent('7891234567890')
-  await userEvent.type(screen.getByLabelText('Buscar produto'), 'bis')
-  const janela = await screen.findByRole('listbox', { name: 'Produtos encontrados' })
-  expect(within(janela).getByRole('button', { name: /567890 TESTE Biscoito/ })).toBeInTheDocument()
 })
 
 test('Ajustar abre janela sobreposta logo abaixo do botão; fecha tocando fora ou com Esc', async () => {

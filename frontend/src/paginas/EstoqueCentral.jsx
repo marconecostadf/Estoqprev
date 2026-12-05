@@ -12,6 +12,7 @@ const SITUACAO = {
   alerta: { rotulo: 'Vence em breve', classe: 'destaque' },
   ok: { rotulo: 'No prazo', classe: 'verde' },
   sem_validade: { rotulo: 'Sem validade', classe: 'cinza' },
+  sem_saldo: { rotulo: 'Sem saldo', classe: 'cinza' },
 }
 
 function Validade({ lote }) {
@@ -49,8 +50,8 @@ function JanelaPesquisa({ itens, escolher, rotulo }) {
 function Saldo({ aviso, alertaInicial }) {
   const [dados, setDados] = useState(null)
   const [busca, setBusca] = useState('')
-  const [janela, setJanela] = useState(false)
-  const [soAlerta, setSoAlerta] = useState(!!alertaInicial)
+  // filtro: com saldo (padrão), todos os produtos cadastrados no central, ou só vencidos e vencendo
+  const [mostrar, setMostrar] = useState(alertaInicial ? 'alerta' : 'saldo')
   const [novaVal, setNovaVal] = useState(null) // { lote, produto, validade, semValidade, motivo, conferido }
   const [aberto, setAberto] = useState({})
   const [ajuste, setAjuste] = useState(null) // { lote, quantidade, motivo, sentido }
@@ -59,14 +60,15 @@ function Saldo({ aviso, alertaInicial }) {
   async function carregar() {
     const q = new URLSearchParams()
     if (busca.trim()) q.set('busca', busca.trim())
-    if (soAlerta) q.set('so_alerta', 'true')
+    if (mostrar === 'alerta') q.set('so_alerta', 'true')
+    if (mostrar === 'todos') q.set('todos', 'true')
     try { setDados(await api(`/central/saldo?${q}`)) } catch (e) { setErro(e.message) }
   }
   // pesquisa dinâmica: filtra a cada letra digitada (espera um instante para não chamar o servidor a cada tecla)
   useEffect(() => {
     const t = setTimeout(carregar, busca ? 250 : 0)
     return () => clearTimeout(t)
-  }, [busca, soAlerta]) // eslint-disable-line
+  }, [busca, mostrar]) // eslint-disable-line
 
   const [erroAjuste, setErroAjuste] = useState('')
   const fecharAjuste = useCallback(() => { setAjuste(null); setErroAjuste('') }, [])
@@ -105,17 +107,18 @@ function Saldo({ aviso, alertaInicial }) {
   return (
     <div>
       <form className="acoes" onSubmit={(e) => { e.preventDefault(); carregar() }}>
-        <div className="com-janela busca-saldo">
+        {/* a própria lista filtra a cada letra; sem lista suspensa por cima dos produtos (pedido 05/12/2026) */}
+        <div className="busca-saldo">
           <CampoBusca aria-label="Buscar produto" placeholder="Digite o código ou o nome" value={busca} autoComplete="off"
-            onChange={(e) => { setBusca(e.target.value); setJanela(true) }} onBlur={() => setJanela(false)} onFocus={() => setJanela(true)}
-            aoLimpar={() => { setBusca(''); setJanela(false) }} />
-          {janela && busca.trim() && dados && (
-            <JanelaPesquisa rotulo="Produtos encontrados"
-              itens={dados.produtos.map((p) => ({ codigo: p.produto_codigo, nome: p.produto_nome, detalhe: `${p.quantidade} un` }))}
-              escolher={(p) => { setBusca(p.codigo); setJanela(false); setAberto({ ...aberto, [p.codigo]: true }) }} />
-          )}
+            onChange={(e) => setBusca(e.target.value)} aoLimpar={() => setBusca('')} />
         </div>
-        <label className="linha"><input type="checkbox" checked={soAlerta} onChange={(e) => setSoAlerta(e.target.checked)} /> Só vencidos e vencendo</label>
+        <label className="linha">Mostrar
+          <select aria-label="Mostrar" value={mostrar} onChange={(e) => setMostrar(e.target.value)}>
+            <option value="saldo">Com saldo</option>
+            <option value="todos">Todos</option>
+            <option value="alerta">Só vencidos e vencendo</option>
+          </select>
+        </label>
       </form>
       <Aviso erro={erro} />
       {dados && (
@@ -124,7 +127,7 @@ function Saldo({ aviso, alertaInicial }) {
           Alerta de validade: {dados.prazo_alerta_dias} dias.
         </p>
       )}
-      {dados?.produtos.length === 0 && <p className="cartao">Nenhum produto com saldo no estoque central.</p>}
+      {dados?.produtos.length === 0 && <p className="cartao">{mostrar === 'todos' ? 'Nenhum produto cadastrado no estoque central.' : 'Nenhum produto com saldo no estoque central.'}</p>}
       <ul className="lista">
         {dados?.produtos.map((p) => (
           <li key={p.produto_codigo} className={`cartao borda-${p.situacao}`}>
@@ -135,7 +138,10 @@ function Saldo({ aviso, alertaInicial }) {
                 {p.situacao !== 'ok' && p.situacao !== 'sem_validade' && <> <span className={`etiqueta ${SITUACAO[p.situacao].classe}`}>{SITUACAO[p.situacao].rotulo}</span></>}
               </span>
             </button>
-            {aberto[p.produto_codigo] && (
+            {aberto[p.produto_codigo] && p.lotes.length === 0 && (
+              <p className="sutil">Sem saldo no estoque central. Para dar entrada, use a aba Nova entrada.</p>
+            )}
+            {aberto[p.produto_codigo] && p.lotes.length > 0 && (
               <table className="lotes">
                 <thead><tr><th>Validade</th><th>Qtd.</th><th>Custo un.</th><th></th></tr></thead>
                 <tbody>
