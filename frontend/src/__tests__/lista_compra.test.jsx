@@ -106,3 +106,24 @@ test('mostra no fim o resumo da geração', async () => {
   expect(within(resumo).getByTestId('resumo-transferir')).toHaveTextContent('3 produto(s) · 14 un')
   expect(within(resumo).getByRole('link', { name: 'Validade e transferências' })).toHaveAttribute('href', '/validade')
 })
+
+test('histórico mostra uma lista por mercadinho e dia, com filtro de mercadinho', async () => {
+  const H = (id, mid, nome, dia, extra = {}) => ({ id, mercadinho_id: mid, mercadinho_nome: nome, dia, data: `${dia}T15:30:00Z`,
+    funcionario_nome: 'Admin Teste', modo_nome: 'Produtos do planograma', produtos: 1, unidades_comprar: 5, unidades_central: 3, valor_compra: 45,
+    itens: [{ produto_codigo: '1001', produto_nome: 'TESTE Coca', comprar: 5, do_central: 3 }], ...extra })
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, { geracao: null, itens_compra: [], separacoes: [] }],
+    'GET /lista-compra/historico': () => [200, [H('P:2026-12-05', 'P', 'Mercadinho P', '2026-12-05'),
+      H('A:2026-12-05', 'A', 'Mercadinho A', '2026-12-05', { produtos: 0, unidades_comprar: 0, unidades_central: 0, valor_compra: 0, itens: [] }),
+      H('P:2026-12-04', 'P', 'Mercadinho P', '2026-12-04')]],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Histórico' }))
+  expect(await screen.findAllByTestId('historico-lista')).toHaveLength(3)
+  expect(screen.getAllByTestId('historico-lista')[0]).toHaveTextContent('05/12/2026 · Mercadinho P')
+  expect(screen.getAllByTestId('historico-lista')[0]).toHaveTextContent('5 un a comprar · 3 un do central')
+  await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'P')
+  expect(screen.getAllByTestId('historico-lista').map((h) => h.textContent.slice(0, 10))).toEqual(['05/12/2026', '04/12/2026'])
+  expect(screen.queryByText('Gerar lista')).not.toBeInTheDocument()
+})

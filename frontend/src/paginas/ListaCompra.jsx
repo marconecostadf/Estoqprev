@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import Validade from '../componentes/Validade'
-import { dataHora, real } from '../formatos'
+import { dataBR, dataHora, real } from '../formatos'
 
 // Resumo no fim da lista: o que entrou, mudou ou saiu em relação à lista anterior, o que vem do central
 // e o que pode ser transferido pela validade.
@@ -38,7 +38,58 @@ function ResumoGeracao({ g, separacoes }) {
   )
 }
 
+// Histórico: a lista de cada mercadinho, uma por dia (a última gerada no dia fica guardada).
+function Historico() {
+  const [registros, setRegistros] = useState(null)
+  const [mercadinho, setMercadinho] = useState('')
+  const [erro, setErro] = useState('')
+  useEffect(() => { api('/lista-compra/historico').then(setRegistros).catch((e) => setErro(e.message)) }, [])
+  const mercadinhos = [...new Map((registros || []).map((h) => [h.mercadinho_id, h.mercadinho_nome])).entries()]
+    .sort((a, b) => (a[1] || '').localeCompare(b[1] || ''))
+  const visiveis = (registros || []).filter((h) => !mercadinho || h.mercadinho_id === mercadinho)
+  return (
+    <section aria-label="Histórico de listas">
+      <Aviso erro={erro} />
+      {registros && registros.length === 0 && <p className="cartao">Nenhuma lista guardada ainda. O histórico começa na próxima vez que a lista for gerada.</p>}
+      {registros && registros.length > 0 && (
+        <div className="filtros-compra">
+          <div>
+            <label htmlFor="historico-mercadinho">Mercadinho</label>
+            <select id="historico-mercadinho" value={mercadinho} onChange={(e) => setMercadinho(e.target.value)}>
+              <option value="">Todos os mercadinhos</option>
+              {mercadinhos.map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
+            </select>
+          </div>
+        </div>
+      )}
+      <ul className="lista">
+        {visiveis.map((h) => (
+          <li key={h.id} className="cartao historico-lista" data-testid="historico-lista">
+            <details>
+              <summary>
+                <strong>{dataBR(h.dia)} · {h.mercadinho_nome}</strong>
+                <span className="sutil"> {h.produtos} produto(s) · {h.unidades_comprar} un a comprar · {h.unidades_central} un do central · {real(h.valor_compra)}</span>
+              </summary>
+              <p className="sutil">Gerada às {new Date(h.data).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} por {h.funcionario_nome}{h.modo_nome ? ` · ${h.modo_nome}` : ''}.</p>
+              {h.itens.length === 0 ? <p className="sutil">Nada pedido para este mercadinho neste dia.</p> : (
+                <ul className="mini">
+                  {h.itens.map((i) => (
+                    <li key={i.produto_codigo}>
+                      <strong>{i.produto_nome}</strong>: {i.comprar > 0 && `${i.comprar} un a comprar`}{i.comprar > 0 && i.do_central > 0 && ' · '}{i.do_central > 0 && `${i.do_central} un do central`}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export default function ListaCompra() {
+  const [visao, setVisao] = useState('atual')
   const [dados, setDados] = useState(null)
   const [aba, setAba] = useState('comprar')
   const [confirmar, setConfirmar] = useState(false)
@@ -65,6 +116,12 @@ export default function ListaCompra() {
       <div className="cabecalho">
         <h2>Lista de compra</h2>
       </div>
+      <div className="abas nao-imprimir" role="tablist" aria-label="Lista ou histórico">
+        <button role="tab" aria-selected={visao === 'atual'} className={visao === 'atual' ? 'aba ativa' : 'aba'} onClick={() => setVisao('atual')}>Lista atual</button>
+        <button role="tab" aria-selected={visao === 'historico'} className={visao === 'historico' ? 'aba ativa' : 'aba'} onClick={() => setVisao('historico')}>Histórico</button>
+      </div>
+      {visao === 'historico' && <Historico />}
+      {visao === 'atual' && <>
       {!confirmar && (
         <div className="cartao nao-imprimir gerar-lista" role="group" aria-label="O que comprar">
           <h3>O que comprar</h3>
@@ -150,6 +207,7 @@ export default function ListaCompra() {
           <ResumoGeracao g={g} separacoes={dados.separacoes} />
         </>
       )}
+      </>}
     </section>
   )
 }

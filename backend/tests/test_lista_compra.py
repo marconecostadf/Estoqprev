@@ -269,3 +269,33 @@ async def test_resumo_da_geracao_incluidos_alterados_central_e_transferencia(cli
     assert r["produtos_do_central"] == 1 and r["unidades_do_central"] == 3
     # só a do A (o B pede o produto); a do B não tem outro mercadinho pedindo; vencido não conta
     assert (r["transferir_validade_produtos"], r["transferir_validade_unidades"]) == (1, 4)
+
+
+async def test_historico_por_mercadinho_guarda_uma_lista_por_dia(client, admin, cenario, db, criar_funcionario):
+    estoque, central = cenario
+    await central(3)
+    await estoque("P", minimo=10, local=2)   # 8: 3 do central e 5 a comprar
+    await estoque("A", minimo=6, local=0)    # 6 a comprar
+    await gerar(client, admin)
+    r = await client.get("/api/lista-compra/historico", headers=admin)
+    assert r.status_code == 200, r.text
+    hist = {h["mercadinho_id"]: h for h in r.json()}
+    assert set(hist) == {"P", "A", "B"}  # todos os mercadinhos ativos, mesmo sem nada a pedir
+    assert hist["P"]["unidades_central"] == 3 and hist["P"]["unidades_comprar"] == 5
+    assert hist["A"]["itens"][0]["comprar"] == 6 and hist["B"]["produtos"] == 0
+    # gerar de novo no mesmo dia substitui o registro do dia (continua um por mercadinho)
+    await db.estoque_mercadinho.update_one({"_id": "A-1001"}, {"$set": {"quantidade_pedida": 2}})
+    await gerar(client, admin)
+    so_a = (await client.get("/api/lista-compra/historico?mercadinho_id=A", headers=admin)).json()
+    assert len(so_a) == 1 and so_a[0]["unidades_comprar"] == 2
+    assert await db.historico_lista_compra.count_documents({}) == 3
+    # um dia anterior continua guardado
+    await db.historico_lista_compra.insert_one({**{k: v for k, v in (await db.historico_lista_compra.find_one({"_id": so_a[0]["id"]})).items()},
+                                                "_id": "A:2026-01-01", "dia": "2026-01-01"})
+    so_a = (await client.get("/api/lista-compra/historico?mercadinho_id=A", headers=admin)).json()
+    assert [h["dia"] for h in so_a][1] == "2026-01-01" and len(so_a) == 2
+    # Limpar base do planograma não apaga o histórico
+    await client.post("/api/planograma/limpar-base", headers=admin)
+    assert await db.historico_lista_compra.count_documents({}) == 4
+    _, h = await criar_funcionario("comprador")
+    assert (await client.get("/api/lista-compra/historico", headers=h)).status_code == 403

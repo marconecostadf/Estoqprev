@@ -15,12 +15,14 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..auditoria import registrar
 from ..calculos import custo_de_compra
+from ..config import settings
 from ..db import get_db, marca_teste
 from ..validades_mercadinho import registros_validade
 from ..security import exige
@@ -258,8 +260,40 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         "prazo_alerta_dias": params["prazo_alerta_validade_dias"], "mudancas": mudancas,
     })
     await db.geracoes_lista.insert_one(geracao)
+    await _gravar_historico(db, geracao, mercadinhos, itens, separacoes)
     await registrar("lista_compra_gerada", usuario, "geracao_lista", geracao_id, resumo)
     return await _montar(db, geracao)
+
+
+async def _gravar_historico(db, geracao: dict, mercadinhos: dict, itens: list, separacoes: list) -> None:
+    """Histórico da lista por mercadinho, um registro por dia (pedido de 05/12/2026).
+
+    A chave é mercadinho + dia (fuso do app): gerar de novo no mesmo dia substitui o registro daquele dia.
+    Fica guardado mesmo com "Limpar base" e com listas novas; só some com a limpeza dos dados de teste.
+    """
+    dia = geracao["data"].astimezone(ZoneInfo(settings.fuso)).date().isoformat()
+    por_merc: dict[str, dict] = {mid: {} for mid in mercadinhos}
+    for i in itens:
+        for d in i["destinos"]:
+            linha = por_merc.setdefault(d["mercadinho_id"], {}).setdefault(i["produto_codigo"], {
+                "produto_codigo": i["produto_codigo"], "produto_nome": i.get("produto_nome"), "categoria": i.get("categoria"),
+                "comprar": 0, "do_central": 0, "preco_compra": d.get("preco_compra"), "preco_venda": d.get("preco_venda")})
+            linha["comprar"] += d["quantidade"]
+    for sep in separacoes:
+        linha = por_merc.setdefault(sep["mercadinho_id"], {}).setdefault(sep["produto_codigo"], {
+            "produto_codigo": sep["produto_codigo"], "produto_nome": sep.get("produto_nome"), "categoria": None,
+            "comprar": 0, "do_central": 0, "preco_compra": None, "preco_venda": None})
+        linha["do_central"] += sep["quantidade"]
+    for mid, linhas in por_merc.items():
+        m = mercadinhos.get(mid, {})
+        lista = sorted(linhas.values(), key=lambda x: x["produto_nome"] or "")
+        await db.historico_lista_compra.replace_one({"_id": f"{mid}:{dia}"}, marca_teste({
+            "_id": f"{mid}:{dia}", "mercadinho_id": mid, "mercadinho_nome": m.get("nome"), "dia": dia,
+            "data": geracao["data"], "geracao_id": geracao["_id"], "modo_nome": geracao.get("modo_nome"),
+            "funcionario_nome": geracao.get("funcionario_nome"), "itens": lista, "produtos": len(lista),
+            "unidades_comprar": sum(x["comprar"] for x in lista), "unidades_central": sum(x["do_central"] for x in lista),
+            "valor_compra": round(sum(x["comprar"] * (x["preco_compra"] or 0) for x in lista), 2),
+        }), upsert=True)
 
 
 async def _para_transferir_pela_validade(db, prazo: int) -> dict:
@@ -303,3 +337,11 @@ async def atual(_: dict = Depends(pode)):
 async def geracoes(_: dict = Depends(pode)):
     cur = get_db().geracoes_lista.find({}, {"vencidos_retidos": 0}).sort("data", -1).limit(30)
     return [saida(g) async for g in cur]
+
+
+@router.get("/historico")
+async def historico(mercadinho_id: str | None = None, _: dict = Depends(pode)):
+    """Listas guardadas por mercadinho, uma por dia, da mais nova para a mais antiga."""
+    filtro = {"mercadinho_id": mercadinho_id} if mercadinho_id else {}
+    cur = get_db().historico_lista_compra.find(filtro).sort([("dia", -1), ("mercadinho_nome", 1)]).limit(200)
+    return [saida(h) async for h in cur]
