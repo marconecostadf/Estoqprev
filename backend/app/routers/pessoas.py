@@ -211,14 +211,24 @@ async def orcamento_aberto(pessoa: dict, usuario: dict) -> dict:
 
 
 async def preco_venda(mercadinho_id: str, codigo: str) -> tuple[float | None, str | None]:
+    """Preço de venda do produto no mercadinho e o nome dele.
+
+    05/12/2026: o nome vem primeiro do Estoque central (a lista de produtos usada na ocorrência); o preço vem do
+    planograma do mercadinho e, se ele não tiver, do preço do central."""
     db = get_db()
     pr = await db.precos_mercadinho.find_one({"mercadinho_id": mercadinho_id, "produto_codigo": codigo})
+    cen = await db.produtos_central.find_one({"produto_codigo": codigo}) or {}
     prod = await db.produtos.find_one({"codigo": codigo}) or {}
-    nome = (pr or {}).get("nome") or prod.get("nome")
+    nome = cen.get("nome") or (pr or {}).get("nome") or prod.get("nome")
     if not nome:
         e = await db.estoque_mercadinho.find_one({"mercadinho_id": mercadinho_id, "produto_codigo": codigo})
         nome = (e or {}).get("nome")
-    return ((pr or {}).get("preco_venda") or prod.get("preco_venda")), nome
+    preco = (pr or {}).get("preco_venda")
+    if preco is None:
+        preco = cen.get("preco_venda")
+    if preco is None:
+        preco = prod.get("preco_venda")
+    return preco, nome
 
 
 async def saldo_pendente(pessoa_id: str) -> float:
@@ -454,28 +464,34 @@ async def _orcamento(oid: str, situacoes: tuple[str, ...] | None = None) -> dict
 
 @router.get("/orcamentos/{oid}/produtos")
 async def produtos_orcamento(oid: str, busca: str | None = None, _: dict = Depends(pode_orcar)):
-    """Produtos da tabela de preços do mercadinho da pessoa, com o preço de venda."""
+    """Produtos que podem entrar no orçamento, com o preço de venda.
+
+    05/12/2026 (Marcone): a lista vem do Estoque central (nome de lá), somada aos produtos com preço no planograma
+    do mercadinho. O preço é o do planograma do mercadinho; se ele não tiver, vale o do central. Produto sem preço
+    nenhum aparece, mas não pode ser lançado (preco_venda vazio)."""
     o = await _orcamento(oid)
     db = get_db()
     pct = o.get("percentual_acrescimo") if o["situacao"] != "aberto" else (await ler_parametros())["percentual_acrescimo_cobranca"]
-    filtro: dict = {"mercadinho_id": o["mercadinho_id"]}
-    nomes = {}
-    async for e in db.estoque_mercadinho.find({"mercadinho_id": o["mercadinho_id"]}, {"produto_codigo": 1, "nome": 1}):
-        nomes[e["produto_codigo"]] = e.get("nome")
+    precos = {pr["produto_codigo"]: pr async for pr in db.precos_mercadinho.find({"mercadinho_id": o["mercadinho_id"]})}
+    centrais = {c["produto_codigo"]: c async for c in db.produtos_central.find({"ativo": {"$ne": False}})}
     itens = []
-    async for pr in db.precos_mercadinho.find(filtro):
-        cod = pr["produto_codigo"]
-        nome = pr.get("nome") or nomes.get(cod)
+    for cod in set(precos) | set(centrais):
+        pr, cen = precos.get(cod) or {}, centrais.get(cod) or {}
+        nome = cen.get("nome") or pr.get("nome")
         if not nome:
             prod = await db.produtos.find_one({"codigo": cod}, {"nome": 1})
             nome = (prod or {}).get("nome") or cod
-        itens.append({"produto_codigo": cod, "produto_nome": nome, "preco_venda": pr.get("preco_venda"),
-                      "preco_cobrado": preco_com_acrescimo(pr.get("preco_venda"), pct), "categoria": pr.get("categoria")})
+        pv = pr.get("preco_venda")
+        if pv is None:
+            pv = cen.get("preco_venda")
+        itens.append({"produto_codigo": cod, "produto_nome": nome, "preco_venda": pv,
+                      "preco_cobrado": preco_com_acrescimo(pv, pct) if pv is not None else None,
+                      "categoria": pr.get("categoria") or cen.get("categoria")})
     if busca and busca.strip():
         b = busca.strip()
         t = re.compile(re.escape(b), re.I)
         itens = [i for i in itens if i["produto_codigo"] == b or t.search(i["produto_nome"] or "")]
-    return sorted(itens, key=lambda i: i["produto_nome"] or "")[:300]
+    return sorted(itens, key=lambda i: (i["produto_nome"] or "").lower())
 
 
 def _resumo_itens(o: dict) -> dict:

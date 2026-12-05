@@ -24,6 +24,7 @@ PERMISSOES: dict[str, str] = {
     "pessoas": "Pessoas e orçamento (quem levou sem pagar)",
     "cobranca": "Cobrança e pagamentos pendentes",
     "ocorrencias": "Ocorrências e reconhecimento de reincidentes",
+    "base_perdas": "Base de perdas (produtos levados nas ocorrências até a dívida ser quitada)",
     "sindicos": "Síndicos: cadastro, envios pelo WhatsApp e acompanhamento das respostas",
 }
 

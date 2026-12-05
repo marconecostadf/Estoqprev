@@ -101,3 +101,45 @@ test('cobrança: WhatsApp, link parcial, pagamento à mão e indicadores', async
   expect(chamadas.at(-1).corpo).toEqual({ valor: 3.2, forma: 'dinheiro', observacao: null })
   expect(await within(p).findByText('Pagamento registrado.')).toBeInTheDocument()
 })
+
+test('orçamento: produtos do Estoque central, busca por nome ou código e sem preço não lança', async () => {
+  const lista = [...PRODUTOS, { produto_codigo: '3001', produto_nome: 'Chocolate Ao Leite', preco_venda: null }]
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /pessoas': () => [200, { pessoas: [{ ...PESSOA, saldo_pendente: 0 }], mercadinhos: MERCS }],
+    'GET /pessoas/p1': () => [200, { pessoa: PESSOA, orcamentos: [], envios_sindico: [], sindico: { nome: 'Sr. João', telefone: '5561988887777' } }],
+    'GET /pessoas/p1/orcamento': () => [200, ORC],
+    'GET /pessoas/p1/midia/foto': () => [200, {}],
+    'GET /orcamentos/o1/produtos': () => [200, lista],
+  })
+  renderizar('/pessoas', { logadoComo: U })
+  await userEvent.click(await screen.findByTestId('pessoa'))
+  expect(await screen.findByRole('button', { name: 'Adicionar Chocolate Ao Leite' })).toBeDisabled()
+  expect(screen.getByText('sem preço')).toBeInTheDocument()
+  await userEvent.type(screen.getByLabelText('Produtos do Estoque central'), '200')
+  expect(screen.getAllByTestId('produto-orcamento').map((li) => li.textContent)).toEqual([expect.stringContaining('Pipoca Bacon')])
+  expect(screen.queryByRole('option', { name: /Chocolate/ })).toBeNull() // pago no caixa só com preço
+})
+
+test('base de perdas: abas com totais, lista por ocorrência e somado por produto', async () => {
+  const LINHA = { ocorrencia_id: 'oc1', numero: 7, data_hora: '2026-12-04T18:00:00Z', mercadinho_nome: 'Meridian', pessoa_rotulo: 'Pessoa #3',
+    produto_codigo: '2001', produto_nome: 'Pipoca Bacon', quantidade: 2, preco_venda: 5, valor: 10, situacao: 'base', saldo: 11 }
+  const TOT = { base: { unidades: 2, valor: 10 }, definitiva: { unidades: 0, valor: 0 }, saiu: { unidades: 1, valor: 6 } }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, { ...ADMIN, permissoes: ['base_perdas'] }],
+    'GET /perdas': (_, c) => [200, c.includes('situacao=saiu')
+      ? { linhas: [], produtos: [], totais: TOT, mercadinhos: MERCS }
+      : { linhas: [LINHA], produtos: [{ produto_codigo: '2001', produto_nome: 'Pipoca Bacon', quantidade: 2, valor: 10 }], totais: TOT, mercadinhos: MERCS }],
+  })
+  renderizar('/base-perdas', { logadoComo: ADMIN })
+  const tabela = await screen.findByTestId('perdas-linhas')
+  expect(tabela).toHaveTextContent('#7')
+  expect(tabela).toHaveTextContent('Pipoca Bacon')
+  expect(tabela).toHaveTextContent('R$ 11,00')
+  expect(screen.getByRole('tab', { name: /Na base · 2 un · R\$\s10,00/ })).toHaveAttribute('aria-selected', 'true')
+  await userEvent.selectOptions(screen.getByLabelText('Ver'), 'produtos')
+  expect(screen.getByTestId('perdas-produtos')).toHaveTextContent('Pipoca Bacon')
+  await userEvent.click(screen.getByRole('tab', { name: /Saíram/ }))
+  expect(await screen.findByTestId('perdas-vazia')).toBeInTheDocument()
+  expect(chamadas.some((c) => c.caminho.startsWith('/perdas?') && c.caminho.includes('situacao=saiu'))).toBe(true)
+})
