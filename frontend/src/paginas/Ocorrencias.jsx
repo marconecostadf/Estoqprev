@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import AgendaPesquisa from '../componentes/AgendaPesquisa'
 import Aviso from '../componentes/Aviso'
+import JanelaAncorada from '../componentes/JanelaAncorada'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
@@ -427,6 +428,54 @@ function EnviarSindico({ pessoa, ocorrenciaId }) {
   )
 }
 
+const FORMAS_PAG = { dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão', outro: 'Outro' }
+
+/** Janela sobreposta ao tocar num produto da lista (05/12/2026): marca como pago (total ou parcial) e abate do total.
+ * Quantidade: se falta 1 já vem 1; se falta mais de um vem zerada para preencher. */
+function PagarItem({ orc, item, ancora, aoFechar, aoPagar }) {
+  const falta = item.quantidade - (item.quantidade_paga || 0)
+  const preco = item.preco_cobrado ?? item.preco_venda
+  const [qtd, setQtd] = useState(falta === 1 ? 1 : 0)
+  const [forma, setForma] = useState('dinheiro')
+  const [erro, setErro] = useState('')
+  const [enviando, setEnviando] = useState(false)
+  const valor = (q) => Math.min(Math.round(q * preco * 100) / 100, orc.saldo)
+  async function pagar(q) {
+    if (!(q > 0)) { setErro('Informe a quantidade paga.'); return }
+    setErro(''); setEnviando(true)
+    try {
+      const novo = await api(`/cobranca/orcamentos/${orc.id}/itens/pagamento`, { metodo: 'POST', corpo: { produto_codigo: item.produto_codigo, quantidade: q, forma } })
+      aoPagar(novo, `${q}x ${item.produto_nome} ${q === falta ? 'pago' : 'pago (parcial)'}: ${real(valor(q))} abatido do total.`)
+    } catch (e) { setErro(e.message); setEnviando(false) }
+  }
+  const mudar = (n) => setQtd(Math.max(0, Math.min(falta, n)))
+  return (
+    <JanelaAncorada ancora={ancora} aoFechar={aoFechar} className="janela-pagar" role="dialog" aria-modal="true" aria-label="Marcar como pago">
+      <h3>Marcar como pago</h3>
+      <p className="janela-alvo">{item.produto_nome}</p>
+      <p className="sutil">{item.quantidade} un · {real(preco)} cada{item.quantidade_paga ? ` · já pago ${item.quantidade_paga}` : ''} · falta {falta}</p>
+      <Aviso erro={erro} />
+      <label htmlFor="pi-qtd">Quantidade paga</label>
+      <div className="qtd-linha">
+        <button type="button" className="secundario pequeno" aria-label="Menos" onClick={() => mudar(qtd - 1)}>−</button>
+        <input id="pi-qtd" inputMode="numeric" value={qtd} onFocus={(e) => e.target.select()}
+          onChange={(e) => mudar(Number(e.target.value.replace(/\D/g, '') || 0))} />
+        <button type="button" className="secundario pequeno" aria-label="Mais" onClick={() => mudar(qtd + 1)}>+</button>
+      </div>
+      <p>Valor a abater: <strong data-testid="valor-abater">{real(valor(qtd))}</strong></p>
+      <label htmlFor="pi-forma">Forma</label>
+      <select id="pi-forma" value={forma} onChange={(e) => setForma(e.target.value)}>
+        {Object.entries(FORMAS_PAG).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
+      </select>
+      <div className="acoes">
+        <button type="button" disabled={enviando} onClick={() => pagar(falta)}>Pago total ({falta})</button>
+        <button type="button" className="secundario" disabled={enviando || qtd <= 0 || qtd >= falta} onClick={() => pagar(qtd)}>Pago parcial</button>
+        <button type="button" className="secundario" onClick={aoFechar}>Cancelar</button>
+      </div>
+    </JanelaAncorada>
+  )
+}
+
 const SIT_ORC = { pendente: ['Falta pagar', 'amarelo'], pago: ['Pago', 'verde'], cancelado: ['Cancelado', 'cinza'] }
 
 /** O orçamento da ocorrência concluída: itens, contas e o botão para alterar (enquanto houver saldo a pagar). */
@@ -434,6 +483,7 @@ function OrcamentoConcluido({ d, setD }) {
   const orc = d.orcamento
   const [alterando, setAlterando] = useState(false)
   const [ok, setOk] = useState('')
+  const [pagando, setPagando] = useState(null)
   if (!orc) return null
   const levou = orc.itens.filter((i) => i.tipo !== 'pago')
   const pagos = orc.itens.filter((i) => i.tipo === 'pago')
@@ -457,9 +507,20 @@ function OrcamentoConcluido({ d, setD }) {
       <Aviso ok={ok} />
       <table className="orc-tabela">
         <tbody>
-          {levou.map((i, k) => (
-            <tr key={`r${k}`}><td>{i.quantidade}x {i.produto_nome} <span className="sutil">({real(i.preco_cobrado ?? i.preco_venda)} cada)</span></td><td>{real(i.quantidade * (i.preco_cobrado ?? i.preco_venda))}</td></tr>
-          ))}
+          {levou.map((i, k) => {
+            const pagas = i.quantidade_paga || 0
+            const pagavel = orc.situacao === 'pendente' && pagas < i.quantidade
+            return (
+              <tr key={`r${k}`} data-testid="item-levou">
+                <td>{i.quantidade}x {pagavel
+                  ? <button type="button" className="link" onClick={(ev) => { setOk(''); setPagando({ item: i, ancora: ev.currentTarget.getBoundingClientRect() }) }}>{i.produto_nome}</button>
+                  : i.produto_nome} <span className="sutil">({real(i.preco_cobrado ?? i.preco_venda)} cada)</span>
+                  {pagas > 0 && <span className={`etiqueta ${pagas >= i.quantidade ? 'verde' : 'amarelo'}`}>{pagas >= i.quantidade ? 'pago' : `${pagas} de ${i.quantidade} pago`}</span>}
+                </td>
+                <td>{real(i.quantidade * (i.preco_cobrado ?? i.preco_venda))}</td>
+              </tr>
+            )
+          })}
           {pagos.map((i, k) => (
             <tr key={`p${k}`} className="pago"><td>{i.quantidade}x {i.produto_nome} <span className="etiqueta verde">pagou no caixa</span></td><td>−{real(i.quantidade * i.preco_venda)}</td></tr>
           ))}
@@ -470,6 +531,15 @@ function OrcamentoConcluido({ d, setD }) {
           {orc.situacao === 'pendente' && <tr className="destaque"><td>Falta pagar</td><td>{real(orc.saldo)}</td></tr>}
         </tfoot>
       </table>
+      {orc.situacao === 'pendente' && <p className="sutil">Toque no nome do produto para marcar como pago.</p>}
+      {pagando && (
+        <PagarItem orc={orc} item={pagando.item} ancora={pagando.ancora} aoFechar={() => setPagando(null)}
+          aoPagar={(novo, msg) => {
+            setPagando(null)
+            setD({ ...d, orcamento: novo })
+            setOk(novo.situacao === 'pago' ? `${msg} Dívida quitada.` : msg)
+          }} />
+      )}
       {orc.situacao === 'pendente' && (
         <div className="acoes">
           <button type="button" className="secundario" onClick={() => { setOk(''); setAlterando(true) }}>Alterar orçamento</button>

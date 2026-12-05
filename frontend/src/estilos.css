@@ -410,6 +410,9 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .janela h3 { margin: 0 0 .4rem; font-size: 1rem; }
 .janela .janela-alvo { font-size: 1.05rem; margin: .2rem 0 .4rem; }
 .janela .acoes { margin-top: .8rem; }
+.janela-pagar .qtd-linha { display: flex; gap: .4rem; align-items: center; }
+.janela-pagar .qtd-linha input { width: 4.5rem; text-align: center; }
+.orc-tabela td .etiqueta { margin-left: .3rem; }
 .clicavel { cursor: pointer; }
 .clicavel:hover { background: #f9fafb; }
 @media (max-width: 640px) {
