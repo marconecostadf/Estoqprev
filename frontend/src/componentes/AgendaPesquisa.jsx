@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../api'
 import Aviso from './Aviso'
 import { dataBR, dataHora } from '../formatos'
@@ -187,6 +188,46 @@ export function HistoricoPesquisa({ mercadinhos }) {
   )
 }
 
+/** Janela (05/12/2026): ao tocar num mercadinho verde, abre sobreposta logo abaixo do nome tocado
+ * (onde está o mouse/dedo) para a pessoa confirmar que pegou o dia. Sem espaço embaixo, abre em cima. */
+function ConfirmarPegar({ pegar, aoConfirmar, aoCancelar }) {
+  const [ocupado, setOcupado] = useState(false)
+  const ref = useRef(null)
+  const [pos, setPos] = useState(null)
+  useEffect(() => {
+    const tecla = (e) => { if (e.key === 'Escape') aoCancelar() }
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  }, [aoCancelar])
+  useLayoutEffect(() => {
+    const r = pegar.ancora
+    const el = ref.current
+    if (!r || !el) return
+    const larg = el.offsetWidth, alt = el.offsetHeight, m = 8
+    const left = Math.max(m, Math.min(r.left, window.innerWidth - larg - m))
+    const embaixo = r.bottom + 6
+    const top = embaixo + alt > window.innerHeight - m && r.top - alt - 6 > m ? r.top - alt - 6 : embaixo
+    setPos({ top: top + window.scrollY, left: left + window.scrollX })
+  }, [pegar])
+  async function confirmar() { setOcupado(true); try { await aoConfirmar() } finally { setOcupado(false) } }
+  return createPortal(
+    <>
+      <div className="janela-fundo" data-testid="janela-fundo" onClick={aoCancelar} />
+      <div ref={ref} className="janela confirmar-pegar" role="dialog" aria-modal="true" aria-labelledby="titulo-pegar"
+        style={pos ? { top: pos.top, left: pos.left } : { visibility: pegar.ancora ? 'hidden' : 'visible' }}>
+        <h3 id="titulo-pegar">Confirmar que você pegou o dia</h3>
+        <p className="janela-alvo"><strong>{pegar.mercadinho.nome}</strong> · {dataBR(pegar.dia)}</p>
+        <p className="sutil">O dia fica com você até você terminar. Ninguém mais pode pegar este mercadinho neste dia.</p>
+        <div className="acoes">
+          <button type="button" autoFocus disabled={ocupado} onClick={confirmar}>Pegar o dia</button>
+          <button type="button" className="secundario" onClick={aoCancelar}>Cancelar</button>
+        </div>
+      </div>
+    </>,
+    document.body,
+  )
+}
+
 export default function AgendaPesquisa({ aoNovaOcorrencia }) {
   const [mes, setMes] = useState(null)
   const [a, setA] = useState(null)
@@ -208,11 +249,11 @@ export default function AgendaPesquisa({ aoNovaOcorrencia }) {
       setPegar(null); carregar()
     } catch (e) { setErro(e.message); setPegar(null) }
   }
-  function tocar(dia, m, reg) {
+  function tocar(dia, m, reg, ev) {
     setErro(''); setOk('')
     if (reg && reg.situacao !== 'livre') return setAberto(reg.id)
     if (a.meu_dia) return setErro(`Você já está com ${a.meu_dia.mercadinho_nome} em ${dataBR(a.meu_dia.dia)}. Termine esse antes de pegar outro.`)
-    setPegar({ dia, mercadinho: m })
+    setPegar({ dia, mercadinho: m, ancora: ev?.currentTarget?.getBoundingClientRect() })
   }
   if (!a) return <Aviso erro={erro} />
   const [ano, mm] = a.mes.split('-').map(Number)
@@ -232,15 +273,7 @@ export default function AgendaPesquisa({ aoNovaOcorrencia }) {
             <span><i className="bolinha vermelho" /> Terminado</span>
           </div>
           <Aviso erro={erro} ok={ok} />
-          {pegar && (
-            <div className="cartao confirmar-pegar" role="dialog" aria-label="Pegar o dia">
-              <p>Pegar <strong>{pegar.mercadinho.nome}</strong> em <strong>{dataBR(pegar.dia)}</strong>? O dia fica com você até você terminar.</p>
-              <div className="acoes">
-                <button type="button" onClick={confirmarPegar}>Pegar o dia</button>
-                <button type="button" className="secundario" onClick={() => setPegar(null)}>Cancelar</button>
-              </div>
-            </div>
-          )}
+          {pegar && <ConfirmarPegar pegar={pegar} aoConfirmar={confirmarPegar} aoCancelar={() => setPegar(null)} />}
           {aberto && <DetalheDia id={aberto} admin={a.admin} aoFechar={() => setAberto(null)} aoMudar={carregar} />}
           <div className="cabecalho mes-agenda">
             <button type="button" className="secundario pequeno" aria-label="Mês anterior" onClick={() => setMes(mesSeguinte(a.mes, -1))}>‹</button>
@@ -262,7 +295,7 @@ export default function AgendaPesquisa({ aoNovaOcorrencia }) {
                     const titulo = reg && reg.situacao !== 'livre' ? `${m.nome}: ${SITUACAO_DIA[reg.situacao]} (${reg.operador_nome || ''})` : `${m.nome}: livre`
                     return (
                       <button type="button" key={m.id} className={`chip-merc ${corDia}`} title={titulo} aria-label={`${dataBR(dia)} ${titulo}`}
-                        onClick={() => tocar(dia, m, reg)}>
+                        onClick={(ev) => tocar(dia, m, reg, ev)}>
                         <span className="chip-nome">{m.nome}</span>
                         {reg?.operador_nome && reg.situacao !== 'livre' && <span className="chip-op">{reg.operador_nome.split(' ')[0]}</span>}
                       </button>

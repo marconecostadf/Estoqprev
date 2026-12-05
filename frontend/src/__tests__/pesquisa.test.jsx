@@ -40,8 +40,8 @@ test('tocar num mercadinho verde pede confirmação e pega o dia', async () => {
   })
   renderizar('/ocorrencias', { logadoComo: U })
   await userEvent.click(within(await screen.findByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago: livre/ }))
-  const confirmar = screen.getByRole('dialog', { name: 'Pegar o dia' })
-  expect(confirmar).toHaveTextContent('Pegar Lago em 01/12/2026?')
+  const confirmar = screen.getByRole('dialog', { name: 'Confirmar que você pegou o dia' })
+  expect(confirmar).toHaveTextContent('Lago · 01/12/2026')
   await userEvent.click(within(confirmar).getByRole('button', { name: 'Pegar o dia' }))
   expect(chamadas.find((c) => c.caminho === '/pesquisa/pegar').corpo).toEqual({ mercadinho_id: 'L', dia: '2026-12-01' })
   const meu = await screen.findByTestId('meu-dia')
@@ -50,12 +50,29 @@ test('tocar num mercadinho verde pede confirmação e pega o dia', async () => {
   expect(within(meu).getByRole('button', { name: 'Nova ocorrência' })).toBeInTheDocument()
 })
 
+test('a janela de confirmação fecha com Cancelar, com Esc e tocando fora, sem pegar o dia', async () => {
+  const chamadas = simularApi({ 'GET /auth/eu': () => [200, U], 'GET /ocorrencias': () => [200, LISTA], 'GET /pesquisa/agenda': () => [200, agenda()] })
+  renderizar('/ocorrencias', { logadoComo: U })
+  const chip = within(await screen.findByTestId('dia-2026-12-01')).getByRole('button', { name: /Lago: livre/ })
+  const nome = { name: 'Confirmar que você pegou o dia' }
+  await userEvent.click(chip)
+  await userEvent.click(within(screen.getByRole('dialog', nome)).getByRole('button', { name: 'Cancelar' }))
+  expect(screen.queryByRole('dialog', nome)).toBeNull()
+  await userEvent.click(chip)
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', nome)).toBeNull()
+  await userEvent.click(chip)
+  await userEvent.click(screen.getByTestId('janela-fundo'))
+  expect(screen.queryByRole('dialog', nome)).toBeNull()
+  expect(chamadas.find((c) => c.caminho === '/pesquisa/pegar')).toBeUndefined()
+})
+
 test('com um dia aberto não pega outro', async () => {
   simularApi({ 'GET /auth/eu': () => [200, U], 'GET /ocorrencias': () => [200, LISTA], 'GET /pesquisa/agenda': () => [200, agenda({ meu_dia: DIA })] })
   renderizar('/ocorrencias', { logadoComo: U })
   await userEvent.click(within(await screen.findByTestId('dia-2026-12-02')).getByRole('button', { name: /Meridian: livre/ }))
   expect(screen.getByRole('alert')).toHaveTextContent('Você já está com Lago em 01/12/2026. Termine esse antes de pegar outro.')
-  expect(screen.queryByRole('dialog', { name: 'Pegar o dia' })).toBeNull()
+  expect(screen.queryByRole('dialog', { name: 'Confirmar que você pegou o dia' })).toBeNull()
 })
 
 test('botões em par: almoço e expediente; terminar pede confirmação', async () => {
