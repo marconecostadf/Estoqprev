@@ -86,6 +86,18 @@ export default function Inicio() {
               ) : <p className="sutil">Nenhuma lista gerada.</p>}
             </Cartao>
           )}
+          {d.produtos_acabando && d.produtos_acabando.length > 0 && (
+            <Cartao titulo="Produtos acabando nos mercadinhos" link="/compras" alerta="grave" testid="card-acabando">
+              <p className="sutil">Quebras desde a última compra já chegam a 80% do que foi comprado.</p>
+              <ul className="mini">
+                {d.produtos_acabando.map((a) => (
+                  <li key={`${a.mercadinho_id}-${a.produto_codigo}`}>
+                    <strong>{a.produto_nome}</strong> · {a.mercadinho_nome}: {a.quebras} de quebra para {a.comprado} comprados ({a.percentual}%)
+                  </li>
+                ))}
+              </ul>
+            </Cartao>
+          )}
           {d.separacao && (
             <Cartao titulo="Separação do central" link="/separacao" testid="card-separacao">
               {d.separacao.length === 0 ? <p className="sutil">Nada reservado para os mercadinhos.</p> : (

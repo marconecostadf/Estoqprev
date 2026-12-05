@@ -42,3 +42,12 @@ test('o cartão Câmeras saiu do Início (não há integração com o SIM Next)'
   expect(screen.queryByTestId('card-cameras')).toBeNull()
   expect(screen.queryByText('Abrir câmeras')).toBeNull()
 })
+
+test('cartão de produtos acabando: quebras chegaram a 80% do comprado', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, ADMIN], 'GET /dashboard': () => [200, { ...D, produtos_acabando: [
+    { mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', produto_codigo: '1001', produto_nome: 'TESTE Coca', comprado: 10, quebras: 8, percentual: 80 }] }] })
+  renderizar('/', { logadoComo: ADMIN })
+  const card = await screen.findByTestId('card-acabando')
+  expect(card).toHaveTextContent('TESTE Coca · Mercadinho P: 8 de quebra para 10 comprados (80%)')
+  expect(card).toHaveClass('alerta-grave')
+})

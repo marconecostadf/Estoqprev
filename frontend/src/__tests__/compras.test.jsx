@@ -254,3 +254,23 @@ test('card sem código, com a categoria da base e o preço de compra em destaque
   await userEvent.selectOptions(filtro, 'Mercearia')
   expect(screen.getByText('Nenhum item nesta aba para os filtros escolhidos.')).toBeInTheDocument()
 })
+
+test('finalizar compra do mercadinho escolhido no filtro e mostra a quebra no destino', async () => {
+  const item = { ...ITEM, destinos: [{ ...ITEM.destinos[0], quebra: 3 }, ITEM.destinos[1]] }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, { ...LISTA, itens: [item] }],
+    'GET /compras/finalizacoes': () => [200, [{ mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', finalizada_em: null }]],
+    'POST /compras/finalizar': () => [201, { mercadinho_nome: 'Mercadinho P', finalizada_em: '2026-12-04T21:10:00Z', quebras_desde: '2026-12-05T03:00:00Z' }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  expect(await screen.findByText('Mercadinho P ★: 8 (3 de quebra)')).toBeInTheDocument()
+  expect(screen.queryByTestId('finalizar-compra')).not.toBeInTheDocument()
+  await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'P')
+  const caixa = screen.getByTestId('finalizar-compra')
+  expect(caixa).toHaveTextContent('Nenhuma compra finalizada ainda')
+  await userEvent.click(within(caixa).getByRole('button', { name: 'Finalizar compra de Mercadinho P' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Sim, finalizar' }))
+  expect(await screen.findByText(/Compra de Mercadinho P finalizada/)).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ mercadinho_id: 'P' })
+})
