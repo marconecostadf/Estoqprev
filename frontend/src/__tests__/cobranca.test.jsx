@@ -121,6 +121,30 @@ test('orçamento: produtos do Estoque central, busca por nome ou código e sem p
   expect(screen.queryByRole('option', { name: /Chocolate/ })).toBeNull() // pago no caixa só com preço
 })
 
+test('orçamento: depois de escolher o produto, tocar de novo na busca limpa o campo; nome longo fica separado da quantidade', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /pessoas': () => [200, { pessoas: [{ ...PESSOA, saldo_pendente: 0 }], mercadinhos: MERCS }],
+    'GET /pessoas/p1': () => [200, { pessoa: PESSOA, orcamentos: [], envios_sindico: [], sindico: { nome: 'Sr. João', telefone: '5561988887777' } }],
+    'GET /pessoas/p1/orcamento': () => [200, ORC],
+    'GET /pessoas/p1/midia/foto': () => [200, {}],
+    'GET /orcamentos/o1/produtos': () => [200, PRODUTOS],
+    'PUT /orcamentos/o1/itens': (c) => [200, { ...ORC, itens: c.itens.map((i) => ({ ...i, produto_nome: 'Pipoca Bacon', preco_venda: 5, preco_cobrado: 5 })) }],
+  })
+  renderizar('/pessoas', { logadoComo: U })
+  await userEvent.click(await screen.findByTestId('pessoa'))
+  const busca = await screen.findByLabelText('Produtos do Estoque central')
+  await userEvent.type(busca, 'pipo')
+  await userEvent.click(screen.getByLabelText('Produtos do Estoque central')) // ainda não escolheu: não limpa
+  expect(busca).toHaveValue('pipo')
+  await userEvent.click(screen.getByRole('button', { name: 'Adicionar Pipoca Bacon' }))
+  const item = await screen.findByTestId('item-orcamento')
+  expect(item.querySelector('.orc-nome').textContent).toBe('Pipoca Bacon')
+  expect(item.querySelector('.orc-qtd').textContent).not.toContain('Pipoca')
+  await userEvent.click(busca)
+  expect(busca).toHaveValue('')
+})
+
 test('base de perdas: abas com totais, lista por ocorrência e somado por produto', async () => {
   const LINHA = { ocorrencia_id: 'oc1', numero: 7, data_hora: '2026-12-04T18:00:00Z', mercadinho_nome: 'Meridian', pessoa_rotulo: 'Pessoa #3',
     produto_codigo: '2001', produto_nome: 'Pipoca Bacon', quantidade: 2, preco_venda: 5, valor: 10, situacao: 'base', saldo: 11 }

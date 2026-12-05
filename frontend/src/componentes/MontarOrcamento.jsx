@@ -33,14 +33,14 @@ function Caixa({ titulo, dica, tipo, itens, daConferencia = [], somar, excluir, 
           <li key={`c${k}`} className="orc-item"><span>{i.quantidade}x {i.produto_nome} <span className="etiqueta cinza">da conferência</span></span><span>{real(i.quantidade * unit(i))}</span></li>
         ))}
         {itens.map((i) => (
-          <li key={chave(i)} className="orc-item" data-testid={tipo === 'pago' ? 'item-pago' : 'item-orcamento'}>
-            <span className="acoes">
+          <li key={chave(i)} className="orc-item com-qtd" data-testid={tipo === 'pago' ? 'item-pago' : 'item-orcamento'}>
+            <span className="orc-qtd">
               <button type="button" className="pequeno secundario" aria-label={`Tirar um ${i.produto_nome}${tipo === 'pago' ? ' pago' : ''}`} onClick={() => somar(i.produto_codigo, -1, tipo)}>−</button>
               <strong>{i.quantidade}</strong>
               <button type="button" className="pequeno secundario" aria-label={`Mais um ${i.produto_nome}${tipo === 'pago' ? ' pago' : ''}`} onClick={() => somar(i.produto_codigo, 1, tipo)}>+</button>
-              {i.produto_nome}
             </span>
-            <span className="acoes">
+            <span className="orc-nome">{i.produto_nome}</span>
+            <span className="orc-valor">
               {tipo === 'pago' ? '−' : ''}{real(i.quantidade * unit(i))}
               <button type="button" className="pequeno link" aria-label={`Excluir ${i.produto_nome}${tipo === 'pago' ? ' pago' : ''}`} onClick={() => excluir(i.produto_codigo, tipo)}>Excluir</button>
             </span>
@@ -56,6 +56,8 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
   const rascunho = o.situacao === 'pendente'
   const [produtos, setProdutos] = useState([])
   const [busca, setBusca] = useState('')
+  const [escolheu, setEscolheu] = useState(false) // depois de escolher um produto, tocar de novo na busca limpa o campo
+  const limparSeEscolheu = () => { if (escolheu) { setBusca(''); setEscolheu(false) } }
   const [erro, setErro] = useState('')
   const [confirmar, setConfirmar] = useState(false)
   const [motivo, setMotivo] = useState('')
@@ -121,7 +123,8 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
     <div className="orcamento">
       <div className="orc-produtos">
         <label htmlFor={`busca-orc-${o.id}`}>Produtos do Estoque central</label>
-        <input id={`busca-orc-${o.id}`} placeholder="Buscar pelo nome ou código" value={busca} onChange={(e) => setBusca(e.target.value)} />
+        <input id={`busca-orc-${o.id}`} placeholder="Buscar pelo nome ou código" value={busca} autoComplete="off"
+          onChange={(e) => { setBusca(e.target.value); setEscolheu(false) }} onFocus={limparSeEscolheu} onClick={limparSeEscolheu} />
         <p className="sutil so-pc">Arraste o produto para a caixa "Levou sem pagar", ou toque em +.</p>
         <p className="sutil">Toque <strong>+</strong> no que a pessoa levou sem pagar.</p>
         <ul className="orc-lista">
@@ -129,11 +132,11 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
             const semPreco = p.preco_venda == null
             return (
               <li key={p.produto_codigo} draggable={!semPreco} data-testid="produto-orcamento"
-                onDragStart={semPreco ? undefined : (e) => { e.dataTransfer.setData('text/plain', p.produto_codigo); e.dataTransfer.effectAllowed = 'copy' }}>
+                onDragStart={semPreco ? undefined : (e) => { setEscolheu(true); e.dataTransfer.setData('text/plain', p.produto_codigo); e.dataTransfer.effectAllowed = 'copy' }}>
                 <span><strong>{p.produto_nome}</strong> <span className="sutil">{semPreco ? 'sem preço' : real(p.preco_cobrado ?? p.preco_venda)}</span></span>
                 <span className="acoes">
                   <button type="button" className="pequeno" disabled={semPreco} title={semPreco ? 'Sem preço no planograma do mercadinho nem no Estoque central' : undefined}
-                    aria-label={`Adicionar ${p.produto_nome}`} onClick={() => somar(p.produto_codigo, 1)}>+</button>
+                    aria-label={`Adicionar ${p.produto_nome}`} onClick={() => { somar(p.produto_codigo, 1); setEscolheu(true) }}>+</button>
                 </span>
               </li>
             )
