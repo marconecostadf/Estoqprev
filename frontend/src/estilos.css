@@ -471,3 +471,14 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .etiqueta.categoria { background: #e0e7ff; color: #3730a3; font-weight: 600; }
 .precos-item { display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; }
 .preco-compra { font-weight: 800; font-size: 1.05rem; color: #065f46; background: #d1fae5; padding: .1rem .5rem; border-radius: 6px; }
+/* Finalizar compra por mercadinho (05/12/2026) */
+.finalizar-compra { display: grid; gap: .5rem; }
+.finalizar-compra .acoes { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+/* Estoque crítico do central (05/12/2026) */
+.nivel-central.abaixo { border-left: 4px solid #dc2626; }
+.campos-nivel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: .5rem; align-items: end; margin: .4rem 0; }
+.campos-nivel label { display: grid; gap: .2rem; font-size: .9rem; }
+.opcao { display: flex; gap: .4rem; align-items: center; }
+.opcao input { width: auto; }
+.notificacoes { display: grid; gap: .4rem; }
+.saldo-nivel { display: flex; gap: .4rem; align-items: center; white-space: nowrap; }
