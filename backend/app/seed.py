@@ -30,6 +30,8 @@ async def garantir_dados_iniciais() -> None:
     await db.parametros.update_one({"_id": "geral"}, {"$setOnInsert": {**PARAMETROS_PADRAO, "is_test": False}}, upsert=True)
     # 04/12/2026: a tela Importar do TouchPay saiu; tira a permissão antiga dos perfis
     await db.perfis.update_many({"permissoes": "importacao"}, {"$pull": {"permissoes": "importacao"}})
+    # 05/12/2026: a Conferência física saiu (o central usa o Levantamento de quebras)
+    await db.perfis.update_many({"permissoes": "conferencia"}, {"$pull": {"permissoes": "conferencia"}})
 
     if settings.admin_login and settings.admin_senha and await db.funcionarios.count_documents({}) == 0:
         await db.funcionarios.insert_one({

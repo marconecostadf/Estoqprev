@@ -5,7 +5,6 @@ export const TELAS = [
   { caminho: '/separacao', nome: 'Separação e envio', permissao: 'separacao' },
   { caminho: '/recebimento', nome: 'Recebimento', permissao: 'recebimento' },
   { caminho: '/validade', nome: 'Validade e transferências', permissao: 'validade' },
-  { caminho: '/conferencia', nome: 'Conferência física', permissao: 'conferencia' },
   { caminho: '/levantamento-quebras', nome: 'Levantamento de quebras', permissao: 'acerto_estoque' },
   { caminho: '/critica-perdas', nome: 'Crítica de perdas', permissao: 'critica_perdas' },
   { caminho: '/ocorrencias', nome: 'Ocorrências', permissao: 'ocorrencias' },
@@ -26,7 +25,7 @@ export const TELAS = [
 // Grupos do menu quando ninguém arrumou ainda (a tela Ordem do menu pode mudar tudo).
 export const GRUPOS_PADRAO = [
   { nome: 'Compras', caminhos: ['/lista-compra', '/compras', '/separacao', '/recebimento'] },
-  { nome: 'Estoque', caminhos: ['/estoque-central', '/validade', '/conferencia', '/levantamento-quebras', '/critica-perdas', '/planograma'] },
+  { nome: 'Estoque', caminhos: ['/estoque-central', '/validade', '/levantamento-quebras', '/critica-perdas', '/planograma'] },
   { nome: 'Prevenção de perdas', caminhos: ['/ocorrencias', '/pessoas', '/sindicos', '/cobranca'] },
   { nome: 'Cadastros e configurações', caminhos: ['/mercadinhos', '/funcionarios', '/aprovacao-acesso', '/perfis', '/parametros', '/ordem-menu', '/auditoria'] },
 ]
