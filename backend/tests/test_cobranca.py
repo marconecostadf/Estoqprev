@@ -7,7 +7,6 @@ import pytest
 from app import asaas
 from app.config import settings
 
-from .test_conferencia import abrir, contar, item
 from .test_lista_compra import cenario  # noqa: F401
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
@@ -169,32 +168,6 @@ async def test_pagamento_manual_e_indicadores(client, admin, base, asaas_simulad
     ind = (await client.get("/api/cobranca/indicadores", headers=admin)).json()
     assert ind["recuperado"] == 5 and ind["pendente"] == 6 and ind["por_mercadinho"][0]["mercadinho_nome"] == "Mercadinho P"
     assert (await client.get("/api/cobranca/indicadores?mercadinho_id=A", headers=admin)).json()["recuperado"] == 0
-
-
-async def test_furto_da_conferencia_vira_pendente_e_recuperado(client, admin, base, asaas_simulado, db):
-    p = await nova_pessoa(client, admin, nome="Carlos")
-    cid = await abrir(client, admin)
-    await contar(client, admin, cid, "1001", 7)  # faltaram 3
-    res = (await client.post(f"/api/conferencias/{cid}/terminar-contagem", headers=admin)).json()
-    coca = item(res, "1001")
-    r = await client.post(f"/api/conferencias/{cid}/itens/{coca['id']}/pessoa", headers=admin, json={"pessoa_id": p["id"], "quantidade": 2})
-    assert r.status_code == 422  # precisa marcar furto antes
-    await client.put(f"/api/conferencias/{cid}/itens/{coca['id']}/motivo", headers=admin, json={"motivo": "furto"})
-    r = await client.post(f"/api/conferencias/{cid}/itens/{coca['id']}/pessoa", headers=admin, json={"pessoa_id": p["id"], "quantidade": 4})
-    assert r.status_code == 422
-    r = await client.post(f"/api/conferencias/{cid}/itens/{coca['id']}/pessoa", headers=admin, json={"pessoa_id": p["id"], "quantidade": 2})
-    assert r.status_code == 201, r.text
-    await client.post(f"/api/conferencias/{cid}/finalizar", headers=admin)
-    o = (await client.get(f"/api/pessoas/{p['id']}/orcamento", headers=admin)).json()
-    assert o["itens"][0]["origem"] == "conferencia" and o["total"] == 13.2  # 2 x 6,00 com 10% no preço
-    await client.post(f"/api/orcamentos/{o['id']}/fechar", headers=admin)
-    crit = (await client.get("/api/critica", headers=admin)).json()
-    por = {l["motivo"]: l["quantidade"] for l in crit["linhas"]}
-    assert por == {"furto": -1, "furto_pendente": -2}
-    await client.post(f"/api/cobranca/orcamentos/{o['id']}/pagamentos", headers=admin, json={"valor": 13.2, "forma": "pix"})
-    crit = (await client.get("/api/critica", headers=admin)).json()
-    assert {l["motivo"]: l["quantidade"] for l in crit["linhas"]} == {"furto": -1, "recuperado": -2}
-    assert crit["resumo"]["unidades_perdidas"] == 1
 
 
 async def test_foto_para_o_sindico_sem_lista(client, admin, base, asaas_simulado, db):

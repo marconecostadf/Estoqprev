@@ -24,6 +24,10 @@ class Settings:
         self.asaas_api_key = os.getenv("ASAAS_API_KEY", "")
         self.asaas_url = os.getenv("ASAAS_URL", "https://sandbox.asaas.com/api/v3")
         self.asaas_webhook_token = os.getenv("ASAAS_WEBHOOK_TOKEN", "")
+        # Notificações push (05/12/2026): gere com `python -m scripts.gerar_chaves_push`
+        self.vapid_publica = os.getenv("VAPID_CHAVE_PUBLICA", "")
+        self.vapid_privada = os.getenv("VAPID_CHAVE_PRIVADA", "")
+        self.vapid_contato = os.getenv("VAPID_CONTATO", "mailto:avisos@estoqprev.app")
 
 
 settings = Settings()

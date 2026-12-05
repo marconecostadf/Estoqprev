@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, token } from '../api'
 import Aviso from '../componentes/Aviso'
 import CampoData from '../componentes/CampoData'
-import { dataHora, real } from '../formatos'
+import { dataBR, dataHora, real } from '../formatos'
 
 const ESTADOS = {
   a_comprar: ['A comprar', 'cinza'],
@@ -123,7 +123,7 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
         {item.destino === 'central'
           ? <span className="etiqueta destaque">Direto para o estoque central</span>
           : destinosVisiveis.map((d) => (
-            <span key={d.mercadinho_id} className={`etiqueta ${d.mercadinho_id === mercadinho ? 'destaque' : 'cinza'}`}>{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}</span>
+            <span key={d.mercadinho_id} className={`etiqueta ${d.mercadinho_id === mercadinho ? 'destaque' : 'cinza'}`}>{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}{d.quebra ? ` (${d.quebra} de quebra)` : ''}</span>
           ))}
       </div>
       <div className="estado">
@@ -250,12 +250,27 @@ export default function Compras() {
   const [mercadinho, setMercadinho] = useState('')
   const [categoria, setCategoria] = useState('')
   const [baseCategorias, setBaseCategorias] = useState([])
+  const [finalizacoes, setFinalizacoes] = useState([])
+  const [confirmarFim, setConfirmarFim] = useState(false)
 
   const carregar = useCallback(() => api('/compras/lista').then((r) => {
     setGeracao(r.geracao); setItens(ordenar(r.itens)); setBaseCategorias(r.categorias || [])
   })
     .catch((e) => setErro(e.message)), [])
   useEffect(() => { carregar() }, [carregar])
+  const carregarFinalizacoes = useCallback(() => api('/compras/finalizacoes').then(setFinalizacoes).catch(() => {}), [])
+  useEffect(() => { carregarFinalizacoes() }, [carregarFinalizacoes])
+  useEffect(() => { setConfirmarFim(false) }, [mercadinho])
+
+  async function finalizarCompra() {
+    setErro(''); setOk(''); setOcupado(true)
+    try {
+      const r = await api('/compras/finalizar', { metodo: 'POST', corpo: { mercadinho_id: mercadinho } })
+      setOk(`Compra de ${r.mercadinho_nome} finalizada em ${dataHora(r.finalizada_em)}. As quebras a partir de ${dataBR(r.quebras_desde)} às 00:00 entram na próxima lista.`)
+      setConfirmarFim(false)
+      carregarFinalizacoes()
+    } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
 
   const atualizarItem = useCallback((item) => setItens((lista) => {
     if (!lista) return lista
@@ -327,6 +342,26 @@ export default function Compras() {
           </div>
         </div>
       )}
+      {mercadinho && mercadinho !== 'central' && (() => {
+        const f = finalizacoes.find((x) => x.mercadinho_id === mercadinho)
+        const nome = f?.mercadinho_nome || mercadinhos.find(([id]) => id === mercadinho)?.[1]
+        return (
+          <div className="cartao finalizar-compra nao-imprimir" data-testid="finalizar-compra">
+            <p className="sutil">{f?.finalizada_em
+              ? `Última compra finalizada em ${dataHora(f.finalizada_em)} por ${f.finalizada_por_nome}. Quebras a partir de ${dataBR(f.quebras_desde)} às 00:00 entram na próxima lista.`
+              : 'Nenhuma compra finalizada ainda para este mercadinho. As quebras começam a contar depois da primeira.'}</p>
+            {!confirmarFim
+              ? <button onClick={() => setConfirmarFim(true)} disabled={ocupado}>Finalizar compra de {nome}</button>
+              : (
+                <div className="acoes" role="dialog" aria-label="Confirmar fim da compra">
+                  <span>Finalizar a compra de <strong>{nome}</strong> agora?</span>
+                  <button onClick={finalizarCompra} disabled={ocupado}>Sim, finalizar</button>
+                  <button className="secundario" onClick={() => setConfirmarFim(false)}>Cancelar</button>
+                </div>
+              )}
+          </div>
+        )
+      })()}
       {itens && itens.length > 0 && (
         <div className="abas nao-imprimir" role="tablist">
           {[['todos', `Todos (${daLista.length})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],

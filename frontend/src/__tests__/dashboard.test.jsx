@@ -42,3 +42,21 @@ test('o cartão Câmeras saiu do Início (não há integração com o SIM Next)'
   expect(screen.queryByTestId('card-cameras')).toBeNull()
   expect(screen.queryByText('Abrir câmeras')).toBeNull()
 })
+
+test('cartão de produtos acabando: quebras chegaram a 80% do comprado', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, ADMIN], 'GET /dashboard': () => [200, { ...D, produtos_acabando: [
+    { mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', produto_codigo: '1001', produto_nome: 'TESTE Coca', comprado: 10, quebras: 8, percentual: 80 }] }] })
+  renderizar('/', { logadoComo: ADMIN })
+  const card = await screen.findByTestId('card-acabando')
+  expect(card).toHaveTextContent('TESTE Coca · Mercadinho P: 8 de quebra para 10 comprados (80%)')
+  expect(card).toHaveClass('alerta-grave')
+})
+
+test('cartão de abastecer o estoque central', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, ADMIN], 'GET /dashboard': () => [200, { ...D, abastecer_central: { unidades: 17, ultimo_aviso_em: null,
+    itens: [{ produto_codigo: '8001', produto_nome: 'TESTE Detergente', saldo: 3, estoque_critico: 5, estoque_ideal: 20, comprar: 17 }] } }] })
+  renderizar('/', { logadoComo: ADMIN })
+  const card = await screen.findByTestId('card-abastecer')
+  expect(card).toHaveTextContent('1 produto(s) no estoque crítico ou abaixo · comprar 17 un')
+  expect(card).toHaveTextContent('TESTE Detergente: saldo 3 (crítico 5) · comprar 17')
+})

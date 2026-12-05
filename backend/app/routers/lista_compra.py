@@ -22,6 +22,9 @@ from pydantic import BaseModel
 from ..auditoria import registrar
 from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
+from ..quebras import cortes, quebras_desde
+from ..avisos import itens_central_na_lista
+from ..niveis_central import necessidade_central
 from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
@@ -146,13 +149,16 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     precos = {(p["mercadinho_id"], p["produto_codigo"]): p["preco_venda"]
               async for p in db.precos_mercadinho.find({"mercadinho_id": {"$in": list(mercadinhos)}})}
     enviados = await enviados_por_produto(mercadinhos)
+    # quebras do Levantamento de quebras desde o dia seguinte à última compra finalizada (somam ao planograma)
+    quebras = await quebras_desde(db, await cortes(db, mercadinhos))
     linhas = []
     async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}}):
         m = mercadinhos[e["mercadinho_id"]]
         # necessidade = "Quantidade" do picklist do TouchPay (desejada − atual), menos o que já foi mandado depois dele
         if modo == "critico" and not no_critico(e):
             continue
-        pedida = e.get("quantidade_pedida") or 0
+        quebra = quebras.get((m["_id"], e["produto_codigo"]), 0)
+        pedida = (e.get("quantidade_pedida") or 0) + quebra
         if pedida <= 0:
             continue
         enviado = enviados.get((m["_id"], e["produto_codigo"]), 0)
@@ -163,6 +169,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         # preço de venda: tabela de preços do mercadinho; senão o do planograma; senão o cadastro geral.
         # compra = venda x percentual dos parâmetros
         e["preco_venda"] = precos.get((m["_id"], e["produto_codigo"])) or e.get("preco_planograma")
+        e["quebra"] = quebra
         linhas.append((m, e, nec, enviado, pend))
     # produtos sem preço no mercadinho nem no planograma: preço do cadastro geral, numa consulta só
     sem_preco = list({e["produto_codigo"] for _, e, *_ in linhas if e["preco_venda"] is None})
@@ -215,7 +222,8 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
             if falta > 0:
                 destinos_compra.append({"mercadinho_id": m["_id"], "mercadinho_nome": m["nome"],
                                         "prioritario": bool(m.get("prioritario")), "quantidade": falta,
-                                        "preco_compra": n["preco_compra"], "preco_venda": e.get("preco_venda")})
+                                        "preco_compra": n["preco_compra"], "preco_venda": e.get("preco_venda"),
+                                        "quebra": e.get("quebra", 0)})
         if destinos_compra:
             ref = lista[0]["estoque"]
             precos_c = [d["preco_compra"] for d in destinos_compra if d["preco_compra"] is not None]
@@ -232,6 +240,8 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         await db.separacoes.insert_many(separacoes)
     if itens:
         await db.itens_compra.insert_many(itens)
+    # estoque central no crítico ou abaixo: entra direto para o central, comprando até o estoque ideal (05/12/2026)
+    para_central = await itens_central_na_lista(db, await necessidade_central(db), geracao_id, agora)
     # resumo do que mudou em relação à lista anterior (04/12/2026)
     agora_q = {i["produto_codigo"]: i for i in itens}
     incluidos = [{"codigo": c, "nome": i["produto_nome"], "quantidade": i["quantidade"]}
@@ -248,6 +258,8 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         "produtos_do_central": len({s["produto_codigo"] for s in separacoes}),
         "transferir_validade_produtos": transferir["produtos"], "transferir_validade_unidades": transferir["unidades"],
         "produtos_com_necessidade": len(necessidades),
+        "produtos_estoque_critico_central": para_central,
+        "unidades_quebra": sum(n["estoque"].get("quebra", 0) for lista in necessidades.values() for n in lista),
         "itens_para_comprar": len(itens), "unidades_para_comprar": sum(i["quantidade"] for i in itens),
         "separacoes": len(separacoes), "unidades_do_central": sum(s["quantidade"] for s in separacoes),
         "separacoes_anteriores_canceladas": canceladas.modified_count, "vencidos_retidos": len(vencidos_retidos),

@@ -50,6 +50,7 @@ COLUNAS = {
     "nome": ("Descrição Produto", "texto", True),
     "categoria": ("Categoria produto", "texto", False),
     "preco": ("Preço", "preco", False),
+    "capacidade_mola": ("Capacidade mola", "quantidade", False),
     "minimo_critico": ("Mínimo crítico", "quantidade", False),
     "nivel_par": ("Nível de par", "quantidade", False),
     "quantidade_atual": ("Quant. atual", "quantidade", False),
@@ -172,10 +173,29 @@ async def _alimentar_picklist(mid: str, produtos: list[dict], agora, imp_id: str
                      "origem": "planograma", "ativo": True, "atualizado_em": agora, "importacao_id": imp_id},
             "$unset": {"inativado_em": ""},
             "$setOnInsert": marca_teste({"_id": str(uuid.uuid4()), "criado_em": agora})}, upsert=True)
+    await _gravar_niveis(mid, produtos, agora)
     await db.estoque_mercadinho.update_many(
         {"mercadinho_id": mid, "ativo": True, "produto_codigo": {"$nin": codigos}},
         {"$set": {"ativo": False, "quantidade_pedida": 0, "inativado_em": agora, "importacao_id": imp_id}})
     await db.mercadinhos.update_one({"_id": mid}, {"$set": {"ultima_importacao_em": agora, "data_picklist": agora}})
+
+
+async def _gravar_niveis(mid: str, produtos: list[dict], agora) -> None:
+    """Base de níveis por mercadinho + código de barras (05/12/2026): Mínimo crítico, Capacidade de mola e Nível de
+    par, para planejar o estoque crítico do central. Não é apagada pelo Limpar base; produto que saiu do planograma
+    fica inativo (não entra na soma)."""
+    db = get_db()
+    codigos = []
+    for p in produtos:
+        cod = p["codigo_barras"]
+        codigos.append(cod)
+        await db.niveis_mercadinho.update_one({"_id": f"{mid}:{cod}"}, {
+            "$set": {"mercadinho_id": mid, "produto_codigo": cod, "codigo_barras": cod, "nome": p["nome"], "ativo": True,
+                     "minimo_critico": p.get("minimo_critico"), "capacidade_mola": p.get("capacidade_mola"),
+                     "nivel_par": p.get("nivel_par"), "atualizado_em": agora},
+            "$setOnInsert": marca_teste({})}, upsert=True)
+    await db.niveis_mercadinho.update_many({"mercadinho_id": mid, "produto_codigo": {"$nin": codigos}, "ativo": True},
+                                           {"$set": {"ativo": False, "atualizado_em": agora}})
 
 
 async def _sincronizar_mercadinho(merc: dict, produtos: list[dict], agora, imp_id: str) -> dict:
