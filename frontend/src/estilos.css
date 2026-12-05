@@ -474,3 +474,11 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 /* Finalizar compra por mercadinho (05/12/2026) */
 .finalizar-compra { display: grid; gap: .5rem; }
 .finalizar-compra .acoes { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+/* Estoque crítico do central (05/12/2026) */
+.nivel-central.abaixo { border-left: 4px solid #dc2626; }
+.campos-nivel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: .5rem; align-items: end; margin: .4rem 0; }
+.campos-nivel label { display: grid; gap: .2rem; font-size: .9rem; }
+.opcao { display: flex; gap: .4rem; align-items: center; }
+.opcao input { width: auto; }
+.notificacoes { display: grid; gap: .4rem; }
+.saldo-nivel { display: flex; gap: .4rem; align-items: center; white-space: nowrap; }

@@ -23,6 +23,8 @@ from ..auditoria import registrar
 from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
 from ..quebras import cortes, quebras_desde
+from ..avisos import itens_central_na_lista
+from ..niveis_central import necessidade_central
 from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
@@ -238,6 +240,8 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         await db.separacoes.insert_many(separacoes)
     if itens:
         await db.itens_compra.insert_many(itens)
+    # estoque central no crítico ou abaixo: entra direto para o central, comprando até o estoque ideal (05/12/2026)
+    para_central = await itens_central_na_lista(db, await necessidade_central(db), geracao_id, agora)
     # resumo do que mudou em relação à lista anterior (04/12/2026)
     agora_q = {i["produto_codigo"]: i for i in itens}
     incluidos = [{"codigo": c, "nome": i["produto_nome"], "quantidade": i["quantidade"]}
@@ -254,6 +258,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         "produtos_do_central": len({s["produto_codigo"] for s in separacoes}),
         "transferir_validade_produtos": transferir["produtos"], "transferir_validade_unidades": transferir["unidades"],
         "produtos_com_necessidade": len(necessidades),
+        "produtos_estoque_critico_central": para_central,
         "unidades_quebra": sum(n["estoque"].get("quebra", 0) for lista in necessidades.values() for n in lista),
         "itens_para_comprar": len(itens), "unidades_para_comprar": sum(i["quantidade"] for i in itens),
         "separacoes": len(separacoes), "unidades_do_central": sum(s["quantidade"] for s in separacoes),

@@ -324,7 +324,65 @@ function Historico() {
   )
 }
 
-const ABAS = [['saldo', 'Saldo'], ['entrada', 'Nova entrada'], ['historico', 'Histórico']]
+// Estoque crítico e ideal de cada produto do central (05/12/2026). Com crítico zero o produto não entra na compra.
+// A sugestão soma o Mínimo crítico e a Capacidade de mola (sem ela, o Nível de par) dos mercadinhos ativos.
+function LinhaNivel({ p, salvo }) {
+  const [critico, setCritico] = useState(String(p.estoque_critico || ''))
+  const [ideal, setIdeal] = useState(String(p.estoque_ideal || ''))
+  const [erro, setErro] = useState('')
+  const [salvando, setSalvando] = useState(false)
+  const mudou = Number(critico || 0) !== (p.estoque_critico || 0) || Number(ideal || 0) !== (p.estoque_ideal || 0)
+  async function salvar() {
+    setErro(''); setSalvando(true)
+    try {
+      await api(`/central/niveis/${p.produto_codigo}`, { metodo: 'PUT', corpo: { estoque_critico: Number(critico || 0), estoque_ideal: Number(ideal || 0) } })
+      salvo(p.nome)
+    } catch (e) { setErro(e.message) } finally { setSalvando(false) }
+  }
+  const usarSugestao = () => { setCritico(String(p.sugestao_critico)); setIdeal(String(Math.max(p.sugestao_ideal, p.sugestao_critico + 1))) }
+  return (
+    <li className={`cartao nivel-central${p.abaixo ? ' abaixo' : ''}`} data-testid="nivel-central">
+      <div className="item"><strong>{p.nome}</strong><span className="saldo-nivel">{p.abaixo && <span className="etiqueta vermelho">Comprar</span>} Saldo <strong>{p.saldo}</strong></span></div>
+      <div className="campos-nivel">
+        <label>Estoque crítico<input inputMode="numeric" value={critico} onChange={(e) => setCritico(e.target.value.replace(/\D/g, ''))} aria-label={`Estoque crítico de ${p.nome}`} /></label>
+        <label>Estoque ideal<input inputMode="numeric" value={ideal} onChange={(e) => setIdeal(e.target.value.replace(/\D/g, ''))} aria-label={`Estoque ideal de ${p.nome}`} /></label>
+        <button onClick={salvar} disabled={!mudou || salvando}>Salvar</button>
+      </div>
+      {p.mercadinhos > 0 && (
+        <p className="sutil">Sugestão pelos {p.mercadinhos} mercadinho(s): crítico {p.sugestao_critico} · ideal {p.sugestao_ideal}{' '}
+          <button className="link" onClick={usarSugestao}>Usar sugestão</button></p>
+      )}
+      {erro && <p className="aviso erro">{erro}</p>}
+    </li>
+  )
+}
+
+function NiveisCentral({ aviso }) {
+  const [itens, setItens] = useState(null)
+  const [busca, setBusca] = useState('')
+  const [soAbaixo, setSoAbaixo] = useState(false)
+  const [erro, setErro] = useState('')
+  const carregar = () => api('/central/niveis').then(setItens).catch((e) => setErro(e.message))
+  useEffect(() => { carregar() }, [])
+  const t = busca.trim().toLowerCase()
+  const visiveis = (itens || []).filter((p) => (!soAbaixo || p.abaixo) && (!t || (p.nome || '').toLowerCase().includes(t) || p.produto_codigo.includes(t)))
+  return (
+    <div>
+      <Aviso erro={erro} />
+      <p className="sutil">Quando o saldo chega no estoque crítico ou abaixo, o produto entra na lista de compra direto para o estoque central, comprando até o estoque ideal. Com crítico zero, o produto não entra.</p>
+      <div className="filtros-compra">
+        <div><label htmlFor="busca-nivel">Produto</label><input id="busca-nivel" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome ou código de barras" /></div>
+        <label className="opcao"><input type="checkbox" checked={soAbaixo} onChange={(e) => setSoAbaixo(e.target.checked)} /> Só os que precisam comprar</label>
+      </div>
+      {itens && visiveis.length === 0 && <p className="sutil">Nenhum produto.</p>}
+      <ul className="lista">
+        {visiveis.slice(0, 200).map((p) => <LinhaNivel key={`${p.produto_codigo}-${p.estoque_critico}-${p.estoque_ideal}`} p={p} salvo={(nome) => { aviso(`Níveis de ${nome} salvos.`); carregar() }} />)}
+      </ul>
+    </div>
+  )
+}
+
+const ABAS = [['saldo', 'Saldo'], ['entrada', 'Nova entrada'], ['niveis', 'Estoque crítico'], ['historico', 'Histórico']]
 
 export default function EstoqueCentral() {
   const [params] = useSearchParams()
@@ -344,6 +402,7 @@ export default function EstoqueCentral() {
       <Aviso ok={ok} />
       {aba === 'saldo' && <Saldo key={chave} alertaInicial={alerta} aviso={(t) => { setOk(t); setChave(chave + 1) }} />}
       {aba === 'entrada' && <NovaEntrada aviso={setOk} />}
+      {aba === 'niveis' && <NiveisCentral aviso={setOk} />}
       {aba === 'historico' && <Historico />}
     </section>
   )

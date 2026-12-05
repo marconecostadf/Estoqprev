@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from ..calculos import valor
 from ..db import get_db
 from ..quebras import produtos_acabando
+from ..niveis_central import necessidade_central
 from ..validades_mercadinho import registros_validade
 from ..security import usuario_atual
 from ..util import saida
@@ -41,6 +42,10 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
             unidades += l["quantidade"]
             total += valor(l["quantidade"], l["custo_unitario"])
         cards["central"] = {"produtos": produtos, "unidades": unidades, "valor_total": round(total, 2)}
+        nec = await necessidade_central(db)
+        ultimo = await db.avisos.find_one({"tipo": "abastecer_central"}, sort=[("criado_em", -1)])
+        cards["abastecer_central"] = {"itens": nec, "unidades": sum(n["comprar"] for n in nec),
+                                      "ultimo_aviso_em": ultimo["criado_em"] if ultimo else None}
         cards["movimentacoes"] = [saida(m) async for m in db.movimentacoes_central.find({}).sort("data", -1).limit(5)]
 
     if "lista_compra" in perms:
