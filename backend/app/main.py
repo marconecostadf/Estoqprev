@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .db import conectar, desconectar
-from .routers import acertos, auditoria, auth, central, cobranca, compras, conferencia, critica, dashboard, lista_compra, funcionarios, menu, mercadinhos, ocorrencias, parametros, perfis, pesquisa, pessoas, planograma, separacao, sindicos, validade
+from .avisos import rotina_avisos
+from .routers import acertos, niveis_central, push, auditoria, auth, central, cobranca, compras, conferencia, critica, dashboard, lista_compra, funcionarios, menu, mercadinhos, ocorrencias, parametros, perfis, pesquisa, pessoas, planograma, separacao, sindicos, validade
 from .seed import garantir_dados_iniciais
 
 
@@ -16,8 +17,10 @@ async def lifespan(app: FastAPI):
     await garantir_dados_iniciais()
     await pessoas.numerar_pessoas_antigas()
     tarefa = asyncio.create_task(pessoas.rotina_midias())  # apaga foto/vídeo vencidos (LGPD)
+    avisos = asyncio.create_task(rotina_avisos())  # toda segunda: abastecer o estoque central
     yield
     tarefa.cancel()
+    avisos.cancel()
     await desconectar()
 
 
@@ -30,7 +33,7 @@ def criar_app(com_lifespan: bool = True) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria, central, lista_compra, dashboard, compras, separacao, validade, conferencia, critica, pessoas, ocorrencias, pesquisa, cobranca, planograma, acertos, sindicos, menu):
+    for r in (auth, funcionarios, perfis, mercadinhos, parametros, auditoria, central, lista_compra, dashboard, compras, separacao, validade, conferencia, critica, pessoas, ocorrencias, pesquisa, cobranca, planograma, acertos, sindicos, menu, niveis_central, push):
         app.include_router(r.router, prefix="/api")
 
     app.add_api_websocket_route("/api/ws/compras", compras.tempo_real)

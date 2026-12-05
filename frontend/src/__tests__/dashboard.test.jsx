@@ -51,3 +51,12 @@ test('cartão de produtos acabando: quebras chegaram a 80% do comprado', async (
   expect(card).toHaveTextContent('TESTE Coca · Mercadinho P: 8 de quebra para 10 comprados (80%)')
   expect(card).toHaveClass('alerta-grave')
 })
+
+test('cartão de abastecer o estoque central', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, ADMIN], 'GET /dashboard': () => [200, { ...D, abastecer_central: { unidades: 17, ultimo_aviso_em: null,
+    itens: [{ produto_codigo: '8001', produto_nome: 'TESTE Detergente', saldo: 3, estoque_critico: 5, estoque_ideal: 20, comprar: 17 }] } }] })
+  renderizar('/', { logadoComo: ADMIN })
+  const card = await screen.findByTestId('card-abastecer')
+  expect(card).toHaveTextContent('1 produto(s) no estoque crítico ou abaixo · comprar 17 un')
+  expect(card).toHaveTextContent('TESTE Detergente: saldo 3 (crítico 5) · comprar 17')
+})

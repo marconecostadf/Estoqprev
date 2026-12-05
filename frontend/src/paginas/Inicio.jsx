@@ -1,4 +1,5 @@
 import InstalarApp from '../componentes/InstalarApp'
+import AtivarNotificacoes from '../componentes/AtivarNotificacoes'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
@@ -41,6 +42,7 @@ export default function Inicio() {
       <h2>Olá, {usuario.nome}</h2>
       <p className="sutil">Perfil: {usuario.perfil_nome}</p>
       <InstalarApp />
+      <AtivarNotificacoes usuario={usuario} />
 
       {d && Object.keys(d).length > 0 && (
         <div className="dashboard">
@@ -84,6 +86,17 @@ export default function Inicio() {
                   <p className="sutil">Gerada em {dataHora(d.lista_compra.data)} por {d.lista_compra.funcionario_nome}</p>
                 </>
               ) : <p className="sutil">Nenhuma lista gerada.</p>}
+            </Cartao>
+          )}
+          {d.abastecer_central && d.abastecer_central.itens.length > 0 && (
+            <Cartao titulo="Abastecer o estoque central" link="/estoque-central" alerta="grave" testid="card-abastecer">
+              <p className="sutil">{d.abastecer_central.itens.length} produto(s) no estoque crítico ou abaixo · comprar {d.abastecer_central.unidades} un até o estoque ideal. Já estão no Comprar no mercado.</p>
+              <ul className="mini">
+                {d.abastecer_central.itens.slice(0, 8).map((i) => (
+                  <li key={i.produto_codigo}><strong>{i.produto_nome}</strong>: saldo {i.saldo} (crítico {i.estoque_critico}) · comprar {i.comprar}</li>
+                ))}
+              </ul>
+              {d.abastecer_central.ultimo_aviso_em && <p className="sutil">Último aviso de segunda: {dataHora(d.abastecer_central.ultimo_aviso_em)}</p>}
             </Cartao>
           )}
           {d.produtos_acabando && d.produtos_acabando.length > 0 && (
