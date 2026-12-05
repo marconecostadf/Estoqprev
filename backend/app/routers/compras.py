@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from ..auditoria import registrar
 from ..categorias import base_categorias, canonica
+from ..quebras import corte, finalizacoes
 from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
 from ..security import exige, usuario_do_token
@@ -43,6 +44,10 @@ class Compra(BaseModel):
     sem_validade: bool = False
     de: str | None = None  # estado que a pessoa estava vendo; se mudou, 409 (evita pular dois passos)
     mercadinho_id: str | None = None  # Peguei com o filtro de mercadinho: compra só a parte dele
+
+
+class Finalizar(BaseModel):
+    mercadinho_id: str
 
 
 class NovaQuantidade(BaseModel):
@@ -98,6 +103,36 @@ async def lista(_: dict = Depends(pode)):
     for i in itens:
         i["categoria"] = canonica(i.get("categoria"), base)
     return {"geracao": saida(g) if g else None, "itens": itens, "categorias": base}
+
+
+@router.get("/finalizacoes")
+async def ultimas_finalizacoes(_: dict = Depends(pode)):
+    """Última compra finalizada de cada mercadinho ativo e a partir de quando as quebras contam."""
+    db = get_db()
+    saida_ = []
+    async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1):
+        ult = await finalizacoes(db, m["_id"], 1)
+        f = ult[0] if ult else None
+        saida_.append({"mercadinho_id": m["_id"], "mercadinho_nome": m["nome"],
+                       "finalizada_em": f["finalizada_em"] if f else None, "finalizada_por_nome": f["finalizada_por_nome"] if f else None,
+                       "quebras_desde": corte(f["finalizada_em"]) if f else None})
+    return saida_
+
+
+@router.post("/finalizar", status_code=201)
+async def finalizar(dados: Finalizar, usuario: dict = Depends(pode)):
+    """Botão "Finalizar compra" do mercadinho: grava data e hora. As quebras do dia seguinte em diante (00:00)
+    entram na próxima lista."""
+    db = get_db()
+    m = await db.mercadinhos.find_one({"_id": dados.mercadinho_id, "ativo": True})
+    if not m:
+        raise HTTPException(404, "Mercadinho não encontrado.")
+    agora = datetime.now(timezone.utc)
+    doc = marca_teste({"_id": str(uuid.uuid4()), "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"],
+                       "finalizada_em": agora, "finalizada_por_id": usuario["_id"], "finalizada_por_nome": usuario["nome"]})
+    await db.finalizacoes_compra.insert_one(doc)
+    await registrar("compra_finalizada", usuario, "mercadinho", m["_id"], {"mercadinho": m["nome"]})
+    return {**saida(doc), "quebras_desde": corte(agora)}
 
 
 @router.get("/categorias")
