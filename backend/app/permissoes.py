@@ -19,7 +19,6 @@ PERMISSOES: dict[str, str] = {
     "separacao": "Separação e envio do estoque central",
     "recebimento": "Recebimento no mercadinho",
     "validade": "Validade e transferências",
-    "conferencia": "Conferência física e trocas",
     "acerto_estoque": "Levantamento de quebras (estoque central)",
     "critica_perdas": "Crítica de quebra e divergência",
     "pessoas": "Pessoas e orçamento (quem levou sem pagar)",

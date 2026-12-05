@@ -15,10 +15,12 @@ from ..config import settings
 from ..db import get_db
 from ..security import exige
 from ..util import saida
-from .conferencia import MOTIVOS
 
 router = APIRouter(prefix="/critica", tags=["crítica de perdas"])
 pode = exige("critica_perdas")
+# 05/12/2026: a Conferência física saiu do app; as conferências já feitas continuam aparecendo aqui.
+MOTIVOS = {"quebra": "Quebra", "furto": "Furto", "perda": "Perda", "sobra": "Sobra", "furto_pendente": "Furto/pendente",
+           "recuperado": "Recuperado"}
 
 
 @router.get("")
