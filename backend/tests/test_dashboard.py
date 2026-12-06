@@ -46,9 +46,9 @@ async def test_dias_de_alerta_de_importacao_e_parametro(client, admin, db):
 
 
 async def test_dashboard_respeita_o_perfil(client, admin, criar_funcionario):
-    _, token = await criar_funcionario("comprador")
+    _, token = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/dashboard", headers=token)).json() == {}
-    await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["lista_compra"]})
+    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["lista_compra"]})
     d = (await client.get("/api/dashboard", headers=token)).json()
     assert set(d) == {"lista_compra", "separacao", "importacoes", "produtos_acabando"}
     assert "central" not in d and "validade" not in d

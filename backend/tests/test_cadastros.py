@@ -1,6 +1,6 @@
 async def test_criar_funcionario_marca_is_test_e_nao_expoe_senha(client, admin, db):
     r = await client.post("/api/funcionarios", headers=admin,
-                          json={"nome": "Maria", "login": "Maria.Silva", "senha": "senha123", "perfil_id": "comprador"})
+                          json={"nome": "Maria", "login": "Maria.Silva", "senha": "senha123", "perfil_id": "operador_mercadinho"})
     assert r.status_code == 201
     corpo = r.json()
     assert corpo["login"] == "maria.silva"
@@ -11,18 +11,18 @@ async def test_criar_funcionario_marca_is_test_e_nao_expoe_senha(client, admin, 
 
 
 async def test_login_duplicado(client, admin, criar_funcionario):
-    await criar_funcionario("comprador", login="joao")
+    await criar_funcionario("operador_mercadinho", login="joao")
     r = await client.post("/api/funcionarios", headers=admin,
-                          json={"nome": "Outro", "login": "JOAO", "senha": "senha123", "perfil_id": "comprador"})
+                          json={"nome": "Outro", "login": "JOAO", "senha": "senha123", "perfil_id": "operador_mercadinho"})
     assert r.status_code == 409
 
 
 async def test_senha_de_qualquer_tamanho_mas_nao_vazia_e_perfil_inexistente(client, admin):
     r = await client.post("/api/funcionarios", headers=admin,
-                          json={"nome": "A", "login": "aaa", "senha": "", "perfil_id": "comprador"})
+                          json={"nome": "A", "login": "aaa", "senha": "", "perfil_id": "operador_mercadinho"})
     assert r.status_code == 422
     r = await client.post("/api/funcionarios", headers=admin,
-                          json={"nome": "A", "email": "a@teste.com", "senha": "1", "perfil_id": "comprador"})
+                          json={"nome": "A", "email": "a@teste.com", "senha": "1", "perfil_id": "operador_mercadinho"})
     assert r.status_code == 201
     r = await client.post("/api/funcionarios", headers=admin,
                           json={"nome": "A", "login": "aaa", "senha": "senha123", "perfil_id": "gerente"})
@@ -30,7 +30,7 @@ async def test_senha_de_qualquer_tamanho_mas_nao_vazia_e_perfil_inexistente(clie
 
 
 async def test_trocar_senha_de_funcionario(client, admin, criar_funcionario):
-    func, _ = await criar_funcionario("comprador", login="ana")
+    func, _ = await criar_funcionario("operador_mercadinho", login="ana")
     r = await client.put(f"/api/funcionarios/{func['id']}", headers=admin, json={"senha": "nova-senha"})
     assert r.status_code == 200
     assert (await client.post("/api/auth/login", json={"login": "ana", "senha": "senha123"})).status_code == 401
@@ -49,7 +49,7 @@ async def test_nao_pode_inativar_ultimo_admin_por_outro_admin(client, admin, cri
     r = await client.put(f"/api/funcionarios/{eu['id']}", headers=token2, json={"ativo": False})
     assert r.status_code == 200  # ainda resta o admin2
     func2 = (await client.get("/api/auth/eu", headers=token2)).json()
-    r = await client.put(f"/api/funcionarios/{func2['id']}", headers=token2, json={"perfil_id": "comprador"})
+    r = await client.put(f"/api/funcionarios/{func2['id']}", headers=token2, json={"perfil_id": "operador_mercadinho"})
     assert r.status_code == 422
 
 
@@ -85,7 +85,7 @@ async def test_auditoria_lista_quem_fez_e_quando(client, admin):
 
 
 async def test_todo_registro_de_teste_tem_is_test(client, admin, criar_funcionario, db):
-    await criar_funcionario("comprador")
+    await criar_funcionario("operador_mercadinho")
     await client.post("/api/mercadinhos", headers=admin, json={"nome": "Gama"})
     for col in ("funcionarios", "mercadinhos", "auditoria"):
         assert await db[col].count_documents({"is_test": {"$ne": True}}) == 0, col

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from .config import settings
 from .db import get_db
-from .permissoes import PERFIS_PADRAO
+from .permissoes import PERFIS_EXCLUIDOS, PERFIS_PADRAO
 from .security import hash_senha
 
 PARAMETROS_PADRAO = {
@@ -32,6 +32,10 @@ async def garantir_dados_iniciais() -> None:
     await db.perfis.update_many({"permissoes": "importacao"}, {"$pull": {"permissoes": "importacao"}})
     # 05/12/2026: a Conferência física saiu (o central usa o Levantamento de quebras)
     await db.perfis.update_many({"permissoes": "conferencia"}, {"$pull": {"permissoes": "conferencia"}})
+    # 06/12/2026: os perfis Comprador e Operador do estoque central saíram. Quem estava neles passa para
+    # Operador de mercadinho (o administrador pode trocar em Funcionários) e os dois perfis são apagados.
+    await db.funcionarios.update_many({"perfil_id": {"$in": PERFIS_EXCLUIDOS}}, {"$set": {"perfil_id": "operador_mercadinho"}})
+    await db.perfis.delete_many({"_id": {"$in": PERFIS_EXCLUIDOS}})
 
     if settings.admin_login and settings.admin_senha and await db.funcionarios.count_documents({}) == 0:
         await db.funcionarios.insert_one({

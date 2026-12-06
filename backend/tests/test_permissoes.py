@@ -6,7 +6,7 @@ TELAS = {
     "parametros": ("GET", "/api/parametros"),
     "auditoria": ("GET", "/api/auditoria"),
 }
-PERFIS_NAO_ADMIN = ["operador_mercadinho", "comprador", "operador_central"]
+PERFIS_NAO_ADMIN = ["operador_mercadinho"]
 
 
 async def test_admin_acessa_todas_as_telas(client, admin):
@@ -25,8 +25,8 @@ async def test_perfis_padrao_nao_acessam_telas_de_administracao(client, criar_fu
 
 
 async def test_permissao_concedida_libera_so_aquela_tela(client, admin, criar_funcionario):
-    _, token = await criar_funcionario("comprador")
-    r = await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["mercadinhos"]})
+    _, token = await criar_funcionario("operador_mercadinho")
+    r = await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["mercadinhos"]})
     assert r.status_code == 200
     assert (await client.get("/api/mercadinhos", headers=token)).status_code == 200
     assert (await client.get("/api/parametros", headers=token)).status_code == 403
@@ -36,10 +36,10 @@ async def test_permissao_concedida_libera_so_aquela_tela(client, admin, criar_fu
 
 
 async def test_permissao_retirada_bloqueia_na_hora(client, admin, criar_funcionario):
-    _, token = await criar_funcionario("operador_central")
-    await client.put("/api/perfis/operador_central", headers=admin, json={"permissoes": ["parametros"]})
+    _, token = await criar_funcionario("operador_mercadinho")
+    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["parametros"]})
     assert (await client.get("/api/parametros", headers=token)).status_code == 200
-    await client.put("/api/perfis/operador_central", headers=admin, json={"permissoes": []})
+    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": []})
     assert (await client.get("/api/parametros", headers=token)).status_code == 403
 
 
@@ -58,14 +58,14 @@ async def test_perfil_administrador_nao_pode_ser_alterado(client, admin):
 
 
 async def test_permissao_desconhecida_rejeitada(client, admin):
-    r = await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["nao_existe"]})
+    r = await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["nao_existe"]})
     assert r.status_code == 422
 
 
 async def test_alteracao_de_perfil_grava_auditoria(client, admin, db):
-    await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["auditoria"]})
+    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["auditoria"]})
     a = await db.auditoria.find_one({"acao": "perfil_alterado"})
-    assert a["entidade_id"] == "comprador"
+    assert a["entidade_id"] == "operador_mercadinho"
     assert a["detalhes"] == {"antes": {"permissoes": []}, "depois": {"permissoes": ["auditoria"]}}
     assert a["funcionario_nome"] == "Admin Teste"
 
@@ -86,7 +86,7 @@ async def test_admin_cria_perfil_novo_e_funcionario_usa(client, admin, criar_fun
 
 async def test_perfil_novo_nome_obrigatorio_e_unico(client, admin):
     assert (await client.post("/api/perfis", headers=admin, json={"nome": " "})).status_code == 422
-    assert (await client.post("/api/perfis", headers=admin, json={"nome": "comprador"})).status_code == 409
+    assert (await client.post("/api/perfis", headers=admin, json={"nome": "operador de MERCADINHO"})).status_code == 409
     assert (await client.post("/api/perfis", headers=admin, json={"nome": "X", "permissoes": ["nada"]})).status_code == 422
 
 
@@ -97,5 +97,22 @@ async def test_renomear_perfil(client, admin):
 
 
 async def test_sem_permissao_nao_cria_perfil(client, criar_funcionario):
-    _, token = await criar_funcionario("comprador")
+    _, token = await criar_funcionario("operador_mercadinho")
     assert (await client.post("/api/perfis", headers=token, json={"nome": "Hack"})).status_code == 403
+
+
+async def test_perfis_comprador_e_operador_central_nao_existem(client, admin, db):
+    """06/12/2026: os perfis Comprador e Operador do estoque central saíram. Quem estava neles vai para
+    Operador de mercadinho ao iniciar o backend."""
+    from app.seed import garantir_dados_iniciais
+    ids = [p["id"] for p in (await client.get("/api/perfis", headers=admin)).json()["perfis"]]
+    assert ids.count("administrador") == 1 and "operador_mercadinho" in ids
+    assert "comprador" not in ids and "operador_central" not in ids
+    # banco antigo, com os dois perfis e um funcionário em cada
+    await db.perfis.insert_many([{"_id": "comprador", "nome": "Comprador", "permissoes": ["compras"], "fixo": False},
+                                 {"_id": "operador_central", "nome": "Operador do estoque central", "permissoes": [], "fixo": False}])
+    await db.funcionarios.insert_many([{"_id": "f-comp", "nome": "Comp", "login": "comp.teste", "perfil_id": "comprador", "is_test": True},
+                                       {"_id": "f-cent", "nome": "Cent", "login": "cent.teste", "perfil_id": "operador_central", "is_test": True}])
+    await garantir_dados_iniciais()
+    assert await db.perfis.count_documents({"_id": {"$in": ["comprador", "operador_central"]}}) == 0
+    assert {f["perfil_id"] async for f in db.funcionarios.find({"_id": {"$in": ["f-comp", "f-cent"]}})} == {"operador_mercadinho"}

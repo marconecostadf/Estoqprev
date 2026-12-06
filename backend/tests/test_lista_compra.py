@@ -201,11 +201,11 @@ async def test_necessidade_fracionada_arredonda_para_cima(client, admin, cenario
 async def test_registra_quem_gerou_e_permissao(client, admin, cenario, criar_funcionario, db):
     estoque, _ = cenario
     await estoque("P", minimo=5, local=0)
-    _, token = await criar_funcionario("comprador")
+    _, token = await criar_funcionario("operador_mercadinho")
     assert (await client.post("/api/lista-compra/gerar", headers=token)).status_code == 403
-    await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["lista_compra"]})
+    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["lista_compra"]})
     res = await gerar(client, token)
-    assert res["geracao"]["funcionario_nome"] == "Teste comprador"
+    assert res["geracao"]["funcionario_nome"] == "Teste operador_mercadinho"
     assert await db.auditoria.find_one({"acao": "lista_compra_gerada"})
     h = (await client.get("/api/lista-compra/geracoes", headers=admin)).json()
     assert len(h) == 1

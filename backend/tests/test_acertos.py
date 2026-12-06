@@ -128,9 +128,9 @@ async def test_um_aberto_por_vez_buscar_cancelar_e_permissao(client, admin, base
     assert (await client.get("/api/acertos", headers=admin)).json()["locais"][0]["aberto"] is None
     await novo(client, admin)  # depois de cancelar pode abrir outro
 
-    _, h = await criar_funcionario("operador_central")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/acertos", headers=h)).status_code == 403
-    await db.perfis.update_one({"_id": "operador_central"}, {"$set": {"permissoes": ["acerto_estoque"]}})
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["acerto_estoque"]}})
     assert (await client.get("/api/acertos", headers=h)).status_code == 200
 
 

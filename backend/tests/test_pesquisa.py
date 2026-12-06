@@ -189,7 +189,7 @@ async def test_nova_ocorrencia_so_a_partir_do_dia_pego(client, admin, base):
 
 
 async def test_permissao(client, base, criar_funcionario):
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/pesquisa/agenda", headers=h)).status_code == 403
     assert (await client.post("/api/pesquisa/pegar", headers=h, json={"mercadinho_id": "P", "dia": ONTEM()})).status_code == 403
 

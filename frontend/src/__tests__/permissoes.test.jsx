@@ -38,17 +38,17 @@ test('tela de perfis: Administrador fixo e alteração de outro perfil é enviad
       catalogo: [{ chave: 'mercadinhos', nome: 'Cadastro de mercadinhos' }, { chave: 'parametros', nome: 'Parâmetros' }],
       perfis: [
         { id: 'administrador', nome: 'Administrador', permissoes: ['mercadinhos', 'parametros'], fixo: true },
-        { id: 'comprador', nome: 'Comprador', permissoes: [], fixo: false },
+        { id: 'operador_mercadinho', nome: 'Operador de mercadinho', permissoes: [], fixo: false },
       ],
     }],
-    'PUT /perfis/comprador': (c) => [200, { id: 'comprador', ...c }],
+    'PUT /perfis/operador_mercadinho': (c) => [200, { id: 'operador_mercadinho', ...c }],
   })
   renderizar('/perfis', { logadoComo: ADMIN })
   const admin = await screen.findByRole('group', { name: 'Administrador' })
   admin.querySelectorAll('input').forEach((i) => expect(i).toBeDisabled())
-  const comprador = screen.getByRole('group', { name: 'Comprador' })
+  const comprador = screen.getByRole('group', { name: 'Operador de mercadinho' })
   await userEvent.click(comprador.querySelector('input'))
-  await userEvent.click(screen.getByRole('button', { name: 'Salvar Comprador' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('Permissões de "Comprador" salvas.')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar Operador de mercadinho' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Permissões de "Operador de mercadinho" salvas.')
   expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ permissoes: ['mercadinhos'] })
 })

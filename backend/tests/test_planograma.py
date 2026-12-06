@@ -27,7 +27,7 @@ async def enviar(client, h, etapa, conteudo, mercadinho_id=None, nome="Relatorio
 
 
 async def test_sem_permissao(client, criar_funcionario):
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     r = await client.get("/api/planograma/rodada", headers=h)
     assert r.status_code == 403
 

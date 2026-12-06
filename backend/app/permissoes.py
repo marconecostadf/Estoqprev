@@ -33,6 +33,7 @@ PERFIL_ADMIN = "administrador"
 PERFIS_PADRAO = [
     {"_id": PERFIL_ADMIN, "nome": "Administrador", "permissoes": list(PERMISSOES), "fixo": True},
     {"_id": "operador_mercadinho", "nome": "Operador de mercadinho", "permissoes": [], "fixo": False},
-    {"_id": "comprador", "nome": "Comprador", "permissoes": [], "fixo": False},
-    {"_id": "operador_central", "nome": "Operador do estoque central", "permissoes": [], "fixo": False},
+    # 06/12/2026: os perfis Comprador e Operador do estoque central deixaram de existir
 ]
+
+PERFIS_EXCLUIDOS = ["comprador", "operador_central"]

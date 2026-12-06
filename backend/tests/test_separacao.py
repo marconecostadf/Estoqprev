@@ -14,9 +14,9 @@ def dia(n):
 
 @pytest.fixture
 async def equipe(client, admin, criar_funcionario):
-    await client.put("/api/perfis/operador_central", headers=admin, json={"permissoes": ["separacao"]})
+    separa = (await client.post("/api/perfis", headers=admin, json={"nome": "Separador", "permissoes": ["separacao"]})).json()
     await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["recebimento"]})
-    _, sep = await criar_funcionario("operador_central", login="caio.teste", nome="Caio Teste")
+    _, sep = await criar_funcionario(separa["id"], login="caio.teste", nome="Caio Teste")
     _, rec = await criar_funcionario("operador_mercadinho", login="rita.teste", nome="Rita Teste")
     return sep, rec
 
@@ -36,7 +36,8 @@ async def preparar(client, admin, cenario, validade=None):  # noqa: F811
 async def test_permissoes(client, admin, cenario, criar_funcionario, equipe):  # noqa: F811
     sep, rec = equipe
     seps = await preparar(client, admin, cenario)
-    _, nada = await criar_funcionario("comprador")
+    sem = (await client.post("/api/perfis", headers=admin, json={"nome": "Sem acesso"})).json()
+    _, nada = await criar_funcionario(sem["id"], login="nada.teste")
     assert (await client.get("/api/separacao", headers=nada)).status_code == 403
     assert (await client.get("/api/separacao", headers=rec)).status_code == 200
     assert (await client.post("/api/separacao/separar", headers=rec, json={"ids": [seps["P"]["id"]]})).status_code == 403

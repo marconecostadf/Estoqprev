@@ -6,7 +6,7 @@ import { AuthProvider } from '../auth'
 
 export const ADMIN = { id: 'a1', nome: 'Admin Teste', login: 'admin', perfil_id: 'administrador', perfil_nome: 'Administrador',
   permissoes: ['funcionarios', 'perfis', 'mercadinhos', 'parametros', 'auditoria'] }
-export const COMPRADOR = { id: 'c1', nome: 'Comprador Teste', login: 'comp', perfil_id: 'comprador', perfil_nome: 'Comprador', permissoes: [] }
+export const COMPRADOR = { id: 'c1', nome: 'Comprador Teste', login: 'comp', perfil_id: 'operador_mercadinho', perfil_nome: 'Operador de mercadinho', permissoes: [] }
 
 // Simula o backend: rotas = { 'GET /auth/eu': (corpo) => [status, json] }
 export function simularApi(rotas) {
