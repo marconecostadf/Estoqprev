@@ -113,5 +113,5 @@ async def test_sem_preco_pede_custo_e_historico(client, admin, base, db):
 
 
 async def test_permissao(client, criar_funcionario):
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/validade", headers=h)).status_code == 403

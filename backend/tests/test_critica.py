@@ -29,6 +29,6 @@ async def test_conferencia_fisica_saiu_e_as_antigas_seguem_na_critica(client, ad
 
 async def test_seed_tira_a_permissao_antiga_dos_perfis(db):
     from app.seed import garantir_dados_iniciais
-    await db.perfis.update_one({"_id": "comprador"}, {"$set": {"permissoes": ["compras", "conferencia"]}}, upsert=True)
+    await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["compras", "conferencia"]}}, upsert=True)
     await garantir_dados_iniciais()
-    assert (await db.perfis.find_one({"_id": "comprador"}))["permissoes"] == ["compras"]
+    assert (await db.perfis.find_one({"_id": "operador_mercadinho"}))["permissoes"] == ["compras"]

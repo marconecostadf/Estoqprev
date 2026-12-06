@@ -64,7 +64,7 @@ test('tela de aprovação: escolhe o perfil e aprova', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /funcionarios/pendentes': () => [200, pendentes],
-    'GET /perfis': () => [200, { perfis: [{ id: 'comprador', nome: 'Comprador' }], permissoes: {} }],
+    'GET /perfis': () => [200, { perfis: [{ id: 'operador_mercadinho', nome: 'Operador de mercadinho' }], permissoes: {} }],
     'POST /funcionarios/f1/aprovar': () => { pendentes = []; return [200, { id: 'f1', acesso: 'aprovado' }] },
   })
   renderizar('/aprovacao-acesso', { logadoComo: U })
@@ -72,9 +72,9 @@ test('tela de aprovação: escolhe o perfil e aprova', async () => {
   expect(pedido).toHaveTextContent('ana@teste.com · nascimento 17/05/1990')
   const aprovar = within(pedido).getByRole('button', { name: 'Aprovar' })
   expect(aprovar).toBeDisabled()
-  await userEvent.selectOptions(await within(pedido).findByLabelText('Perfil de acesso'), 'comprador')
+  await userEvent.selectOptions(await within(pedido).findByLabelText('Perfil de acesso'), 'operador_mercadinho')
   await userEvent.click(aprovar)
   expect(await screen.findByRole('status')).toHaveTextContent('Acesso de Ana Teste aprovado.')
   expect(await screen.findByText('Nenhum pedido de acesso aguardando.')).toBeInTheDocument()
-  expect(chamadas.find((c) => c.caminho === '/funcionarios/f1/aprovar').corpo).toEqual({ perfil_id: 'comprador' })
+  expect(chamadas.find((c) => c.caminho === '/funcionarios/f1/aprovar').corpo).toEqual({ perfil_id: 'operador_mercadinho' })
 })

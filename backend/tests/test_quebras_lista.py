@@ -53,7 +53,7 @@ async def test_finalizar_compra_e_quebras_somam_na_lista(client, admin, cenario,
     p = next(f for f in fins if f["mercadinho_id"] == "P")
     assert p["finalizada_por_nome"] and p["quebras_desde"]
     assert next(f for f in fins if f["mercadinho_id"] == "A")["finalizada_em"] is None
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.post("/api/compras/finalizar", headers=h, json={"mercadinho_id": "P"})).status_code == 403
     assert (await client.post("/api/compras/finalizar", headers=admin, json={"mercadinho_id": "nao"})).status_code == 404
 

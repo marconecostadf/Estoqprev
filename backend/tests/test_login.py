@@ -33,7 +33,7 @@ async def test_sem_token_e_token_invalido(client):
 
 
 async def test_funcionario_inativo_nao_entra(client, admin, criar_funcionario):
-    func, _ = await criar_funcionario("comprador", login="comprador.inativo")
+    func, _ = await criar_funcionario("operador_mercadinho", login="comprador.inativo")
     r = await client.put(f"/api/funcionarios/{func['id']}", headers=admin, json={"ativo": False})
     assert r.status_code == 200
     r = await client.post("/api/auth/login", json={"login": "comprador.inativo", "senha": "senha123"})
@@ -42,7 +42,7 @@ async def test_funcionario_inativo_nao_entra(client, admin, criar_funcionario):
 
 
 async def test_token_de_funcionario_inativado_deixa_de_valer(client, admin, criar_funcionario):
-    func, token = await criar_funcionario("comprador", login="comprador.x")
+    func, token = await criar_funcionario("operador_mercadinho", login="comprador.x")
     assert (await client.get("/api/auth/eu", headers=token)).status_code == 200
     await client.put(f"/api/funcionarios/{func['id']}", headers=admin, json={"ativo": False})
     assert (await client.get("/api/auth/eu", headers=token)).status_code == 401

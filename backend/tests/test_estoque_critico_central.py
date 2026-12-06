@@ -66,7 +66,7 @@ async def test_niveis_e_compra_automatica_do_central_na_lista(client, admin, db,
     assert await db.itens_compra.count_documents({"ativa": True, "destino": "central"}) == 1
     d = (await client.get("/api/dashboard", headers=admin)).json()
     assert d["abastecer_central"]["unidades"] == 17
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/central/niveis", headers=h)).status_code == 403
 
 

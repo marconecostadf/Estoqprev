@@ -14,8 +14,6 @@ from app.seed import garantir_dados_iniciais
 FUNCIONARIOS = [
     ("Teste Administrador", "teste.admin", "administrador"),
     ("Teste Operador Mercadinho", "teste.operador", "operador_mercadinho"),
-    ("Teste Comprador", "teste.comprador", "comprador"),
-    ("Teste Operador Central", "teste.central", "operador_central"),
 ]
 MERCADINHOS = [("Teste Mercadinho 1", True), ("Teste Mercadinho 2", False),
                ("Teste Mercadinho 3", False), ("Teste Mercadinho 4", False)]

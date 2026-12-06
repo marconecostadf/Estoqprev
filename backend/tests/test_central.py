@@ -224,8 +224,8 @@ async def test_prazo_de_40_dias_muda_o_destaque(client, admin, produtos):
 # ---- histórico --------------------------------------------------------------------
 
 async def test_historico_grava_funcionario_e_filtra(client, admin, produtos, criar_funcionario):
-    await client.put("/api/perfis/operador_central", headers=admin, json={"permissoes": ["estoque_central"]})
-    func, token = await criar_funcionario("operador_central", login="central1", nome="Operador Central Teste")
+    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["estoque_central"]})
+    func, token = await criar_funcionario("operador_mercadinho", login="central1", nome="Operador Central Teste")
     await entrar(client, admin, qtd=10, validade=dia(60))
     r = await entrar(client, token, codigo="1002", qtd=3, custo=2.1, motivo="Ajuste de contagem")
     lote = r.json()["lote"]
@@ -250,7 +250,7 @@ async def test_historico_grava_funcionario_e_filtra(client, admin, produtos, cri
 
 
 async def test_estoque_central_exige_permissao(client, produtos, criar_funcionario):
-    _, token = await criar_funcionario("comprador")
+    _, token = await criar_funcionario("operador_mercadinho")
     assert (await entrar(client, token)).status_code == 403
     assert (await client.get("/api/central/saldo", headers=token)).status_code == 403
     assert (await client.get("/api/central/historico", headers=token)).status_code == 403

@@ -54,7 +54,7 @@ async def test_alteracao_de_parametros_grava_auditoria(client, admin, db):
 
 
 async def test_sem_permissao_nao_altera_parametros(client, criar_funcionario):
-    _, token = await criar_funcionario("comprador")
+    _, token = await criar_funcionario("operador_mercadinho")
     r = await client.put("/api/parametros", headers=token, json={"percentual_custo": 10})
     assert r.status_code == 403
 

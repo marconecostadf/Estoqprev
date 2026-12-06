@@ -10,20 +10,20 @@ async def nova_conta(client, email="ana.teste@exemplo.com", nasc="1990-05-17", s
 async def test_admin_cadastra_por_email_e_entra_pelo_email(client, admin, db):
     r = await client.post("/api/funcionarios", headers=admin, json={
         "nome": "Bia Teste", "email": " Bia.Teste@Exemplo.com ", "data_nascimento": "1985-02-03", "senha": "1",
-        "perfil_id": "comprador"})
+        "perfil_id": "operador_mercadinho"})
     assert r.status_code == 201, r.text
     assert r.json()["email"] == "bia.teste@exemplo.com" and r.json()["data_nascimento"] == "1985-02-03"
     r = await client.post("/api/auth/login", json={"login": "BIA.TESTE@exemplo.com", "senha": "1"})
     assert r.status_code == 200 and r.json()["usuario"]["email"] == "bia.teste@exemplo.com"
     r = await client.post("/api/funcionarios", headers=admin, json={
-        "nome": "Outra", "email": "bia.teste@exemplo.com", "senha": "1", "perfil_id": "comprador"})
+        "nome": "Outra", "email": "bia.teste@exemplo.com", "senha": "1", "perfil_id": "operador_mercadinho"})
     assert r.status_code == 409
-    r = await client.post("/api/funcionarios", headers=admin, json={"nome": "X", "email": "sem-arroba", "senha": "1", "perfil_id": "comprador"})
+    r = await client.post("/api/funcionarios", headers=admin, json={"nome": "X", "email": "sem-arroba", "senha": "1", "perfil_id": "operador_mercadinho"})
     assert r.status_code == 422
 
 
 async def test_usuario_antigo_ainda_entra_e_ganha_email(client, admin, criar_funcionario):
-    f, _ = await criar_funcionario("comprador", login="velho.teste")
+    f, _ = await criar_funcionario("operador_mercadinho", login="velho.teste")
     assert (await client.post("/api/auth/login", json={"login": "velho.teste", "senha": "senha123"})).status_code == 200
     r = await client.put(f"/api/funcionarios/{f['id']}", headers=admin, json={"email": "velho@exemplo.com", "data_nascimento": "1970-01-01"})
     assert r.status_code == 200 and r.json()["email"] == "velho@exemplo.com"
@@ -49,10 +49,10 @@ async def test_aprovar_com_perfil_e_recusar(client, admin, criar_funcionario, db
     pend = (await client.get("/api/funcionarios/pendentes", headers=admin)).json()
     assert [p["email"] for p in pend] == ["ana.teste@exemplo.com", "caio.teste@exemplo.com"]
     assert "senha_hash" not in pend[0]
-    r = await client.post(f"/api/funcionarios/{pend[0]['id']}/aprovar", headers=admin, json={"perfil_id": "comprador"})
-    assert r.status_code == 200 and r.json()["acesso"] == "aprovado" and r.json()["perfil_id"] == "comprador"
+    r = await client.post(f"/api/funcionarios/{pend[0]['id']}/aprovar", headers=admin, json={"perfil_id": "operador_mercadinho"})
+    assert r.status_code == 200 and r.json()["acesso"] == "aprovado" and r.json()["perfil_id"] == "operador_mercadinho"
     r = await client.post("/api/auth/login", json={"login": "ana.teste@exemplo.com", "senha": "x"})
-    assert r.status_code == 200 and r.json()["usuario"]["perfil_nome"] == "Comprador"
+    assert r.status_code == 200 and r.json()["usuario"]["perfil_nome"] == "Operador de mercadinho"
     r = await client.post(f"/api/funcionarios/{pend[1]['id']}/recusar", headers=admin)
     assert r.json()["acesso"] == "recusado"
     r = await client.post("/api/auth/login", json={"login": "caio.teste@exemplo.com", "senha": "x"})
@@ -60,16 +60,16 @@ async def test_aprovar_com_perfil_e_recusar(client, admin, criar_funcionario, db
     assert (await client.get("/api/funcionarios/pendentes", headers=admin)).json() == []
     assert await db.auditoria.find_one({"acao": "acesso_aprovado"}) and await db.auditoria.find_one({"acao": "acesso_recusado"})
     # só quem tem a permissão vê a tela
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/funcionarios/pendentes", headers=h)).status_code == 403
-    await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["acessos"]})
+    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["acessos"]})
     assert (await client.get("/api/funcionarios/pendentes", headers=h)).status_code == 200
 
 
 async def test_esqueci_a_senha(client, db):
     await nova_conta(client, email="marcone.teste@gmail.com", nasc="1980-12-25", senha="antiga")
     await db.funcionarios.update_one({"email": "marcone.teste@gmail.com"}, {"$set": {"acesso": "aprovado", "ativo": True,
-                                                                                    "perfil_id": "comprador"}})
+                                                                                    "perfil_id": "operador_mercadinho"}})
     r = await client.post("/api/auth/esqueci-senha", json={"email": "Marcone.Teste@gmail.com"})
     assert r.status_code == 200 and r.json()["email_protegido"] == "ma***********@g****.com"
     assert "antiga" not in r.text and "senha" not in r.json()
@@ -100,7 +100,7 @@ async def test_redefinir_bloqueia_depois_de_5_erros(client, db):
 
 
 async def test_sem_data_de_nascimento_manda_falar_com_o_admin(client, criar_funcionario, admin):
-    f, _ = await criar_funcionario("comprador")
+    f, _ = await criar_funcionario("operador_mercadinho")
     await client.put(f"/api/funcionarios/{f['id']}", headers=admin, json={"email": "semdata@exemplo.com"})
     r = await client.post("/api/auth/esqueci-senha", json={"email": "semdata@exemplo.com"})
     assert r.json()["tem_data_nascimento"] is False

@@ -30,9 +30,9 @@ class WsFalso:
 
 @pytest.fixture
 async def duas_pessoas(client, admin, criar_funcionario):
-    await client.put("/api/perfis/comprador", headers=admin, json={"permissoes": ["compras"]})
-    _, ana = await criar_funcionario("comprador", login="ana.teste", nome="Ana Teste")
-    _, bia = await criar_funcionario("comprador", login="bia.teste", nome="Bia Teste")
+    await client.put("/api/perfis/operador_mercadinho", headers=admin, json={"permissoes": ["compras"]})
+    _, ana = await criar_funcionario("operador_mercadinho", login="ana.teste", nome="Ana Teste")
+    _, bia = await criar_funcionario("operador_mercadinho", login="bia.teste", nome="Bia Teste")
     return ana, bia
 
 
@@ -51,7 +51,7 @@ async def preparar(client, admin, cenario, p=8, a=6):  # noqa: F811
 
 
 async def test_sem_permissao_nao_acessa(client, criar_funcionario):
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/compras/lista", headers=h)).status_code == 403
 
 
@@ -206,7 +206,7 @@ async def test_compra_feita_desconta_da_proxima_lista(client, admin, cenario):  
 async def test_tempo_real_so_para_quem_tem_permissao(client, admin, criar_funcionario):
     from app.security import usuario_do_token
     assert await usuario_do_token("token-invalido") is None
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     sem = await usuario_do_token(h["Authorization"].split()[1])
     assert sem and "compras" not in sem["permissoes"]
     com = await usuario_do_token(admin["Authorization"].split()[1])
@@ -277,7 +277,7 @@ async def test_busca_produto_por_nome_para_o_central(client, admin, cenario, cri
     r = await client.get("/api/compras/produtos?busca=coca", headers=admin)
     assert r.status_code == 200 and [p["codigo"] for p in r.json()] == ["1001"]
     assert (await client.get("/api/compras/produtos?busca=789", headers=admin)).json() == []
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/compras/produtos?busca=coca", headers=h)).status_code == 403
 
 
@@ -321,5 +321,5 @@ async def test_base_de_categorias_vem_dos_produtos_e_junta_escritas_diferentes(c
     r = (await client.get("/api/compras/lista", headers=admin)).json()
     assert {i["categoria"] for i in r["itens"]} == {"Congelados"}
     assert "Congelados" in [c["nome"] for c in r["categorias"]]
-    _, h = await criar_funcionario("comprador")
+    _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/compras/categorias", headers=h)).status_code == 403

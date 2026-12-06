@@ -2,6 +2,8 @@
 
 ## 5.1: Perfis e permissões
 
+> **06/12/2026:** os perfis **Comprador** e **Operador do estoque central** deixaram de existir. Ficam o Administrador, o Operador de mercadinho e os perfis que o administrador criar. Ao iniciar, o backend apaga os dois perfis e passa quem estava neles para Operador de mercadinho. As colunas deles na tabela abaixo ficam só como histórico.
+
 - **Administrador:** recebe sempre todas as permissões, inclusive as que forem criadas depois. Não dá para tirar.
 - **Os outros 3 perfis** (Operador de mercadinho, Comprador e Operador do estoque central) começam **sem nenhuma permissão**. Quem libera é o administrador, na tela **Perfis e permissões**.
 - **Funções que existem hoje:** 18. Todas aparecem na tela de perfis.
