@@ -9,6 +9,13 @@ Ao marcar comprado:
 - o excedente entra no estoque central (lote do produto: soma, validade mais antiga, custo médio) com o custo real;
 - item "direto para o central": tudo entra no central.
 O custo real (valor pago ou, sem ele, o preço de compra calculado) fica sempre gravado.
+
+07/12/2026: a quantidade comprada é livre. O que passar do pedido vai para onde o operador escolher: um mercadinho
+(vira entrega no Recebimento dele) ou o estoque central, que NÃO entra no saldo na hora: vai para o Recebimento
+estoque central, onde se confere e digita a validade. Item direto para o central e o Abastecimento do estoque
+central também passam por lá. Situação nova `nao_comprar` (aba "Não comprar"). Peguei de item que outro operador
+está indo buscar é barrado. Valor pago acima da compra prevista entra na lista "Acertar preço" (acertado no
+outro sistema).
 """
 import re
 import uuid
@@ -25,13 +32,14 @@ from ..db import get_db, marca_teste
 from ..security import exige, usuario_do_token
 from ..tempo_real import canais
 from ..util import saida
-from .central import entrar_no_central, sair_do_central
+from .central import sair_do_central
+from .recebimento_central import criar_pendente, desfazer_pendente
 from .parametros import ler_parametros
 
 router = APIRouter(prefix="/compras", tags=["compras"])
 pode = exige("compras")
 CANAL = "compras"
-ORDEM = {"a_comprar": 0, "nao_encontrado": 1, "indo_buscar": 2, "comprado": 3}
+ORDEM = {"a_comprar": 0, "nao_encontrado": 1, "indo_buscar": 2, "comprado": 3, "nao_comprar": 4}
 PODE_COMPRAR = ("a_comprar", "indo_buscar", "nao_encontrado")
 SEM_INDO = {"indo_buscar_por_id": "", "indo_buscar_por_nome": "", "indo_buscar_em": ""}
 SEM_NAO_ENCONTRADO = {"nao_encontrado_por_id": "", "nao_encontrado_por_nome": "", "nao_encontrado_em": ""}
@@ -44,6 +52,7 @@ class Compra(BaseModel):
     sem_validade: bool = False
     de: str | None = None  # estado que a pessoa estava vendo; se mudou, 409 (evita pular dois passos)
     mercadinho_id: str | None = None  # Peguei com o filtro de mercadinho: compra só a parte dele
+    destino_excedente: str | None = None  # quantidade a mais: "central" ou o id de um mercadinho
 
 
 class Finalizar(BaseModel):
@@ -52,6 +61,12 @@ class Finalizar(BaseModel):
 
 class NovaQuantidade(BaseModel):
     quantidade: int = Field(gt=0)
+
+
+class Abastecimento(BaseModel):
+    produto_codigo: str
+    quantidade: int = Field(gt=0)
+    valor_unitario: float = Field(gt=0)
 
 
 class ItemCentral(BaseModel):
@@ -67,6 +82,12 @@ def _quem(item: dict) -> str:
 def _conferir_de(item: dict, de: str | None) -> None:
     if de and de != item["situacao"]:
         raise HTTPException(409, f"Este item acabou de ser atualizado por {_quem(item)}. A lista foi atualizada.")
+
+
+def _barrar_outro_indo(item: dict, usuario: dict) -> None:
+    """Item em "Indo buscar" só pode ser comprado por quem foi buscar (ou depois de alguém tocar em Voltar)."""
+    if item["situacao"] == "indo_buscar" and item.get("indo_buscar_por_id") and item["indo_buscar_por_id"] != usuario["_id"]:
+        raise HTTPException(409, f"Outro operador ({item.get('indo_buscar_por_nome') or 'outra pessoa'}) está indo buscar este produto.")
 
 
 async def _avisar(item: dict) -> None:
@@ -153,6 +174,7 @@ async def avancar(item_id: str, dados: Compra | None = None, usuario: dict = Dep
             "indo_buscar_em": agora}, "$unset": SEM_NAO_ENCONTRADO}))
     if item["situacao"] != "indo_buscar":
         raise HTTPException(422, "Este item já está comprado.")
+    _barrar_outro_indo(item, usuario)
     return saida(await _comprar(item, dados, usuario))
 
 
@@ -162,7 +184,9 @@ async def comprado(item_id: str, dados: Compra, usuario: dict = Depends(pode)):
     item = await _item(item_id)
     _conferir_de(item, dados.de)
     if item["situacao"] not in PODE_COMPRAR:
-        raise HTTPException(422, "Este item já está comprado.")
+        raise HTTPException(422, "Este item já está comprado." if item["situacao"] == "comprado"
+                            else "Este item está em \"Não comprar\". Toque em Voltar antes de comprar.")
+    _barrar_outro_indo(item, usuario)
     if dados.mercadinho_id and len(item.get("destinos") or []) > 1:
         item = await _separar_parte(item, dados.mercadinho_id, usuario)
     return saida(await _comprar(item, dados, usuario))
@@ -206,6 +230,33 @@ async def nao_encontrado(item_id: str, dados: Compra | None = None, usuario: dic
     return saida(novo)
 
 
+@router.post("/itens/{item_id}/nao-comprar")
+async def nao_comprar(item_id: str, dados: Compra | None = None, usuario: dict = Depends(pode)):
+    """O item não vai ser comprado agora: vai para a aba "Não comprar" (Voltar devolve para "A comprar")."""
+    item = await _item(item_id)
+    _conferir_de(item, (dados or Compra()).de)
+    if item["situacao"] not in PODE_COMPRAR:
+        raise HTTPException(422, "Só dá para marcar \"Não comprar\" em item ainda não comprado.")
+    novo = await _trocar(item, item["situacao"], {"$set": {
+        "situacao": "nao_comprar", "nao_comprar_por_id": usuario["_id"], "nao_comprar_por_nome": usuario["nome"],
+        "nao_comprar_em": datetime.now(timezone.utc)}, "$unset": {**SEM_INDO, **SEM_NAO_ENCONTRADO}})
+    await registrar("compra_nao_comprar", usuario, "item_compra", item_id, {"produto": item["produto_codigo"]})
+    return saida(novo)
+
+
+async def _acerto_de_preco(usuario: dict, produto: dict, previsto: float | None, pago: float | None, quantidade: int,
+                           origem: str, item_compra_id: str | None = None) -> None:
+    """Valor pago acima da compra prevista: entra na lista "Acertar preço" (o preço é acertado no outro sistema)."""
+    if not previsto or not pago or round(pago, 2) <= round(previsto, 2):
+        return
+    await get_db().acertos_preco.insert_one(marca_teste({
+        "_id": str(uuid.uuid4()), "situacao": "pendente", "origem": origem, "item_compra_id": item_compra_id,
+        "produto_codigo": produto.get("codigo") or produto.get("produto_codigo"),
+        "produto_nome": produto.get("nome") or produto.get("produto_nome"), "codigo_barras": produto.get("codigo_barras"),
+        "categoria": produto.get("categoria"), "preco_previsto": round(previsto, 4), "valor_pago": round(pago, 4),
+        "quantidade": quantidade, "comprado_por_nome": usuario["nome"], "criado_em": datetime.now(timezone.utc)}))
+
+
 async def _comprar(item: dict, dados: Compra, usuario: dict) -> dict:
     db = get_db()
     agora = datetime.now(timezone.utc)
@@ -227,16 +278,31 @@ async def _comprar(item: dict, dados: Compra, usuario: dict) -> dict:
         if q > 0:
             entregas.append((d, q))
     excedente = restante
-    validade = None if dados.sem_validade else (dados.validade.isoformat() if dados.validade else None)
-    if excedente > 0 and not validade and not dados.sem_validade:
-        alvo = "o estoque central" if item.get("destino") == "central" else f"o excedente de {excedente} un (vai para o estoque central)"
-        raise HTTPException(422, f"Informe a validade para {alvo}, ou marque 'sem validade'.")
+    validade = None  # a validade do que vai para o central é digitada no Recebimento estoque central
+    destino_exc = "central" if item.get("destino") == "central" else dados.destino_excedente
+    merc_exc = None
+    if excedente > 0 and not destino_exc:
+        raise HTTPException(422, f"Você comprou {excedente} un a mais que o pedido. Escolha para onde vão: "
+                                 "um mercadinho ou o estoque central.")
+    if excedente > 0 and destino_exc != "central":
+        merc_exc = await db.mercadinhos.find_one({"_id": destino_exc, "ativo": True})
+        if not merc_exc:
+            raise HTTPException(422, "Mercadinho escolhido para a quantidade a mais não encontrado.")
+        ja = next((i for i, (d, _) in enumerate(entregas) if d["mercadinho_id"] == merc_exc["_id"]), None)
+        if ja is not None:
+            entregas[ja] = (entregas[ja][0], entregas[ja][1] + excedente)
+        else:
+            entregas.append(({"mercadinho_id": merc_exc["_id"], "mercadinho_nome": merc_exc["nome"],
+                              "prioritario": bool(merc_exc.get("prioritario"))}, excedente))
 
     # 1) muda o estado primeiro (trava contra clique duplo); 2) gera entregas e entrada no central
     novo = await _trocar(item, item["situacao"], {"$set": {
         "situacao": "comprado", "comprado_de": item["situacao"], "comprado_por_id": usuario["_id"], "comprado_por_nome": usuario["nome"],
         "comprado_em": agora, "quantidade_comprada": qtd, "valor_real_unitario": dados.valor_real_unitario,
-        "custo_real_unitario": round(custo_real, 4), "validade_compra": validade, "excedente_central": excedente}})
+        "custo_real_unitario": round(custo_real, 4), "validade_compra": validade,
+        "excedente_central": excedente if destino_exc == "central" else 0,
+        "excedente_mercadinho": excedente if merc_exc else 0, "excedente_mercadinho_nome": merc_exc["nome"] if merc_exc else None,
+        "recebimento_central": True}})
     ids_entregas = []
     for d, q in entregas:
         doc = marca_teste({
@@ -249,19 +315,17 @@ async def _comprar(item: dict, dados: Compra, usuario: dict) -> dict:
         })
         await db.separacoes.insert_one(doc)
         ids_entregas.append(doc["_id"])
-    lote_id = mov_id = None
-    if excedente > 0:
-        produto = await db.produtos.find_one({"codigo": item["produto_codigo"]}) or \
-            {"codigo": item["produto_codigo"], "nome": item["produto_nome"]}
-        origem = "Compra direta para o central" if item.get("destino") == "central" else "Compra (excedente)"
-        lote, mov, _ = await entrar_no_central(usuario, produto, excedente, validade, custo_real,
-                                               f"Lista de compra — comprado por {usuario['nome']}", "entrada_compra",
-                                               origem, {"item_compra_id": item["_id"]})
-        lote_id, mov_id = lote["_id"], mov["_id"]
-    await db.itens_compra.update_one({"_id": item["_id"]}, {"$set": {
-        "entregas_ids": ids_entregas, "lote_central_id": lote_id, "movimentacao_central_id": mov_id}})
+    produto = await db.produtos.find_one({"codigo": item["produto_codigo"]}) or \
+        {"codigo": item["produto_codigo"], "nome": item["produto_nome"], "codigo_barras": item.get("codigo_barras")}
+    if excedente > 0 and destino_exc == "central":
+        await criar_pendente(usuario, {**produto, "categoria": produto.get("categoria") or item.get("categoria")}, excedente,
+                             custo_real, "compra_central" if item.get("destino") == "central" else "compra_excedente", item["_id"])
+    await _acerto_de_preco(usuario, {**produto, "nome": item["produto_nome"], "categoria": produto.get("categoria") or item.get("categoria")},
+                           custo_calc, dados.valor_real_unitario, qtd, "compra", item["_id"])
+    await db.itens_compra.update_one({"_id": item["_id"]}, {"$set": {"entregas_ids": ids_entregas}})
     await registrar("compra_registrada", usuario, "item_compra", item["_id"], {
-        "produto": item["produto_codigo"], "quantidade": qtd, "custo_real": custo_real, "excedente_central": excedente,
+        "produto": item["produto_codigo"], "quantidade": qtd, "custo_real": custo_real, "excedente": excedente,
+        "destino_excedente": destino_exc if excedente else None,
         "entregas": [{"mercadinho": d["mercadinho_nome"], "quantidade": q} for d, q in entregas]})
     novo = await db.itens_compra.find_one({"_id": item["_id"]})
     await _avisar(novo)
@@ -272,9 +336,9 @@ async def _comprar(item: dict, dados: Compra, usuario: dict) -> dict:
 async def voltar(item_id: str, usuario: dict = Depends(pode)):
     db = get_db()
     item = await _item(item_id)
-    if item["situacao"] in ("indo_buscar", "nao_encontrado"):
-        novo = await _trocar(item, item["situacao"], {"$set": {"situacao": "a_comprar"},
-                                                      "$unset": {**SEM_INDO, **SEM_NAO_ENCONTRADO}})
+    if item["situacao"] in ("indo_buscar", "nao_encontrado", "nao_comprar"):
+        novo = await _trocar(item, item["situacao"], {"$set": {"situacao": "a_comprar"}, "$unset": {
+            **SEM_INDO, **SEM_NAO_ENCONTRADO, "nao_comprar_por_id": "", "nao_comprar_por_nome": "", "nao_comprar_em": ""}})
         await registrar("compra_voltou", usuario, "item_compra", item_id, {"para": "a_comprar"})
         return saida(novo)
     if item["situacao"] != "comprado":
@@ -282,7 +346,9 @@ async def voltar(item_id: str, usuario: dict = Depends(pode)):
     ids = item.get("entregas_ids", [])
     if ids and await db.separacoes.count_documents({"_id": {"$in": ids}, "situacao": {"$ne": "enviada"}}):
         raise HTTPException(422, "Não dá para voltar: o mercadinho já conferiu o recebimento desta compra.")
-    if item.get("lote_central_id") and item.get("excedente_central"):
+    if item.get("recebimento_central"):
+        await desfazer_pendente(item_id)
+    elif item.get("lote_central_id") and item.get("excedente_central"):  # compras antigas: excedente entrou direto
         lote = await db.lotes_central.find_one({"_id": item["lote_central_id"]})
         if not lote or lote["quantidade"] < item["excedente_central"]:
             raise HTTPException(422, "Não dá para voltar: o excedente desta compra já saiu do estoque central.")
@@ -291,10 +357,12 @@ async def voltar(item_id: str, usuario: dict = Depends(pode)):
     novo = await _trocar(item, "comprado", {"$set": {"situacao": para}, "$unset": {
         "comprado_de": "", "comprado_por_id": "", "comprado_por_nome": "", "comprado_em": "", "quantidade_comprada": "",
         "valor_real_unitario": "", "custo_real_unitario": "", "validade_compra": "", "entregas_ids": "",
-        "lote_central_id": "", "movimentacao_central_id": "", "excedente_central": ""}})
+        "lote_central_id": "", "movimentacao_central_id": "", "excedente_central": "", "excedente_mercadinho": "",
+        "excedente_mercadinho_nome": "", "recebimento_central": ""}})
+    await db.acertos_preco.delete_many({"item_compra_id": item_id, "situacao": "pendente"})
     if ids:
         await db.separacoes.delete_many({"_id": {"$in": ids}, "situacao": "enviada"})
-    if item.get("lote_central_id") and item.get("excedente_central"):
+    if not item.get("recebimento_central") and item.get("lote_central_id") and item.get("excedente_central"):
         await sair_do_central(usuario, item["lote_central_id"], item["excedente_central"], "estorno_compra",
                               "Compra desfeita na lista de compra", "Estorno de compra", {"item_compra_id": item_id})
     await registrar("compra_voltou", usuario, "item_compra", item_id, {"para": para, "desfez": item.get("quantidade_comprada")})
@@ -304,7 +372,7 @@ async def voltar(item_id: str, usuario: dict = Depends(pode)):
 @router.put("/itens/{item_id}/quantidade")
 async def ajustar_quantidade(item_id: str, dados: NovaQuantidade, usuario: dict = Depends(pode)):
     item = await _item(item_id)
-    if item["situacao"] == "comprado":
+    if item["situacao"] in ("comprado", "nao_comprar"):
         raise HTTPException(422, "Volte o item antes de ajustar a quantidade.")
     novo = await _trocar(item, item["situacao"], {"$set": {"quantidade": dados.quantidade}})
     await registrar("compra_quantidade_ajustada", usuario, "item_compra", item_id,
@@ -344,6 +412,50 @@ async def comprar_para_o_central(dados: ItemCentral, usuario: dict = Depends(pod
                     {"produto": prod["codigo"], "quantidade": dados.quantidade})
     await _avisar(item)
     return saida(item)
+
+
+@router.get("/mercadinhos")
+async def mercadinhos_ativos(_: dict = Depends(pode)):
+    """Mercadinhos para escolher o destino da quantidade comprada a mais."""
+    return [{"id": m["_id"], "nome": m["nome"]} async for m in get_db().mercadinhos.find({"ativo": True}).sort("nome", 1)]
+
+
+@router.post("/abastecimento", status_code=201)
+async def abastecer_central(dados: Abastecimento, usuario: dict = Depends(pode)):
+    """Abastecimento do estoque central: o que foi comprado (quantidade e valor pago) vai para o Recebimento
+    estoque central, onde se confere e digita a validade."""
+    db = get_db()
+    prod = await db.produtos.find_one({"codigo": dados.produto_codigo})
+    if not prod:
+        raise HTTPException(422, "Produto não encontrado no cadastro geral.")
+    vendas = [p["preco_venda"] async for p in db.precos_mercadinho.find({"produto_codigo": prod["codigo"]})]
+    venda = max(vendas) if vendas else prod.get("preco_venda")
+    previsto, _ = custo_de_compra(prod.get("preco_compra"), venda, (await ler_parametros())["percentual_custo"])
+    rec = await criar_pendente(usuario, prod, dados.quantidade, dados.valor_unitario, "abastecimento")
+    await _acerto_de_preco(usuario, prod, previsto, dados.valor_unitario, dados.quantidade, "abastecimento")
+    await registrar("compra_abastecimento_central", usuario, "recebimento_central", rec["_id"], {
+        "produto": prod["codigo"], "quantidade": dados.quantidade, "valor_unitario": dados.valor_unitario})
+    return {**saida(rec), "preco_previsto": previsto}
+
+
+@router.get("/acertar-preco")
+async def acertar_preco(_: dict = Depends(pode)):
+    """Produtos comprados acima da compra prevista, para acertar o preço no outro sistema."""
+    return [saida(a) async for a in get_db().acertos_preco.find({"situacao": "pendente"}).sort("criado_em", -1)]
+
+
+@router.post("/acertar-preco/{acerto_id}")
+async def preco_acertado(acerto_id: str, usuario: dict = Depends(pode)):
+    db = get_db()
+    r = await db.acertos_preco.update_one({"_id": acerto_id, "situacao": "pendente"}, {"$set": {
+        "situacao": "acertado", "acertado_por_id": usuario["_id"], "acertado_por_nome": usuario["nome"],
+        "acertado_em": datetime.now(timezone.utc)}})
+    if r.modified_count == 0:
+        raise HTTPException(409, "Este preço já foi acertado.")
+    a = await db.acertos_preco.find_one({"_id": acerto_id})
+    await registrar("compra_preco_acertado", usuario, "acerto_preco", acerto_id,
+                    {"produto": a["produto_codigo"], "previsto": a["preco_previsto"], "pago": a["valor_pago"]})
+    return saida(a)
 
 
 async def tempo_real(ws: WebSocket, token: str = Query(...)):

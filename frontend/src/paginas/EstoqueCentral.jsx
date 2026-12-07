@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import AlertaValidade from '../componentes/AlertaValidade'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
+import CampoData from '../componentes/CampoData'
 import CampoBusca from '../componentes/CampoBusca'
 import JanelaAncorada from '../componentes/JanelaAncorada'
 import { dataBR, dataHora, numeroBR, real } from '../formatos'
@@ -44,6 +45,40 @@ function JanelaPesquisa({ itens, escolher, rotulo }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+// Prazo de transferência próprio do produto: quantos dias antes de vencer ele entra no alerta (vazio = prazo geral).
+function PrazoTransferencia({ p, prazoGeral, salvo, setErro }) {
+  const [editando, setEditando] = useState(false)
+  const [dias, setDias] = useState(p.prazo_transferencia_dias ?? '')
+  async function salvar(e) {
+    e.preventDefault()
+    try {
+      await api(`/central/produtos/${encodeURIComponent(p.produto_codigo)}/prazo-transferencia`, { metodo: 'PUT',
+        corpo: { dias: dias === '' ? null : parseInt(dias, 10) } })
+      setEditando(false)
+      salvo(dias === '' ? `${p.produto_nome}: prazo de transferência volta ao geral (${prazoGeral} dias).`
+        : `${p.produto_nome}: prazo de transferência de ${dias} dias.`)
+    } catch (err) { setErro(err.message) }
+  }
+  if (!editando) {
+    return (
+      <p className="sutil prazo-transferencia" data-testid="prazo-transferencia">
+        Prazo de transferência: <strong>{p.prazo_transferencia_dias != null ? `${p.prazo_transferencia_dias} dias (deste produto)` : `${prazoGeral} dias (geral)`}</strong>{' '}
+        <button type="button" className="link" onClick={() => { setDias(p.prazo_transferencia_dias ?? ''); setEditando(true) }}>alterar</button>
+      </p>
+    )
+  }
+  return (
+    <form className="acoes" onSubmit={salvar} aria-label={`Prazo de transferência de ${p.produto_nome}`}>
+      <label htmlFor={`prazo-${p.produto_codigo}`}>Prazo de transferência (dias antes de vencer)</label>
+      <input id={`prazo-${p.produto_codigo}`} type="text" inputMode="numeric" placeholder={`geral: ${prazoGeral}`} style={{ maxWidth: '7rem' }}
+        value={dias} onChange={(e) => setDias(e.target.value.replace(/\D/g, '').slice(0, 3))} />
+      <button type="submit">Salvar</button>
+      <button type="button" className="secundario" onClick={() => setEditando(false)}>Cancelar</button>
+      <span className="sutil">Vazio usa o prazo geral dos Parâmetros.</span>
+    </form>
   )
 }
 
@@ -138,6 +173,10 @@ function Saldo({ aviso, alertaInicial }) {
                 {p.situacao !== 'ok' && p.situacao !== 'sem_validade' && <> <span className={`etiqueta ${SITUACAO[p.situacao].classe}`}>{SITUACAO[p.situacao].rotulo}</span></>}
               </span>
             </button>
+            {aberto[p.produto_codigo] && (
+              <PrazoTransferencia key={p.prazo_transferencia_dias ?? 'geral'} p={p} prazoGeral={dados.prazo_alerta_dias} setErro={setErro}
+                salvo={(m) => { aviso(m); carregar() }} />
+            )}
             {aberto[p.produto_codigo] && p.lotes.length === 0 && (
               <p className="sutil">Sem saldo no estoque central. Para dar entrada, use a aba Nova entrada.</p>
             )}
@@ -169,7 +208,8 @@ function Saldo({ aviso, alertaInicial }) {
           {novaVal.lote.validades_posteriores?.length > 0 && (
             <p className="sutil">Validades que já entraram depois: {novaVal.lote.validades_posteriores.map(dataBR).join(', ')}</p>
           )}
-          <label>Nova validade<input type="date" value={novaVal.validade} disabled={novaVal.semValidade} onChange={(e) => setNovaVal({ ...novaVal, validade: e.target.value })} /></label>
+          <label htmlFor="nova-validade">Nova validade</label>
+          <CampoData id="nova-validade" value={novaVal.validade} disabled={novaVal.semValidade} onChange={(v) => setNovaVal((x) => ({ ...x, validade: v }))} />
           <label className="linha"><input type="checkbox" checked={novaVal.semValidade} onChange={(e) => setNovaVal({ ...novaVal, semValidade: e.target.checked })} /> Produto sem validade</label>
           <label>Motivo<input value={novaVal.motivo} onChange={(e) => setNovaVal({ ...novaVal, motivo: e.target.value })} placeholder="Ex.: vencidos retirados na conferência (opcional)" /></label>
           <label className="linha"><input type="checkbox" checked={novaVal.conferido} onChange={(e) => setNovaVal({ ...novaVal, conferido: e.target.checked })} /> Conferi o estoque central e não há mais produto vencido deste item</label>
@@ -271,7 +311,8 @@ function NovaEntrada({ aviso }) {
           <h3>{produto.nome}</h3>
           <p className="sutil">{produto.codigo}{produto.codigo_barras ? ` · ${produto.codigo_barras}` : ''} · <button type="button" className="link" onClick={() => setProduto(null)}>trocar produto</button></p>
           <label>Quantidade (unidades)<input inputMode="numeric" value={f.quantidade} onChange={(e) => setF({ ...f, quantidade: e.target.value.replace(/\D/g, '') })} required /></label>
-          <label>Validade<input type="date" value={f.validade} onChange={campo('validade')} disabled={f.semValidade} /></label>
+          <label htmlFor="entrada-validade">Validade</label>
+          <CampoData id="entrada-validade" value={f.validade} onChange={(v) => setF((x) => ({ ...x, validade: v }))} disabled={f.semValidade} />
           <label className="linha"><input type="checkbox" checked={f.semValidade} onChange={campo('semValidade')} /> Produto sem validade</label>
           <label>Custo de compra por unidade (R$)<input inputMode="decimal" value={f.custo} onChange={campo('custo')} required /></label>
           {produto.origem_custo === 'percentual' && <p className="sutil">Sugestão pelo percentual dos parâmetros sobre o preço de venda ({real(produto.preco_venda)}). Troque pelo custo real se souber.</p>}

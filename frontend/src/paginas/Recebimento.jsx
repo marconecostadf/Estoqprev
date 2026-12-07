@@ -12,7 +12,7 @@ function Linha({ s, aoReceber }) {
   return (
     <li className={`sep ${s.situacao_validade || ''}`} data-testid="item-recebimento">
       <div className="item">
-        <span><strong>{s.produto_nome}</strong> <span className="sutil">· {s.produto_codigo}{s.codigo_barras ? ` · ${s.codigo_barras}` : ''}</span></span>
+        <span><strong>{s.produto_nome}</strong> {s.codigo_barras && <span className="sutil">· {s.codigo_barras}</span>}</span>
         <strong>Enviado: {s.quantidade} un</strong>
       </div>
       <Validade s={s} />

@@ -92,3 +92,34 @@ test('recebimento com divergência e "chegou tudo certo"', async () => {
   await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'A')
   expect(screen.getAllByTestId('grupo-recebimento')).toHaveLength(1)
 })
+
+test('separação e recebimento mostram só o código de barras; caixinhas de categoria filtram', async () => {
+  const G = { mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', prioritario: false, itens: [
+    { id: 'c1', situacao: 'reservada', produto_codigo: 'COD77', codigo_barras: '7891000', produto_nome: 'TESTE Coca', quantidade: 2, categoria: 'Bebidas' },
+    { id: 'c2', situacao: 'reservada', produto_codigo: 'COD78', codigo_barras: '7892000', produto_nome: 'TESTE Detergente', quantidade: 1, categoria: 'Limpeza' },
+    { id: 'c3', situacao: 'reservada', produto_codigo: 'COD79', produto_nome: 'TESTE Pipoca', quantidade: 3, categoria: 'Sem categoria' }] }
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /separacao': () => [200, { mercadinhos: [G], contagem: CONT }] })
+  renderizar('/separacao', { logadoComo: U })
+  const itens = await screen.findAllByTestId('item-separacao')
+  expect(itens).toHaveLength(3)
+  expect(itens[0]).toHaveTextContent('7891000')
+  for (const it of itens) expect(it.textContent).not.toMatch(/COD7/)
+  const filtro = screen.getByTestId('filtro-categorias')
+  expect(within(filtro).getByLabelText('Todas')).toBeChecked()
+  await userEvent.click(within(filtro).getByLabelText('Bebidas'))
+  await userEvent.click(within(filtro).getByLabelText('Limpeza'))
+  expect(within(filtro).getByLabelText('Todas')).not.toBeChecked()
+  expect(screen.getAllByTestId('item-separacao').map((i) => within(i).getByText(/TESTE/).textContent)).toEqual(['TESTE Coca', 'TESTE Detergente'])
+  await userEvent.click(screen.getByLabelText('Marcar tudo de Mercadinho P'))
+  expect(screen.getByText('2 marcado(s)')).toBeInTheDocument()
+  await userEvent.click(within(filtro).getByLabelText('Todas'))
+  expect(screen.getAllByTestId('item-separacao')).toHaveLength(3)
+})
+
+test('recebimento mostra só o código de barras', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /separacao': () => [200, { mercadinhos: [{ ...P, itens: [{ ...ENVIADA, produto_codigo: 'COD77', codigo_barras: '7891000' }] }], contagem: CONT }] })
+  renderizar('/recebimento', { logadoComo: U })
+  const it = await screen.findByTestId('item-recebimento')
+  expect(it).toHaveTextContent('7891000')
+  expect(it.textContent).not.toMatch(/COD77/)
+})

@@ -63,9 +63,13 @@ async def test_sequencia_de_estados_mostra_quem_foi_buscar(client, admin, cenari
     assert r.status_code == 200 and r.json()["situacao"] == "indo_buscar"
     visto_pela_bia = (await lista(client, bia))[0]
     assert visto_pela_bia["indo_buscar_por_nome"] == "Ana Teste"
-    r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=bia, json={"valor_real_unitario": 8.5})
+    # Bia não compra o que a Ana está indo buscar (pedido de 07/12/2026)
+    for url in ("avancar", "comprado"):
+        r = await client.post(f"/api/compras/itens/{item['id']}/{url}", headers=bia, json={"valor_real_unitario": 8.5})
+        assert r.status_code == 409 and r.json()["detail"] == "Outro operador (Ana Teste) está indo buscar este produto."
+    r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=ana, json={"valor_real_unitario": 8.5})
     assert r.status_code == 200, r.text
-    assert r.json()["situacao"] == "comprado" and r.json()["comprado_por_nome"] == "Bia Teste"
+    assert r.json()["situacao"] == "comprado" and r.json()["comprado_por_nome"] == "Ana Teste"
     assert (await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=ana)).status_code == 422
 
 
@@ -112,20 +116,50 @@ async def test_sem_valor_pago_usa_preco_de_compra_calculado(client, admin, cenar
     assert r.status_code == 200 and r.json()["custo_real_unitario"] == 9.59
 
 
-async def test_excedente_vai_para_o_central_e_exige_validade(client, admin, cenario, db):  # noqa: F811
+async def test_excedente_pede_destino_e_central_passa_pelo_recebimento(client, admin, cenario, db):  # noqa: F811
     item = await preparar(client, admin, cenario)
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
     r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin,
                           json={"quantidade_comprada": 20, "valor_real_unitario": 8.0})
-    assert r.status_code == 422 and "validade" in r.json()["detail"]
+    assert r.status_code == 422 and "6 un a mais" in r.json()["detail"]
     assert (await lista(client, admin))[0]["situacao"] == "indo_buscar"  # nada mudou
     r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin,
-                          json={"quantidade_comprada": 20, "valor_real_unitario": 8.0, "validade": dia(60)})
+                          json={"quantidade_comprada": 20, "valor_real_unitario": 8.0, "destino_excedente": "central"})
     assert r.status_code == 200 and r.json()["excedente_central"] == 6
+    assert not await db.lotes_central.find_one({"produto_codigo": "1001", "quantidade": {"$gt": 0}})  # ainda não entrou
+    pend = (await client.get("/api/recebimento-central", headers=admin)).json()
+    assert len(pend) == 1 and pend[0]["quantidade"] == 6 and pend[0]["origem"] == "compra_excedente"
+    assert pend[0]["origem_nome"] == "Compra (quantidade a mais)" and pend[0]["custo_unitario"] == 8.0
+    url = f"/api/recebimento-central/{pend[0]['id']}/confirmar"
+    r = await client.post(url, headers=admin, json={"quantidade_recebida": 6})
+    assert r.status_code == 422 and "validade" in r.json()["detail"]
+    r = await client.post(url, headers=admin, json={"quantidade_recebida": 5, "validade": dia(60), "observacao": "1 amassado"})
+    assert r.status_code == 200, r.text
+    assert r.json()["divergencia"] == -1 and r.json()["recebido_por_nome"] == "Admin Teste"
     lote = await db.lotes_central.find_one({"produto_codigo": "1001"})
-    assert lote["quantidade"] == 6 and lote["validade"] == dia(60) and lote["custo_unitario"] == 8.0
+    assert lote["quantidade"] == 5 and lote["validade"] == dia(60) and lote["custo_unitario"] == 8.0
     mov = await db.movimentacoes_central.find_one({"tipo": "entrada_compra"})
-    assert mov and mov["quantidade"] == 6 and mov["item_compra_id"] == item["id"]
+    assert mov and mov["quantidade"] == 5 and mov["item_compra_id"] == item["id"]
+    assert (await client.post(url, headers=admin, json={"quantidade_recebida": 5, "sem_validade": True})).status_code == 409
+    assert (await client.get("/api/recebimento-central", headers=admin)).json() == []
+    r = await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)
+    assert r.status_code == 422 and "conferiu" in r.json()["detail"]
+
+
+async def test_excedente_para_um_mercadinho_vira_entrega(client, admin, cenario, db):  # noqa: F811
+    item = await preparar(client, admin, cenario)  # P 8, A 6
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin,
+                          json={"quantidade_comprada": 20, "valor_real_unitario": 8.0, "destino_excedente": "A"})
+    assert r.status_code == 200, r.text
+    assert r.json()["excedente_mercadinho"] == 6 and r.json()["excedente_central"] == 0
+    entregas = {s["mercadinho_id"]: s["quantidade"] async for s in db.separacoes.find({"origem": "compra"})}
+    assert entregas == {"P": 8, "A": 12}
+    assert await db.recebimentos_central.count_documents({}) == 0
+    r = await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)
+    assert r.status_code == 200 and await db.separacoes.count_documents({"origem": "compra"}) == 0
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin,
+                          json={"quantidade_comprada": 20, "destino_excedente": "nao-existe"})
+    assert r.status_code == 422
 
 
 async def test_excedente_soma_no_lote_existente_com_custo_medio(client, admin, cenario, db):  # noqa: F811
@@ -136,9 +170,12 @@ async def test_excedente_soma_no_lote_existente_com_custo_medio(client, admin, c
     item = (await lista(client, admin))[0]
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
     r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin,
-                          json={"quantidade_comprada": 6, "valor_real_unitario": 6.0, "sem_validade": True})
+                          json={"quantidade_comprada": 6, "valor_real_unitario": 6.0, "destino_excedente": "central"})
     assert r.status_code == 200, r.text
-    lote = await db.lotes_central.find_one({"produto_codigo": "1001"})
+    rec = (await client.get("/api/recebimento-central", headers=admin)).json()[0]
+    r = await client.post(f"/api/recebimento-central/{rec['id']}/confirmar", headers=admin, json={"quantidade_recebida": 2, "sem_validade": True})
+    assert r.status_code == 200, r.text
+    lote = await db.lotes_central.find_one({"produto_codigo": "1001", "quantidade": {"$gt": 0}})
     assert lote["quantidade"] == 2
 
 
@@ -146,13 +183,13 @@ async def test_voltar_desfaz_compra_entregas_e_central(client, admin, cenario, d
     item = await preparar(client, admin, cenario)
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin,
-                      json={"quantidade_comprada": 20, "valor_real_unitario": 8.0, "validade": dia(60)})
+                      json={"quantidade_comprada": 20, "valor_real_unitario": 8.0, "destino_excedente": "central"})
+    assert await db.recebimentos_central.count_documents({"situacao": "pendente"}) == 1
     r = await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)
     assert r.status_code == 200 and r.json()["situacao"] == "indo_buscar"
     assert "custo_real_unitario" not in r.json()
     assert await db.separacoes.count_documents({"origem": "compra"}) == 0
-    assert (await db.lotes_central.find_one({"produto_codigo": "1001"}))["quantidade"] == 0
-    assert await db.movimentacoes_central.find_one({"tipo": "estorno_compra", "quantidade": 6})
+    assert await db.recebimentos_central.count_documents({}) == 0  # saiu da fila do Recebimento estoque central
     r = await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)
     assert r.json()["situacao"] == "a_comprar" and "indo_buscar_por_nome" not in r.json()
 
@@ -172,7 +209,7 @@ async def test_ajustar_quantidade(client, admin, cenario, db):  # noqa: F811
     assert r.status_code == 200 and r.json()["quantidade"] == 24
     assert (await db.auditoria.find_one({"acao": "compra_quantidade_ajustada"}))["detalhes"] == {"antes": 14, "depois": 24}
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
-    await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin, json={"sem_validade": True})
+    await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin, json={"destino_excedente": "central"})
     r = await client.put(f"/api/compras/itens/{item['id']}/quantidade", headers=admin, json={"quantidade": 5})
     assert r.status_code == 422
 
@@ -183,14 +220,16 @@ async def test_compra_direta_para_o_central(client, admin, cenario, db):  # noqa
     item = r.json()
     assert item["destino"] == "central" and item["situacao"] == "a_comprar"
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
-    r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin,
-                          json={"valor_real_unitario": 7.5, "validade": dia(100)})
+    r = await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin, json={"valor_real_unitario": 7.5})
     assert r.status_code == 200 and r.json()["excedente_central"] == 12
     assert await db.separacoes.count_documents({}) == 0
+    rec = (await client.get("/api/recebimento-central", headers=admin)).json()[0]
+    assert rec["origem"] == "compra_central" and rec["quantidade"] == 12
+    await client.post(f"/api/recebimento-central/{rec['id']}/confirmar", headers=admin, json={"quantidade_recebida": 12, "validade": dia(100)})
     lote = await db.lotes_central.find_one({"produto_codigo": "1001"})
     assert lote["quantidade"] == 12 and lote["custo_unitario"] == 7.5
     mov = await db.movimentacoes_central.find_one({"tipo": "entrada_compra"})
-    assert mov["origem"] == "Compra direta para o central"
+    assert mov["origem"] == "Compra da lista para o central"
     r = await client.post("/api/compras/itens-central", headers=admin, json={"produto_codigo": "x", "quantidade": 1})
     assert r.status_code == 422
 
@@ -233,7 +272,7 @@ async def test_comprado_confere_estado_visto(client, admin, cenario, duas_pessoa
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=ana)
     r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=bia, json={"de": "a_comprar"})
     assert r.status_code == 409 and "Ana Teste" in r.json()["detail"]
-    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=bia, json={"de": "indo_buscar"})
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=ana, json={"de": "indo_buscar"})
     assert r.status_code == 200 and r.json()["comprado_de"] == "indo_buscar"
     r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=bia, json={})
     assert r.status_code == 422
@@ -323,3 +362,46 @@ async def test_base_de_categorias_vem_dos_produtos_e_junta_escritas_diferentes(c
     assert "Congelados" in [c["nome"] for c in r["categorias"]]
     _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/compras/categorias", headers=h)).status_code == 403
+
+
+async def test_nao_comprar_vai_para_a_aba_e_volta(client, admin, cenario, db):  # noqa: F811
+    item = await preparar(client, admin, cenario)
+    r = await client.post(f"/api/compras/itens/{item['id']}/nao-comprar", headers=admin, json={"de": "a_comprar"})
+    assert r.status_code == 200 and r.json()["situacao"] == "nao_comprar" and r.json()["nao_comprar_por_nome"] == "Admin Teste"
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin, json={})
+    assert r.status_code == 422 and "Voltar" in r.json()["detail"]
+    r = await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)
+    assert r.json()["situacao"] == "a_comprar" and "nao_comprar_por_nome" not in r.json()
+    await client.post(f"/api/compras/itens/{item['id']}/nao-comprar", headers=admin)
+    await gerar(client, admin)  # lista nova: volta como A comprar se ainda precisar
+    nova = await lista(client, admin)
+    assert len(nova) == 1 and nova[0]["situacao"] == "a_comprar" and nova[0]["id"] != item["id"]
+
+
+async def test_valor_pago_acima_do_previsto_vai_para_acertar_preco(client, admin, cenario, db):  # noqa: F811
+    item = await preparar(client, admin, cenario)  # compra prevista 9,59
+    await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin, json={"valor_real_unitario": 9.59})
+    assert (await client.get("/api/compras/acertar-preco", headers=admin)).json() == []
+    await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)
+    await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin, json={"valor_real_unitario": 11.0})
+    ac = (await client.get("/api/compras/acertar-preco", headers=admin)).json()
+    assert len(ac) == 1 and ac[0]["preco_previsto"] == 9.59 and ac[0]["valor_pago"] == 11.0 and ac[0]["quantidade"] == 14
+    r = await client.post(f"/api/compras/acertar-preco/{ac[0]['id']}", headers=admin)
+    assert r.status_code == 200 and r.json()["acertado_por_nome"] == "Admin Teste"
+    assert (await client.get("/api/compras/acertar-preco", headers=admin)).json() == []
+    assert (await client.post(f"/api/compras/acertar-preco/{ac[0]['id']}", headers=admin)).status_code == 409
+
+
+async def test_abastecimento_do_central_vai_para_o_recebimento(client, admin, cenario, db, criar_funcionario):  # noqa: F811
+    r = await client.post("/api/compras/abastecimento", headers=admin,
+                          json={"produto_codigo": "1001", "quantidade": 30, "valor_unitario": 12.0})
+    assert r.status_code == 201, r.text
+    rec = (await client.get("/api/recebimento-central", headers=admin)).json()
+    assert len(rec) == 1 and rec[0]["origem"] == "abastecimento" and rec[0]["quantidade"] == 30 and rec[0]["custo_unitario"] == 12.0
+    assert len((await client.get("/api/compras/acertar-preco", headers=admin)).json()) == 1  # 12,00 > previsto
+    assert (await client.post("/api/compras/abastecimento", headers=admin,
+                              json={"produto_codigo": "x", "quantidade": 1, "valor_unitario": 1})).status_code == 422
+    _, sem = await criar_funcionario("operador_mercadinho", login="sem.rec")
+    assert (await client.get("/api/recebimento-central", headers=sem)).status_code == 403
+    merc = (await client.get("/api/compras/mercadinhos", headers=admin)).json()
+    assert {m["id"] for m in merc} >= {"P", "A"}

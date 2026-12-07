@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, token } from '../api'
 import Aviso from '../componentes/Aviso'
-import CampoData from '../componentes/CampoData'
+import { useAuth } from '../auth'
 import { dataBR, dataHora, real } from '../formatos'
 import CampoBusca from '../componentes/CampoBusca'
 
@@ -10,8 +10,9 @@ const ESTADOS = {
   nao_encontrado: ['Não encontrado', 'vermelho'],
   indo_buscar: ['Indo buscar', 'destaque'],
   comprado: ['Comprado', 'verde'],
+  nao_comprar: ['Não comprar', 'cinza'],
 }
-const ORDEM = { a_comprar: 0, nao_encontrado: 1, indo_buscar: 2, comprado: 3 }
+const ORDEM = { a_comprar: 0, nao_encontrado: 1, indo_buscar: 2, comprado: 3, nao_comprar: 4 }
 const EM_ABERTO = ['a_comprar', 'nao_encontrado', 'indo_buscar']
 
 function endereçoTempoReal() {
@@ -51,20 +52,21 @@ function useTempoReal(aoReceber) {
   return conectado
 }
 
-function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
+// Peguei: a quantidade é livre. O que passar do pedido vai para onde o operador escolher: um mercadinho ou o
+// estoque central (que confere e digita a validade na tela Recebimento estoque central).
+function FormComprado({ item, aoConfirmar, aoCancelar, ocupado, mercadinhosAtivos }) {
   const [qtd, setQtd] = useState(String(item.quantidade))
   const [valor, setValor] = useState('')
-  const [validade, setValidade] = useState('')
-  const [semValidade, setSemValidade] = useState(false)
-  const excedente = Math.max(0, (parseInt(qtd, 10) || 0) - paraMercadinhos(item))
+  const [destino, setDestino] = useState('')
+  const paraCentral = item.destino === 'central'
+  const excedente = paraCentral ? 0 : Math.max(0, (parseInt(qtd, 10) || 0) - paraMercadinhos(item))
   const id = item.id
   function enviar(e) {
     e.preventDefault()
     aoConfirmar({
       quantidade_comprada: parseInt(qtd, 10) || undefined,
       valor_real_unitario: valor ? parseFloat(valor.replace(',', '.')) : undefined,
-      validade: excedente > 0 && !semValidade && validade ? validade : undefined,
-      sem_validade: excedente > 0 && semValidade,
+      destino_excedente: excedente > 0 ? destino : undefined,
     })
   }
   return (
@@ -72,7 +74,8 @@ function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
       <div className="linha-campos">
         <div>
           <label htmlFor={`qtd-${id}`}>Quantidade comprada</label>
-          <input id={`qtd-${id}`} type="number" min="1" inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+          <input id={`qtd-${id}`} type="text" inputMode="numeric" value={qtd} onFocus={(e) => e.target.select()}
+            onChange={(e) => setQtd(e.target.value.replace(/\D/g, ''))} required />
         </div>
         <div>
           <label htmlFor={`valor-${id}`}>Valor pago por unidade (R$)</label>
@@ -80,12 +83,16 @@ function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
             value={valor} onChange={(e) => setValor(e.target.value)} />
         </div>
       </div>
+      {paraCentral && <p className="sutil">Vai para o Recebimento estoque central, onde se confere e digita a validade.</p>}
       {excedente > 0 && (
         <div className="excedente" data-testid="excedente">
-          <p><strong>{excedente} un vão para o estoque central.</strong> Informe a validade:</p>
-          <label htmlFor={`val-${id}`}>Validade</label>
-          <CampoData id={`val-${id}`} value={validade} disabled={semValidade} onChange={setValidade} />
-          <label className="caixa"><input type="checkbox" checked={semValidade} onChange={(e) => setSemValidade(e.target.checked)} /> Produto sem validade</label>
+          <p><strong>Você comprou {excedente} un a mais que o pedido.</strong> Para onde vão?</p>
+          <label htmlFor={`destino-${id}`}>Destino da quantidade a mais</label>
+          <select id={`destino-${id}`} value={destino} onChange={(e) => setDestino(e.target.value)} required>
+            <option value="">Escolha…</option>
+            <option value="central">Estoque central (vai para o Recebimento estoque central)</option>
+            {(mercadinhosAtivos || []).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
         </div>
       )}
       <div className="acoes">
@@ -96,7 +103,8 @@ function FormComprado({ item, aoConfirmar, aoCancelar, ocupado }) {
   )
 }
 
-function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
+function Item({ item, executar, ocupado, mercadinho, categoriaDoItem, mercadinhosAtivos, avisar }) {
+  const { usuario } = useAuth() || {}
   const [comprando, setComprando] = useState(false)
   const [ajustando, setAjustando] = useState(false)
   const [novaQtd, setNovaQtd] = useState(String(item.quantidade))
@@ -108,6 +116,10 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
   const comprar = (corpo) => executar(`/compras/itens/${item.id}/comprado`,
     { ...corpo, de: item.situacao, ...(doFiltro && item.destinos.length > 1 ? { mercadinho_id: doFiltro.mercadinho_id } : {}) })
   const naoEncontrado = () => executar(`/compras/itens/${item.id}/nao-encontrado`, { de: item.situacao })
+  const naoComprar = () => executar(`/compras/itens/${item.id}/nao-comprar`, { de: item.situacao })
+  // outro operador está indo buscar: o Peguei avisa e não abre
+  const outroIndo = item.situacao === 'indo_buscar' && item.indo_buscar_por_id && usuario?.id && item.indo_buscar_por_id !== usuario.id
+  const peguei = () => (outroIndo ? avisar(`Outro operador (${item.indo_buscar_por_nome}) está indo buscar este produto.`) : setComprando(true))
   const aberto = EM_ABERTO.includes(item.situacao)
   return (
     <li className={`cartao item-compra estado-${item.situacao}`} data-testid="item-compra">
@@ -115,6 +127,7 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
         <strong>{item.produto_nome}</strong>
         <strong className="qtd" data-testid="qtd-item">{doFiltro ? doFiltro.quantidade : item.quantidade} un</strong>
       </div>
+      {item.codigo_barras && <div className="sutil cod-barras" data-testid="cod-barras">Cód. barras {item.codigo_barras}</div>}
       <div className="categoria-item"><span className="etiqueta categoria" data-testid="categoria-item">{categoriaDoItem || SEM_CATEGORIA}</span></div>
       <div className="precos-item">
         <span className="preco-compra" data-testid="preco-compra">Compra prevista {real(item.preco_compra)}</span>
@@ -135,12 +148,14 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
         )}
         {item.situacao === 'comprado' && (
           <span> por <strong>{item.comprado_por_nome}</strong> · {item.quantidade_comprada} un a {real(item.custo_real_unitario)}
-            {item.excedente_central > 0 ? ` · ${item.excedente_central} un para o central` : ''}</span>
+            {item.excedente_central > 0 ? ` · ${item.excedente_central} un para o central` : ''}
+            {item.excedente_mercadinho > 0 ? ` · ${item.excedente_mercadinho} un a mais para ${item.excedente_mercadinho_nome}` : ''}</span>
         )}
+        {item.situacao === 'nao_comprar' && <span> por <strong>{item.nao_comprar_por_nome}</strong>{item.nao_comprar_em ? ` em ${dataHora(item.nao_comprar_em)}` : ''}</span>}
       </div>
 
       {comprando && aberto ? (
-        <FormComprado item={doFiltro ? { ...item, quantidade: doFiltro.quantidade, destinos: [doFiltro] } : item} ocupado={ocupado} aoCancelar={() => setComprando(false)}
+        <FormComprado item={doFiltro ? { ...item, quantidade: doFiltro.quantidade, destinos: [doFiltro] } : item} ocupado={ocupado} mercadinhosAtivos={mercadinhosAtivos} aoCancelar={() => setComprando(false)}
           aoConfirmar={async (corpo) => { if (await comprar(corpo)) setComprando(false) }} />
       ) : ajustando ? (
         <form className="acoes nao-imprimir" onSubmit={async (e) => {
@@ -155,10 +170,11 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
       ) : (
         <div className="acoes nao-imprimir">
           {item.situacao !== 'indo_buscar' && aberto && <button disabled={ocupado} onClick={vouBuscar}>Vou buscar</button>}
-          {aberto && <button disabled={ocupado} onClick={() => setComprando(true)}>Peguei</button>}
+          {aberto && <button disabled={ocupado} onClick={peguei}>Peguei</button>}
           {item.situacao !== 'nao_encontrado' && aberto && (
             <button className="nao-achou" disabled={ocupado} onClick={naoEncontrado}>Não encontrado</button>
           )}
+          {aberto && <button className="secundario" disabled={ocupado} onClick={naoComprar}>Não comprar</button>}
           {item.situacao !== 'a_comprar' && (
             <button className="secundario" disabled={ocupado} onClick={() => executar(`/compras/itens/${item.id}/voltar`)}>Voltar</button>
           )}
@@ -171,73 +187,101 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
   )
 }
 
-// Monta a compra para o estoque central: pesquisa o produto pelo nome (ou código) e informa a quantidade.
-function CompraCentral({ aoIncluir, aoErrar }) {
+// Abastecimento do estoque central: pesquisa o produto, digita a quantidade comprada e o valor pago.
+// A compra vai para o Recebimento estoque central (confere e digita a validade).
+function Abastecimento({ aoRegistrar, aoErrar }) {
   const [busca, setBusca] = useState('')
   const [achados, setAchados] = useState(null)
   const [escolhido, setEscolhido] = useState(null)
   const [qtd, setQtd] = useState('')
-  const [incluidos, setIncluidos] = useState([])
+  const [valor, setValor] = useState('')
+  const [feitos, setFeitos] = useState([])
 
   async function pesquisar(e) {
     e.preventDefault()
     if (!busca.trim()) return
     try { setAchados(await api(`/compras/produtos?busca=${encodeURIComponent(busca.trim())}`)) } catch (err) { aoErrar(err.message) }
   }
-  async function incluir(e) {
+  async function registrar(e) {
     e.preventDefault()
     try {
-      const item = await api('/compras/itens-central', { metodo: 'POST',
-        corpo: { produto_codigo: escolhido.codigo, quantidade: parseInt(qtd, 10) } })
-      aoIncluir(item)
-      setIncluidos((l) => [...l, `${item.produto_nome}: ${item.quantidade} un`])
-      setEscolhido(null); setQtd(''); setBusca(''); setAchados(null)
+      const r = await api('/compras/abastecimento', { metodo: 'POST', corpo: {
+        produto_codigo: escolhido.codigo, quantidade: parseInt(qtd, 10), valor_unitario: parseFloat(valor.replace(',', '.')) } })
+      aoRegistrar(r)
+      setFeitos((l) => [...l, `${r.produto_nome}: ${r.quantidade} un a ${real(r.custo_unitario)}`])
+      setEscolhido(null); setQtd(''); setValor(''); setBusca(''); setAchados(null)
     } catch (err) { aoErrar(err.message) }
   }
   return (
-    <section className="cartao nao-imprimir" aria-label="Comprar para o estoque central">
-      <h3>Comprar para o estoque central</h3>
-      <p className="sutil">Pesquise o produto pelo nome, escolha e informe a quantidade. Tudo o que for comprado entra no estoque central.</p>
+    <section className="cartao nao-imprimir" aria-label="Abastecimento do estoque central">
+      <h3>Abastecimento do estoque central</h3>
+      <p className="sutil">Pesquise o produto, informe a quantidade comprada e o valor pago. A compra vai para o Recebimento estoque central, onde se confere e digita a validade.</p>
       {!escolhido && (
         <form className="linha-campos" onSubmit={pesquisar}>
           <div>
-            <label htmlFor="central-busca">Nome do produto</label>
-            <CampoBusca id="central-busca" placeholder="Nome, código ou código de barras" value={busca} onChange={(e) => setBusca(e.target.value)} aoLimpar={() => { setBusca(''); setAchados(null) }} />
+            <label htmlFor="abast-busca">Produto</label>
+            <CampoBusca id="abast-busca" placeholder="Nome, código ou código de barras" value={busca} onChange={(e) => setBusca(e.target.value)} aoLimpar={() => { setBusca(''); setAchados(null) }} />
           </div>
           <div><button type="submit" className="secundario">Pesquisar</button></div>
         </form>
       )}
       {!escolhido && achados && (achados.length === 0
-        ? <p className="sutil">Nenhum produto encontrado com esse nome.</p>
+        ? <p className="sutil">Nenhum produto encontrado.</p>
         : (
           <ul className="lista" data-testid="achados">
             {achados.map((p) => (
               <li key={p.codigo} className="item">
-                <span><strong>{p.nome}</strong> <span className="sutil">Cód. {p.codigo}</span></span>
+                <span><strong>{p.nome}</strong>{p.codigo_barras && <span className="sutil"> · {p.codigo_barras}</span>}</span>
                 <button type="button" onClick={() => setEscolhido(p)}>Escolher</button>
               </li>
             ))}
           </ul>
         ))}
       {escolhido && (
-        <form onSubmit={incluir}>
-          <p><strong>{escolhido.nome}</strong> <span className="sutil">Cód. {escolhido.codigo}</span></p>
+        <form onSubmit={registrar}>
+          <p><strong>{escolhido.nome}</strong>{escolhido.codigo_barras && <span className="sutil"> · {escolhido.codigo_barras}</span>}</p>
           <div className="linha-campos">
             <div>
-              <label htmlFor="central-qtd">Quantidade</label>
-              <input id="central-qtd" type="number" min="1" inputMode="numeric" autoFocus value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+              <label htmlFor="abast-qtd">Quantidade comprada</label>
+              <input id="abast-qtd" type="text" inputMode="numeric" autoFocus value={qtd} onChange={(e) => setQtd(e.target.value.replace(/\D/g, ''))} required />
             </div>
-            <div className="acoes">
-              <button type="submit">Incluir na lista</button>
-              <button type="button" className="secundario" onClick={() => setEscolhido(null)}>Trocar produto</button>
+            <div>
+              <label htmlFor="abast-valor">Valor pago por unidade (R$)</label>
+              <input id="abast-valor" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} required />
             </div>
+          </div>
+          <div className="acoes">
+            <button type="submit">Registrar compra</button>
+            <button type="button" className="secundario" onClick={() => setEscolhido(null)}>Trocar produto</button>
           </div>
         </form>
       )}
-      {incluidos.length > 0 && (
-        <p className="sutil" data-testid="incluidos">Incluídos agora: {incluidos.join(' · ')}</p>
-      )}
+      {feitos.length > 0 && <p className="sutil" data-testid="abastecidos">Registrados agora: {feitos.join(' · ')}</p>}
     </section>
+  )
+}
+
+// Produtos comprados acima da compra prevista: o preço é acertado no outro sistema e aqui só se marca.
+function AcertarPreco({ itens, aoAcertar, ocupado }) {
+  if (!itens.length) return <p className="sutil">Nenhum produto comprado acima do preço previsto.</p>
+  return (
+    <ul className="lista" aria-label="Acertar preço">
+      {itens.map((a) => (
+        <li key={a.id} className="cartao item-compra" data-testid="item-acertar-preco">
+          <div className="item">
+            <strong>{a.produto_nome}</strong>
+            <button disabled={ocupado} onClick={() => aoAcertar(a)}>Acertar preço</button>
+          </div>
+          {a.codigo_barras && <div className="sutil cod-barras">Cód. barras {a.codigo_barras}</div>}
+          {a.categoria && <div className="categoria-item"><span className="etiqueta categoria">{a.categoria}</span></div>}
+          <div className="precos-item">
+            <span className="preco-compra">Previsto {real(a.preco_previsto)}</span>
+            <span className="vermelho-texto"><strong>Pago {real(a.valor_pago)}</strong></span>
+          </div>
+          <div className="sutil">{a.quantidade} un · comprado por {a.comprado_por_nome} em {dataHora(a.criado_em)}{a.origem === 'abastecimento' ? ' · abastecimento do central' : ''}</div>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -253,6 +297,8 @@ export default function Compras() {
   const [baseCategorias, setBaseCategorias] = useState([])
   const [finalizacoes, setFinalizacoes] = useState([])
   const [confirmarFim, setConfirmarFim] = useState(false)
+  const [mercadinhosAtivos, setMercadinhosAtivos] = useState([])
+  const [acertos, setAcertos] = useState([])
 
   const carregar = useCallback(() => api('/compras/lista').then((r) => {
     setGeracao(r.geracao); setItens(ordenar(r.itens)); setBaseCategorias(r.categorias || [])
@@ -262,6 +308,18 @@ export default function Compras() {
   const carregarFinalizacoes = useCallback(() => api('/compras/finalizacoes').then(setFinalizacoes).catch(() => {}), [])
   useEffect(() => { carregarFinalizacoes() }, [carregarFinalizacoes])
   useEffect(() => { setConfirmarFim(false) }, [mercadinho])
+  useEffect(() => { api('/compras/mercadinhos').then(setMercadinhosAtivos).catch(() => {}) }, [])
+  const carregarAcertos = useCallback(() => api('/compras/acertar-preco').then(setAcertos).catch(() => {}), [])
+  useEffect(() => { carregarAcertos() }, [carregarAcertos])
+
+  async function acertarPreco(a) {
+    setErro(''); setOk(''); setOcupado(true)
+    try {
+      await api(`/compras/acertar-preco/${a.id}`, { metodo: 'POST' })
+      setOk(`${a.produto_nome}: preço acertado.`)
+      carregarAcertos()
+    } catch (e) { setErro(e.message); carregarAcertos() } finally { setOcupado(false) }
+  }
 
   async function finalizarCompra() {
     setErro(''); setOk(''); setOcupado(true)
@@ -285,6 +343,7 @@ export default function Compras() {
     try {
       const item = await api(caminho, { metodo, corpo })
       atualizarItem(item)
+      if (caminho.endsWith('/comprado') || caminho.endsWith('/avancar') || caminho.endsWith('/voltar')) carregarAcertos()
       return true
     } catch (e) {
       setErro(e.message)
@@ -309,7 +368,9 @@ export default function Compras() {
   const daCategoria = (i) => !categoria || categoriaDe(i) === categoria
   const daLista = doMercadinhoLista.filter(daCategoria)
   // com uma categoria escolhida, os produtos dela aparecem em ordem alfabética
-  const visiveis = daLista.filter((i) => filtro === 'todos' || i.situacao === filtro)
+  const lista = filtro !== 'acertar_preco' && filtro !== 'abastecimento'
+  // "Todos" não mostra o que foi marcado "Não comprar" (fica só na aba dele)
+  const visiveis = daLista.filter((i) => (filtro === 'todos' ? i.situacao !== 'nao_comprar' : i.situacao === filtro))
     .sort(categoria ? (a, b) => (a.produto_nome || '').localeCompare(b.produto_nome || '') : () => 0)
   const contagem = (s) => daLista.filter((i) => i.situacao === s).length
   return (
@@ -323,7 +384,7 @@ export default function Compras() {
       </div>
       <Aviso erro={erro} ok={ok} />
       {geracao && <p className="sutil">Lista gerada em {dataHora(geracao.data)} por {geracao.funcionario_nome}.</p>}
-      {itens && itens.length === 0 && <p className="cartao">Nenhum item para comprar. Gere a lista na tela "Lista de compra".</p>}
+      {lista && itens && itens.length === 0 && <p className="cartao">Nenhum item para comprar. Gere a lista na tela "Lista de compra".</p>}
       {itens && itens.length > 0 && (
         <div className="filtros-compra nao-imprimir">
           <div>
@@ -363,10 +424,12 @@ export default function Compras() {
           </div>
         )
       })()}
-      {itens && itens.length > 0 && (
+      {itens && (
         <div className="abas nao-imprimir" role="tablist">
-          {[['todos', `Todos (${daLista.length})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],
-            ['nao_encontrado', `Não encontrados (${contagem('nao_encontrado')})`], ['indo_buscar', `Indo buscar (${contagem('indo_buscar')})`], ['comprado', `Comprados (${contagem('comprado')})`]].map(([k, t]) => (
+          {[['todos', `Todos (${daLista.length - contagem('nao_comprar')})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],
+            ['nao_encontrado', `Não encontrados (${contagem('nao_encontrado')})`], ['indo_buscar', `Indo buscar (${contagem('indo_buscar')})`], ['comprado', `Comprados (${contagem('comprado')})`],
+            ['nao_comprar', `Não comprar (${contagem('nao_comprar')})`], ['acertar_preco', `Acertar preço (${acertos.length})`],
+            ['abastecimento', 'Abastecimento do central']].map(([k, t]) => (
             <button key={k} role="tab" aria-selected={filtro === k} className={filtro === k ? 'aba ativa' : 'aba'} onClick={() => setFiltro(k)}>{t}</button>
           ))}
         </div>
@@ -374,13 +437,18 @@ export default function Compras() {
       {filtro === 'nao_encontrado' && visiveis.length > 0 && (
         <p className="sutil nao-imprimir">Itens que não foram achados. Em outro mercado, use "Vou buscar" ou "Peguei" normalmente.</p>
       )}
-      {itens && itens.length > 0 && visiveis.length === 0 && <p className="sutil">Nenhum item nesta aba para os filtros escolhidos.</p>}
-      <ul className="lista">
-        {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} mercadinho={mercadinho} categoriaDoItem={categoriaDe(i)} />)}
-      </ul>
-
-      <CompraCentral aoIncluir={(item) => { atualizarItem(item); setErro(''); setOk(`${item.produto_nome} incluído na lista, direto para o estoque central.`) }}
-        aoErrar={(m) => { setOk(''); setErro(m) }} />
+      {lista && itens && itens.length > 0 && visiveis.length === 0 && <p className="sutil">Nenhum item nesta aba para os filtros escolhidos.</p>}
+      {lista && (
+        <ul className="lista">
+          {visiveis.map((i) => <Item key={`${i.id}-${i.situacao}`} item={i} executar={executar} ocupado={ocupado} mercadinho={mercadinho}
+            categoriaDoItem={categoriaDe(i)} mercadinhosAtivos={mercadinhosAtivos} avisar={(m) => { setOk(''); setErro(m) }} />)}
+        </ul>
+      )}
+      {filtro === 'acertar_preco' && <AcertarPreco itens={acertos} aoAcertar={acertarPreco} ocupado={ocupado} />}
+      {filtro === 'abastecimento' && (
+        <Abastecimento aoRegistrar={(r) => { setErro(''); setOk(`${r.produto_nome}: ${r.quantidade} un enviadas para o Recebimento estoque central.`); carregarAcertos() }}
+          aoErrar={(m) => { setOk(''); setErro(m) }} />
+      )}
     </section>
   )
 }

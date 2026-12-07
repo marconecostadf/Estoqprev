@@ -24,6 +24,8 @@ export default function Separacao() {
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
   const [ocupado, setOcupado] = useState(false)
+  // filtro por categorias: vazio = Todas; marcando uma ou mais, só os produtos delas aparecem
+  const [cats, setCats] = useState(new Set())
 
   const carregar = useCallback(async () => {
     try {
@@ -38,7 +40,15 @@ export default function Separacao() {
   }, [aba])
   useEffect(() => { setMarcados(new Set()); carregar() }, [carregar])
 
-  const itens = (dados?.mercadinhos || []).flatMap((g) => g.itens)
+  const todasCategorias = [...new Set((dados?.mercadinhos || []).flatMap((g) => g.itens.map((i) => i.categoria || 'Sem categoria')))]
+    .sort((a, b) => (a === 'Sem categoria') - (b === 'Sem categoria') || a.localeCompare(b))
+  const daCategoria = (i) => !cats.size || cats.has(i.categoria || 'Sem categoria')
+  const grupos = (dados?.mercadinhos || []).map((g) => ({ ...g, itens: g.itens.filter(daCategoria) })).filter((g) => g.itens.length)
+  const itens = grupos.flatMap((g) => g.itens)
+  const alternarCategoria = (c) => {
+    setCats((atual) => { const n = new Set(atual); n.has(c) ? n.delete(c) : n.add(c); return n })
+    setMarcados(new Set())
+  }
   const alternar = (id) => setMarcados((m) => { const n = new Set(m); n.has(id) ? n.delete(id) : n.add(id); return n })
   const marcarGrupo = (g) => setMarcados((m) => {
     const n = new Set(m)
@@ -79,6 +89,15 @@ export default function Separacao() {
         ))}
       </div>
       <Aviso erro={erro} ok={ok} />
+      {todasCategorias.length > 0 && (
+        <fieldset className="filtro-categorias nao-imprimir" data-testid="filtro-categorias">
+          <legend>Categorias</legend>
+          <label className="caixa"><input type="checkbox" checked={!cats.size} onChange={() => { setCats(new Set()); setMarcados(new Set()) }} /> Todas</label>
+          {todasCategorias.map((c) => (
+            <label key={c} className="caixa"><input type="checkbox" checked={cats.has(c)} onChange={() => alternarCategoria(c)} /> {c}</label>
+          ))}
+        </fieldset>
+      )}
       {aba === 'enviada' && transito && (
         <div className="cartao nums" data-testid="transito">
           <div className="num"><strong>{transito.unidades}</strong><span>un em trânsito</span></div>
@@ -95,7 +114,7 @@ export default function Separacao() {
         </div>
       )}
       {dados && itens.length === 0 && <p className="cartao">Nada nesta situação.</p>}
-      {(dados?.mercadinhos || []).map((g) => (
+      {grupos.map((g) => (
         <div key={g.mercadinho_id} className="cartao grupo-sep" data-testid="grupo-separacao">
           <h3>
             {aba !== 'enviada' && (
@@ -113,7 +132,7 @@ export default function Separacao() {
                       <input type="checkbox" className="nao-imprimir" aria-label={`Marcar ${s.produto_nome} para ${g.mercadinho_nome}`}
                         checked={marcados.has(s.id)} onChange={() => alternar(s.id)} />
                     )}
-                    <span><strong>{s.produto_nome}</strong> <span className="sutil">· {s.produto_codigo}{s.codigo_barras ? ` · ${s.codigo_barras}` : ''}</span></span>
+                    <span><strong>{s.produto_nome}</strong> {s.codigo_barras && <span className="sutil">· {s.codigo_barras}</span>}</span>
                   </label>
                   <strong>{s.quantidade} un</strong>
                 </div>

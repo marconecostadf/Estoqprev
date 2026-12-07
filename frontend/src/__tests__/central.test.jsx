@@ -83,7 +83,7 @@ test('nova entrada: busca o produto, sugere o custo e registra', async () => {
   expect(within(form).getByLabelText(/Custo de compra/)).toHaveValue('9,59')
   expect(form).toHaveTextContent('Sugestão pelo percentual')
   await userEvent.type(within(form).getByLabelText(/Quantidade/), '12')
-  await userEvent.type(within(form).getByLabelText('Validade'), '2027-03-10')
+  await userEvent.type(within(form).getByLabelText('Validade'), '10032027')
   await userEvent.type(within(form).getByLabelText('Motivo'), 'Saldo inicial')
   await userEvent.click(within(form).getByRole('button', { name: 'Registrar entrada' }))
   expect(await screen.findByRole('status')).toHaveTextContent('novo lote com 12 un')
@@ -204,7 +204,8 @@ test('alterar validade exige a conferência e envia a nova data', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Alterar validade' }))
   const form = screen.getByRole('form', { name: 'Alterar validade' })
   expect(form).toHaveTextContent('Validades que já entraram depois: 27/02/2027')
-  expect(within(form).getByLabelText('Nova validade')).toHaveValue('2027-02-27')
+  expect(within(form).getByLabelText('Nova validade')).toHaveValue('27/02/2027')
+  expect(within(form).getByLabelText('Nova validade')).toHaveAttribute('inputmode', 'numeric')
   await userEvent.type(within(form).getByLabelText('Motivo'), 'Vencidos retirados')
   await userEvent.click(within(form).getByRole('button', { name: 'Salvar validade' }))
   expect(screen.getAllByRole('alert').at(-1)).toHaveTextContent('Confirme que conferiu')
@@ -263,4 +264,28 @@ test('busca do saldo: campo largo e X apaga o que foi digitado', async () => {
   expect(campo).toHaveFocus()
   expect(screen.queryByRole('button', { name: 'Limpar busca' })).not.toBeInTheDocument()
   expect(screen.queryByRole('listbox', { name: 'Produtos encontrados' })).not.toBeInTheDocument()
+})
+
+test('prazo de transferência próprio do produto: mostra o geral, altera e volta ao geral', async () => {
+  let prazo = null
+  const chamadas = backend({
+    'GET /central/saldo': () => [200, { ...SALDO, produtos: [{ ...SALDO.produtos[0], prazo_transferencia_dias: prazo }] }],
+    'PUT /central/produtos/1001/prazo-transferencia': (c) => { prazo = c.dias; return [200, {}] },
+  })
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  expect(screen.getByTestId('prazo-transferencia')).toHaveTextContent(`Prazo de transferência: ${SALDO.prazo_alerta_dias} dias (geral)`)
+  await userEvent.click(screen.getByRole('button', { name: 'alterar' }))
+  const campo = screen.getByLabelText('Prazo de transferência (dias antes de vencer)')
+  expect(campo).toHaveAttribute('inputmode', 'numeric')
+  await userEvent.type(campo, '45')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+  expect(await screen.findByText('TESTE Coca: prazo de transferência de 45 dias.')).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ dias: 45 })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  expect(await screen.findByText('45 dias (deste produto)')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'alterar' }))
+  await userEvent.clear(screen.getByLabelText('Prazo de transferência (dias antes de vencer)'))
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo).toEqual({ dias: null })
 })

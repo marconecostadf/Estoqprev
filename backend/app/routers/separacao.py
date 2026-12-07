@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ..auditoria import registrar
+from ..categorias import SEM_CATEGORIA, base_categorias, canonica
 from ..db import get_db
 from ..security import exige, usuario_atual
 from ..util import saida
@@ -44,6 +45,17 @@ async def _com_validade(docs: list[dict]) -> list[dict]:
     return docs
 
 
+async def _com_categoria(docs: list[dict]) -> list[dict]:
+    """Categoria de cada item pelo cadastro de produtos (para o filtro por categorias da Separação e envio)."""
+    db = get_db()
+    codigos = list({s["produto_codigo"] for s in docs if s.get("produto_codigo")})
+    cats = {p["codigo"]: p.get("categoria") async for p in db.produtos.find({"codigo": {"$in": codigos}}, {"codigo": 1, "categoria": 1})}
+    base = await base_categorias(db)
+    for s in docs:
+        s["categoria"] = canonica(cats.get(s.get("produto_codigo")) or s.get("categoria"), base) or SEM_CATEGORIA
+    return docs
+
+
 def _agrupar(docs: list[dict]) -> list[dict]:
     grupos: dict[str, dict] = {}
     for s in docs:
@@ -68,7 +80,8 @@ async def listar(situacao: str | None = Query(default=None), mercadinho_id: str 
         filtro["situacao"] = {"$in": ["reservada", "separada", "enviada"]}
     if mercadinho_id:
         filtro["mercadinho_id"] = mercadinho_id
-    docs = await _com_validade([s async for s in get_db().separacoes.find(filtro).sort("criado_em", -1).limit(2000)])
+    docs = await _com_categoria(await _com_validade(
+        [s async for s in get_db().separacoes.find(filtro).sort("criado_em", -1).limit(2000)]))
     contagem = {k: 0 for k in SITUACOES}
     async for c in get_db().separacoes.aggregate([{"$group": {"_id": "$situacao", "n": {"$sum": 1}}}]):
         if c["_id"] in contagem:
@@ -192,7 +205,7 @@ async def receber_tudo(dados: Ids, usuario: dict = Depends(pode_receber)):
 async def transito(usuario: dict = Depends(usuario_atual)):
     """Saldo em trânsito: enviado e ainda não recebido, valorizado pelo custo."""
     _pode_ver(usuario)
-    docs = await _com_validade([s async for s in get_db().separacoes.find({"situacao": "enviada"})])
+    docs = await _com_categoria(await _com_validade([s async for s in get_db().separacoes.find({"situacao": "enviada"})]))
     total = {"unidades": 0, "valor": 0.0, "do_central": 0, "de_compras": 0}
     for s in docs:
         q, v = s["quantidade"], s["quantidade"] * (s.get("custo_unitario") or 0)

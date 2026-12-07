@@ -31,7 +31,7 @@ test('tela mostra os grupos padrão já criados e editáveis', async () => {
   expect(await screen.findByRole('heading', { name: 'Ordem do menu' })).toBeInTheDocument()
   expect(await screen.findByLabelText('Nome do grupo 1')).toHaveValue('Compras')
   expect(screen.getByLabelText('Nome do grupo 4')).toHaveValue('Cadastros e configurações')
-  expect(nomesDoGrupo(0)).toEqual(['Lista de compra', 'Comprar no mercado', 'Separação e envio', 'Recebimento'])
+  expect(nomesDoGrupo(0)).toEqual(['Lista de compra', 'Comprar no mercado', 'Separação e envio', 'Recebimento', 'Recebimento estoque central'])
   expect(screen.getByRole('button', { name: 'Salvar' })).toBeDisabled()
 })
 
@@ -80,12 +80,12 @@ test('arrastar um link (PC) e soltar sobre outro coloca antes dele', async () =>
   abrir()
   await screen.findByLabelText('Nome do grupo 1')
   const origem = within(screen.getByTestId('grupo-3')).getByText('Auditoria').closest('li')
-  const destino = within(screen.getByTestId('grupo-0')).getByText('Recebimento').closest('li')
+  const destino = within(screen.getByTestId('grupo-0')).getByText('Recebimento', { exact: true }).closest('li')
   const dataTransfer = { setData: () => {}, effectAllowed: '' }
   fireEvent.dragStart(origem, { dataTransfer })
   fireEvent.dragOver(destino, { dataTransfer })
   fireEvent.drop(destino, { dataTransfer })
-  expect(nomesDoGrupo(0)).toEqual(['Lista de compra', 'Comprar no mercado', 'Separação e envio', 'Auditoria', 'Recebimento'])
+  expect(nomesDoGrupo(0)).toEqual(['Lista de compra', 'Comprar no mercado', 'Separação e envio', 'Auditoria', 'Recebimento', 'Recebimento estoque central'])
   expect(nomesDoGrupo(3)).not.toContain('Auditoria')
 })
 

@@ -99,6 +99,15 @@ function Linha({ p, dif, mudar, aberto, setErro }) {
     setErro('')
     mudar(p, sentido * n)
   }
+  // já marcado: trocar o número corrige a quebra na hora, mantendo o sinal (tocar no outro sinal inverte)
+  const trocarNumero = (t) => {
+    setTexto(t)
+    const novo = t === '' ? 0 : parseInt(t, 10)
+    if (!dif || !novo) return
+    if (dif < 0 && novo > p.saldo) { setErro(`${nome}: a quebra (${novo}) é maior que o estoque (${p.saldo}).`); return }
+    setErro('')
+    mudar(p, Math.sign(dif) * novo)
+  }
   return (
     <li className="cartao" data-testid={`item-${abaDe(dif)}`}>
       <div className="item">
@@ -109,7 +118,7 @@ function Linha({ p, dif, mudar, aberto, setErro }) {
         <div className="acoes">
           <label className="sr" htmlFor={`q-${p.produto_codigo}`}>Quantidade da quebra de {nome}</label>
           <input id={`q-${p.produto_codigo}`} type="number" min="0" inputMode="numeric" placeholder="Qtd." style={{ maxWidth: '6rem', textAlign: 'center' }}
-            value={texto} onChange={(e) => setTexto(e.target.value.replace(/\D/g, ''))} />
+            value={texto} onFocus={(e) => e.target.select()} onChange={(e) => trocarNumero(e.target.value.replace(/\D/g, ''))} />
           <button type="button" className={dif < 0 ? '' : 'secundario'} aria-pressed={dif < 0} aria-label={`Menos ${nome}`} onClick={() => marcar(-1)} disabled={!n}>−</button>
           <button type="button" className={dif > 0 ? '' : 'secundario'} aria-pressed={dif > 0} aria-label={`Mais ${nome}`} onClick={() => marcar(1)} disabled={!n}>+</button>
           {dif !== 0 && <span className={dif > 0 ? 'etiqueta verde' : 'etiqueta vermelho'}>{sinal(dif)} · contado {p.saldo + dif}</span>}

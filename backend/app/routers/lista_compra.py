@@ -28,7 +28,7 @@ from ..niveis_central import necessidade_central
 from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
-from .central import situacao_validade
+from .central import prazos_transferencia, situacao_validade
 from .parametros import ler_parametros
 
 router = APIRouter(prefix="/lista-compra", tags=["lista de compra"])
@@ -135,8 +135,8 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
             a = antes.setdefault(i["produto_codigo"], {"codigo": i["produto_codigo"], "nome": i.get("produto_nome"), "quantidade": 0})
             a["quantidade"] += i["quantidade"]
     await db.geracoes_lista.update_many({"ativa": True}, {"$set": {"ativa": False, "substituida_em": agora}})
-    # o que não foi buscado (a comprar ou não encontrado) é recalculado na lista nova
-    await db.itens_compra.update_many({"ativa": True, "situacao": {"$in": ["a_comprar", "nao_encontrado"]}},
+    # o que não foi buscado (a comprar, não encontrado ou não comprar) é recalculado na lista nova
+    await db.itens_compra.update_many({"ativa": True, "situacao": {"$in": ["a_comprar", "nao_encontrado", "nao_comprar"]}},
                                       {"$set": {"ativa": False}})
 
     # 2. Necessidades por mercadinho e produto ativo.
@@ -282,8 +282,9 @@ async def _para_transferir_pela_validade(db, prazo: int) -> dict:
     async for e in db.estoque_mercadinho.find({"ativo": True, "quantidade_pedida": {"$gt": 0}}, {"produto_codigo": 1, "mercadinho_id": 1}):
         pedem.setdefault(e["produto_codigo"], set()).add(e["mercadinho_id"])
     produtos, unidades = set(), 0
+    prazos = await prazos_transferencia(db)
     async for v in registros_validade(so_com_quantidade=True):
-        if situacao_validade(v.get("validade"), prazo)[0] == "alerta" and pedem.get(v["produto_codigo"], set()) - {v["mercadinho_id"]}:
+        if situacao_validade(v.get("validade"), prazos.get(v["produto_codigo"], prazo))[0] == "alerta" and pedem.get(v["produto_codigo"], set()) - {v["mercadinho_id"]}:
             produtos.add(v["produto_codigo"])
             unidades += v["quantidade"]
     return {"produtos": len(produtos), "unidades": unidades}
