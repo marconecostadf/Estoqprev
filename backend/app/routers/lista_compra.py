@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from ..auditoria import registrar
 from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
-from ..quebras import cortes, quebras_desde, quebras_ocorrencias
+from ..quebras import quebras_ocorrencias
 from ..avisos import itens_central_na_lista
 from ..niveis_central import necessidade_central
 from ..validades_mercadinho import registros_validade
@@ -149,9 +149,8 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     precos = {(p["mercadinho_id"], p["produto_codigo"]): p["preco_venda"]
               async for p in db.precos_mercadinho.find({"mercadinho_id": {"$in": list(mercadinhos)}})}
     enviados = await enviados_por_produto(mercadinhos)
-    # quebras do Levantamento de quebras desde o dia seguinte à última compra finalizada (somam ao planograma)
-    quebras = await quebras_desde(db, await cortes(db, mercadinhos))
-    # produtos levados sem pagar nas ocorrências depois do último levantamento de cada mercadinho (07/12/2026)
+    # quebras: produtos levados sem pagar nas ocorrências depois do último levantamento de cada mercadinho.
+    # Desde 07/12/2026 (decisão do Marcone) só as ocorrências somam; as faltas do levantamento não entram mais.
     de_ocorrencias = await quebras_ocorrencias(db, mercadinhos)
     linhas = []
     async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}}):
@@ -160,7 +159,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         if modo == "critico" and not no_critico(e):
             continue
         q_ocorr = de_ocorrencias.get((m["_id"], e["produto_codigo"]), 0)
-        quebra = quebras.get((m["_id"], e["produto_codigo"]), 0) + q_ocorr
+        quebra = q_ocorr
         pedida = (e.get("quantidade_pedida") or 0) + quebra
         if pedida <= 0:
             continue

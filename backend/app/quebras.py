@@ -6,13 +6,15 @@ Regras combinadas com o Marcone:
   ao da última finalização, às 00:00 (fuso do app). Ex.: finalizada 04/12 21:10 -> contam as de 05/12 00:00 em diante;
 - antes da primeira finalização do mercadinho, nenhuma quebra conta;
 - na geração da lista, as quebras somam ao que vem do planograma (planograma 5 + quebra 3 = 8);
+  (07/12/2026: na lista só entram as quebras das OCORRÊNCIAS, ver abaixo; as faltas do levantamento ficam só no aviso
+  de produto acabando);
 - aviso de "produto acabando": quando as quebras do período chegam a 80% do que foi mandado ao mercadinho na última
   compra (entre a finalização anterior e a última). Ex.: compradas 10, quebras 8 -> avisa.
 
 Quebras das ocorrências (pedido de 07/12/2026): os produtos levados sem pagar nas ocorrências do mercadinho com data e
 hora DEPOIS do último Levantamento de quebras concluído daquele mercadinho também entram na próxima lista.
 Ex.: levantamento concluído 06/12 18:30, ocorrência de 07/12 07:05 -> entra. O levantamento já contou o que sumiu até
-a contagem; a ocorrência depois dele é quebra nova, por isso as duas somam sem contar em dobro.
+a contagem; a ocorrência depois dele é quebra nova. Decisão do Marcone (07/12/2026): na lista entram SÓ as ocorrências.
 - sem levantamento concluído no mercadinho, nenhuma ocorrência conta (não há marco);
 - para não comprar a mesma quebra duas vezes, depois que a compra do mercadinho é finalizada só contam as ocorrências
   registradas depois da finalização (as de antes já foram para a lista daquela compra);
