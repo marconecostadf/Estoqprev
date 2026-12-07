@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends
 from ..config import settings
 from ..db import get_db
 from ..security import exige
+from ..verificacao import marcar_itens
 
 router = APIRouter(prefix="/perdas", tags=["base de perdas"])
 pode = exige("base_perdas")
@@ -44,8 +45,10 @@ async def base_perdas(situacao: Literal["base", "saiu", "definitiva"] = "base", 
     termo = (busca or "").strip().lower()
     totais = {k: {"unidades": 0, "valor": 0.0} for k in SITUACAO_ORCAMENTO.values()}
     linhas, por_produto = [], {}
-    async for orc in db.orcamentos.find({"ocorrencia_id": {"$in": list(ocorrencias)},
-                                         "situacao": {"$in": list(SITUACAO_ORCAMENTO)}}):
+    orcamentos = [o async for o in db.orcamentos.find({"ocorrencia_id": {"$in": list(ocorrencias)},
+                                                       "situacao": {"$in": list(SITUACAO_ORCAMENTO)}})]
+    await marcar_itens(db, orcamentos)  # verificado pelo levantamento de quebras (07/12/2026)
+    for orc in orcamentos:
         sit = SITUACAO_ORCAMENTO[orc["situacao"]]
         oc = ocorrencias[orc["ocorrencia_id"]]
         for i in orc.get("itens", []):
@@ -63,6 +66,7 @@ async def base_perdas(situacao: Literal["base", "saiu", "definitiva"] = "base", 
                            "pessoa_rotulo": oc.get("pessoa_rotulo"), "produto_codigo": i["produto_codigo"],
                            "produto_nome": i.get("produto_nome"), "quantidade": i["quantidade"],
                            "preco_venda": i.get("preco_venda"), "valor": valor, "situacao": sit,
+                           "verificado": i.get("verificado", 0), "verificacao": i.get("verificacao"),
                            "saldo": orc.get("saldo"), "pago": orc.get("pago") or 0,
                            "saiu_em": orc.get("pago_em") if sit == "saiu" else orc.get("cancelado_em") if sit == "definitiva" else None})
             p = por_produto.setdefault(i["produto_codigo"], {"produto_codigo": i["produto_codigo"],

@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import AgendaPesquisa from '../componentes/AgendaPesquisa'
 import Aviso from '../componentes/Aviso'
+import Verificacao from '../componentes/Verificacao'
 import JanelaAncorada from '../componentes/JanelaAncorada'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
@@ -516,6 +517,7 @@ function OrcamentoConcluido({ d, setD }) {
                   ? <button type="button" className="link" onClick={(ev) => { setOk(''); setPagando({ item: i, ancora: ev.currentTarget.getBoundingClientRect() }) }}>{i.produto_nome}</button>
                   : i.produto_nome} <span className="sutil">({real(i.preco_cobrado ?? i.preco_venda)} cada)</span>
                   {pagas > 0 && <span className={`etiqueta ${pagas >= i.quantidade ? 'verde' : 'amarelo'}`}>{pagas >= i.quantidade ? 'pago' : `${pagas} de ${i.quantidade} pago`}</span>}
+                  {' '}<Verificacao situacao={i.verificacao} verificado={i.verificado} quantidade={i.quantidade} />
                 </td>
                 <td>{real(i.quantidade * (i.preco_cobrado ?? i.preco_venda))}</td>
               </tr>
@@ -741,6 +743,7 @@ export default function Ocorrencias() {
               </span>
               <span className="acoes">
                 <Pagamento o={o} />
+                {o.situacao === 'concluida' && <Verificacao situacao={o.verificacao} />}
                 <span className={`etiqueta ${SITUACAO[o.situacao]?.[1] || 'cinza'}`}>{SITUACAO[o.situacao]?.[0] || o.situacao}</span>
               </span>
             </button>

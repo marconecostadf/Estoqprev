@@ -22,6 +22,7 @@ from .. import midias, rostos
 from ..auditoria import registrar
 from ..db import get_db, marca_teste
 from ..security import exige
+from ..verificacao import marcar_itens
 from ..util import saida
 from .parametros import ler_parametros
 from .pesquisa import exige_dia_para_ocorrencia
@@ -126,7 +127,10 @@ async def _detalhe(o: dict) -> dict:
         p = await db.pessoas.find_one({"_id": o["pessoa_id"]})
         d["pessoa"] = _pessoa_saida(p) if p else None
     if o.get("orcamento_id"):
-        d["orcamento"] = saida(await db.orcamentos.find_one({"_id": o["orcamento_id"]}))
+        orc = await db.orcamentos.find_one({"_id": o["orcamento_id"]})
+        if orc:
+            await marcar_itens(db, [orc])
+        d["orcamento"] = saida(orc) if orc else None
     return d
 
 
@@ -140,11 +144,14 @@ async def listar(mercadinho_id: str | None = None, situacao: str | None = None, 
         filtro["situacao"] = situacao
     itens = [_resumo(o) async for o in db.ocorrencias.find(filtro).sort("data_hora", -1).limit(200)]
     orcs = {o["ocorrencia_id"]: o async for o in db.orcamentos.find(
-        {"ocorrencia_id": {"$in": [i["id"] for i in itens]}}, {"ocorrencia_id": 1, "saldo": 1, "situacao": 1})}
+        {"ocorrencia_id": {"$in": [i["id"] for i in itens]}},
+        {"ocorrencia_id": 1, "saldo": 1, "situacao": 1, "itens": 1, "mercadinho_id": 1})}
+    await marcar_itens(db, list(orcs.values()))
     for i in itens:  # quanto ainda falta pagar (a lista mostra "falta R$ X" ou "pago")
         orc = orcs.get(i["id"]) or {}
         i["orcamento_situacao"] = orc.get("situacao")
         i["saldo"] = orc.get("saldo") if orc.get("situacao") in ("pendente", "pago") else None
+        i["verificacao"] = orc.get("verificacao")  # produtos confirmados pelo levantamento de quebras (07/12/2026)
     mercs = [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1)]
     return {"ocorrencias": itens, "mercadinhos": mercs, "reconhecimento": rostos.disponivel()}
 
