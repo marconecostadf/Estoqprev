@@ -237,7 +237,7 @@ function Detalhe({ id, voltar }) {
 export default function Pessoas() {
   const { pode } = useAuth()
   const [dados, setDados] = useState(null)
-  const [filtro, setFiltro] = useState({ mercadinho_id: '', busca: '' })
+  const [filtro, setFiltro] = useState({ mercadinho_id: '', busca: '', aba: 'devendo' })
   const [params] = useSearchParams()
   const [novo, setNovo] = useState(params.get('nova') === '1')
   const [aberta, setAberta] = useState(params.get('id'))
@@ -247,6 +247,7 @@ export default function Pessoas() {
     const q = new URLSearchParams()
     if (filtro.mercadinho_id) q.set('mercadinho_id', filtro.mercadinho_id)
     if (filtro.busca) q.set('busca', filtro.busca)
+    if (filtro.aba === 'recebidos') q.set('aba', 'recebidos')
     const s = q.toString()
     api(`/pessoas${s ? `?${s}` : ''}`).then(setDados).catch((e) => setErro(e.message))
   }, [filtro])
@@ -262,6 +263,14 @@ export default function Pessoas() {
       <p className="sutil">Quem levou produto sem pagar. A foto vem das câmeras do mercado e é apagada depois do prazo dos Parâmetros, contado do pagamento.</p>
       <Aviso erro={erro} />
       {novo && dados && <NovaPessoa mercadinhos={dados.mercadinhos} aoCancelar={() => setNovo(false)} aoCriar={(p) => { setNovo(false); setAberta(p.id) }} aoAbrir={(id) => { setNovo(false); setAberta(id) }} />}
+      {/* 07/12/2026: quem pagou tudo sai daqui e vai para Recebidos; se voltar numa ocorrência, volta para cá */}
+      <div className="abas" role="tablist">
+        {[['devendo', 'Pessoas'], ['recebidos', 'Recebidos']].map(([k, nome]) => (
+          <button key={k} type="button" role="tab" aria-selected={filtro.aba === k} className={filtro.aba === k ? 'aba ativa' : 'aba'}
+            onClick={() => setFiltro({ ...filtro, aba: k })}>{nome}</button>
+        ))}
+      </div>
+      {filtro.aba === 'recebidos' && <p className="sutil">Quem já pagou na totalidade. Se a pessoa aparecer numa nova ocorrência, volta para Pessoas como reincidente.</p>}
       <div className="filtros">
         <div>
           <label htmlFor="p-merc">Mercadinho</label>
@@ -275,7 +284,7 @@ export default function Pessoas() {
           <CampoBusca id="p-busca" value={filtro.busca} onChange={(e) => setFiltro({ ...filtro, busca: e.target.value })} />
         </div>
       </div>
-      {dados && dados.pessoas.length === 0 && <p className="cartao">Nenhuma pessoa cadastrada.</p>}
+      {dados && dados.pessoas.length === 0 && <p className="cartao">{filtro.aba === 'recebidos' ? 'Ninguém em Recebidos.' : 'Nenhuma pessoa com pagamento em aberto.'}</p>}
       <ul className="grade-pessoas">
         {(dados?.pessoas || []).map((p) => (
           <li key={p.id}>
@@ -283,7 +292,10 @@ export default function Pessoas() {
               {p.tem_foto ? <Midia pessoaId={p.id} /> : <div className="midia-vazia">Foto apagada</div>}
               <strong>{p.rotulo || p.nome || 'Não identificada'}</strong>
               <span className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · ${p.apartamento}` : ''}</span>
-              {p.saldo_pendente > 0 ? <span className="etiqueta vermelho">Deve {real(p.saldo_pendente)}</span> : <span className="etiqueta cinza">Sem pendência</span>}
+              {filtro.aba === 'recebidos'
+                ? <span className="etiqueta verde">Pago{p.recebido_em ? ` em ${dataHora(p.recebido_em)}` : ''}</span>
+                : p.saldo_pendente > 0 ? <span className="etiqueta vermelho">Deve {real(p.saldo_pendente)}</span> : <span className="etiqueta cinza">Sem pendência</span>}
+              {p.reincidente && <span className="etiqueta amarelo">Reincidente · {p.ocorrencias} ocorrências</span>}
             </button>
           </li>
         ))}

@@ -4,6 +4,8 @@ para o mais antigo.
 
 Mercadinho P (fixture base): Coca (1001) com 10 no picklist e Pipoca (2001) com 8 aqui.
 """
+from datetime import datetime, timedelta, timezone
+
 from .test_cobranca import base  # noqa: F401
 from .test_lista_compra import cenario  # noqa: F401
 from .test_orcamento_ocorrencia import COCA, PIPOCA, it, itens, ocorrencia_com_pessoa
@@ -78,15 +80,29 @@ async def test_ocorrencia_abate_a_falta_do_levantamento_mais_recente(client, adm
     assert item(res, COCA)["achado_ocorrencia"] == 0 and item(res, COCA)["quebra_restante"] == 3
 
     # ocorrência no mesmo mercadinho: levou 4 Cocas e 1 Pipoca; pagou 1 Pipoca no caixa (não conta)
+    # (07/12/2026) a contagem acha o que aconteceu antes dela: antigo concluído ontem, ocorrência há 1 hora
+    agora = datetime.now(timezone.utc)
+    await db.acertos.update_one({"_id": antigo}, {"$set": {"fechado_em": agora - timedelta(days=1)}})
     oc, orc = await ocorrencia_com_pessoa(client, admin)
+    await db.ocorrencias.update_one({"_id": oc}, {"$set": {"data_hora": agora - timedelta(hours=1)}})
     await itens(client, admin, orc, [it(COCA, 4), it(PIPOCA, 1), it(PIPOCA, 1, "pago")])
     res = (await client.get(f"/api/acertos/{recente}", headers=admin)).json()
     assert (item(res, COCA)["achado_ocorrencia"], item(res, COCA)["quebra_restante"]) == (3, 0)
     assert (item(res, PIPOCA)["achado_ocorrencia"], item(res, PIPOCA)["quebra_restante"]) == (1, 0)
     assert res["resumo"]["achado_ocorrencia"] == 4
-    # a Coca que sobrou (4 - 3) abate do levantamento anterior
+    # a Coca que sobrou (4 - 3) NÃO abate do levantamento anterior: a ocorrência é depois daquela contagem
     res = (await client.get(f"/api/acertos/{antigo}", headers=admin)).json()
-    assert (item(res, COCA)["achado_ocorrencia"], item(res, COCA)["quebra_restante"]) == (1, 1)
+    assert (item(res, COCA)["achado_ocorrencia"], item(res, COCA)["quebra_restante"]) == (0, 2)
+    # ocorrência antes do levantamento antigo: ele acha primeiro (2) e o recente fica com o resto (2 de 3)
+    await db.ocorrencias.update_one({"_id": oc}, {"$set": {"data_hora": agora - timedelta(days=2)}})
+    assert item((await client.get(f"/api/acertos/{antigo}", headers=admin)).json(), COCA)["achado_ocorrencia"] == 2
+    res = (await client.get(f"/api/acertos/{recente}", headers=admin)).json()
+    assert (item(res, COCA)["achado_ocorrencia"], item(res, COCA)["quebra_restante"]) == (2, 1)
+    # na ocorrência: as 2 Cocas achadas pelo levantamento CONCLUÍDO ficam verificadas (o aberto ainda não verifica)
+    d = (await client.get(f"/api/ocorrencias/{oc}", headers=admin)).json()
+    coca = next(i for i in d["orcamento"]["itens"] if i["produto_codigo"] == COCA)
+    assert (coca["verificado"], coca["verificacao"]) == (2, "parcial") and d["orcamento"]["verificacao"] == "parcial"
+    await db.ocorrencias.update_one({"_id": oc}, {"$set": {"data_hora": agora - timedelta(hours=1)}})
 
     # alterar a ocorrência muda o abatimento na hora
     await itens(client, admin, orc, [it(COCA, 1)])

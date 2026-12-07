@@ -313,7 +313,7 @@ test('card só com o código de barras (sem o código do produto), com a categor
 })
 
 test('finalizar compra do mercadinho escolhido no filtro e mostra a quebra no destino', async () => {
-  const item = { ...ITEM, destinos: [{ ...ITEM.destinos[0], quebra: 3 }, ITEM.destinos[1]] }
+  const item = { ...ITEM, destinos: [{ ...ITEM.destinos[0], quebra: 3 }, { ...ITEM.destinos[1], quebra: 2, quebra_ocorrencia: 2 }] }
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /compras/lista': () => [200, { ...LISTA, itens: [item] }],
@@ -322,6 +322,7 @@ test('finalizar compra do mercadinho escolhido no filtro e mostra a quebra no de
   })
   renderizar('/compras', { logadoComo: U })
   expect(await screen.findByText('Mercadinho P ★: 8 (3 de quebra)')).toBeInTheDocument()
+  expect(screen.getByText(/2 de quebra, 2 das ocorrências/)).toBeInTheDocument()
   expect(screen.queryByTestId('finalizar-compra')).not.toBeInTheDocument()
   await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'P')
   const caixa = screen.getByTestId('finalizar-compra')

@@ -237,8 +237,26 @@ async def saldo_pendente(pessoa_id: str) -> float:
 
 # ---------- pessoas ----------
 
+async def pessoas_quitadas() -> dict[str, datetime | None]:
+    """{pessoa_id: data do último pagamento} de quem tem orçamento e TODOS estão pagos (07/12/2026)."""
+    situacoes: dict[str, set] = {}
+    pagos_em: dict[str, datetime | None] = {}
+    async for o in get_db().orcamentos.find({"pessoa_id": {"$ne": None}}, {"pessoa_id": 1, "situacao": 1, "pago_em": 1, "itens": 1, "ocorrencia_id": 1}):
+        if o["situacao"] == "aberto" and not o.get("itens") and not o.get("ocorrencia_id"):
+            continue  # orçamento avulso em branco (só aberto para montar) não conta; o de ocorrência nova conta
+        situacoes.setdefault(o["pessoa_id"], set()).add(o["situacao"])
+        if o["situacao"] == "pago" and o.get("pago_em"):
+            atual = pagos_em.get(o["pessoa_id"])
+            pagos_em[o["pessoa_id"]] = max(atual, o["pago_em"]) if atual else o["pago_em"]
+    return {pid: pagos_em.get(pid) for pid, sits in situacoes.items() if sits == {"pago"}}
+
+
 @router.get("/pessoas")
-async def listar(mercadinho_id: str | None = None, busca: str | None = None, _: dict = Depends(pode_ver)):
+async def listar(mercadinho_id: str | None = None, busca: str | None = None,
+                 aba: Literal["devendo", "recebidos"] = "devendo", _: dict = Depends(pode_ver)):
+    """Aba "devendo" (padrão): quem ainda não pagou tudo. Aba "recebidos" (07/12/2026): quem pagou na totalidade
+    todos os orçamentos (nenhum aberto, pendente ou cancelado). Se a pessoa aparecer numa nova ocorrência, o orçamento
+    novo a traz de volta para "devendo", com a foto, e ela fica marcada como reincidente (2 ou mais ocorrências)."""
     db = get_db()
     filtro: dict = {}
     if mercadinho_id:
@@ -250,10 +268,16 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None, _: 
         num = re.fullmatch(r"(?:pessoa\s*)?#?\s*(\d+)", busca.strip(), re.I)
         if num:
             filtro["$or"].append({"numero": int(num.group(1))})
+    quitados = await pessoas_quitadas()
+    filtro["_id"] = {"$in": list(quitados)} if aba == "recebidos" else {"$nin": list(quitados)}
     pessoas = []
     async for p in db.pessoas.find(filtro).sort("criado_em", -1).limit(200):
         d = _pessoa_saida(p)
         d["saldo_pendente"] = await saldo_pendente(p["_id"])
+        d["ocorrencias"] = await db.ocorrencias.count_documents({"pessoa_id": p["_id"]})
+        d["reincidente"] = d["ocorrencias"] >= 2
+        if aba == "recebidos":
+            d["recebido_em"] = quitados[p["_id"]]
         pessoas.append(d)
     mercs = [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1)]
     return {"pessoas": pessoas, "mercadinhos": mercs}

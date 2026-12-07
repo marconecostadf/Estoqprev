@@ -8,6 +8,16 @@ Regras combinadas com o Marcone:
 - na geração da lista, as quebras somam ao que vem do planograma (planograma 5 + quebra 3 = 8);
 - aviso de "produto acabando": quando as quebras do período chegam a 80% do que foi mandado ao mercadinho na última
   compra (entre a finalização anterior e a última). Ex.: compradas 10, quebras 8 -> avisa.
+
+Quebras das ocorrências (pedido de 07/12/2026): os produtos levados sem pagar nas ocorrências do mercadinho com data e
+hora DEPOIS do último Levantamento de quebras concluído daquele mercadinho também entram na próxima lista.
+Ex.: levantamento concluído 06/12 18:30, ocorrência de 07/12 07:05 -> entra. O levantamento já contou o que sumiu até
+a contagem; a ocorrência depois dele é quebra nova, por isso as duas somam sem contar em dobro.
+- sem levantamento concluído no mercadinho, nenhuma ocorrência conta (não há marco);
+- para não comprar a mesma quebra duas vezes, depois que a compra do mercadinho é finalizada só contam as ocorrências
+  registradas depois da finalização (as de antes já foram para a lista daquela compra);
+- conta o que foi levado sem pagar (o que foi "pago no caixa" não é quebra); orçamento cancelado não conta,
+  igual ao abatimento do levantamento.
 """
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -55,6 +65,29 @@ async def quebras_desde(db, desde: dict[str, datetime]) -> dict[tuple, int]:
                                             {"produto_codigo": 1, "diferenca": 1}):
             k = (mid, i["produto_codigo"])
             total[k] = total.get(k, 0) - i["diferenca"]
+    return total
+
+
+async def quebras_ocorrencias(db, mercadinhos) -> dict[tuple, int]:
+    """{(mercadinho_id, produto_codigo): unidades} levadas sem pagar nas ocorrências depois do último levantamento."""
+    total: dict[tuple, int] = {}
+    for mid in mercadinhos:
+        lev = await db.acertos.find_one({"local": "mercadinho", "mercadinho_id": mid, "situacao": "fechado"},
+                                        sort=[("fechado_em", -1)])
+        if not lev or not lev.get("fechado_em"):
+            continue
+        filtro = {"mercadinho_id": mid, "data_hora": {"$gt": lev["fechado_em"]}}
+        ult = await finalizacoes(db, mid, 1)
+        if ult:
+            filtro["criado_em"] = {"$gt": ult[0]["finalizada_em"]}
+        ids = [o["_id"] async for o in db.ocorrencias.find(filtro, {"_id": 1})]
+        if not ids:
+            continue
+        async for o in db.orcamentos.find({"ocorrencia_id": {"$in": ids}, "situacao": {"$ne": "cancelado"}}, {"itens": 1}):
+            for i in o.get("itens", []):
+                if i.get("tipo") != "pago" and i.get("produto_codigo"):
+                    k = (mid, i["produto_codigo"])
+                    total[k] = total.get(k, 0) + (i.get("quantidade") or 0)
     return total
 
 

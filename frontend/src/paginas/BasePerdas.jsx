@@ -4,13 +4,14 @@ import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { dataHora, real } from '../formatos'
 import CampoBusca from '../componentes/CampoBusca'
+import Verificacao from '../componentes/Verificacao'
 
 // Base de perdas (05/12/2026): os produtos levados sem pagar nas ocorrências concluídas.
 // Ficam na base até a dívida ser quitada inteira; orçamento cancelado vira perda definitiva.
 const ABAS = [
   { chave: 'base', nome: 'Na base', dica: 'Produtos de ocorrências com dívida ainda em aberto.' },
   { chave: 'definitiva', nome: 'Perda definitiva', dica: 'Orçamento cancelado: a cobrança foi desistida.' },
-  { chave: 'saiu', nome: 'Saíram (pagos)', dica: 'A dívida foi quitada e os produtos saíram da base.' },
+  { chave: 'saiu', nome: 'Recebidos', dica: 'A dívida foi paga na totalidade e os produtos saíram da base.' },
 ]
 
 export default function BasePerdas() {
@@ -79,14 +80,14 @@ export default function BasePerdas() {
         </table>
       ) : (
         <table data-testid="perdas-linhas">
-          <thead><tr><th>Ocorrência</th><th>Mercadinho</th><th>Quem</th><th>Produto</th><th>Qtd</th><th>Valor</th><th>{f.situacao === 'base' ? 'Falta pagar' : 'Saiu em'}</th></tr></thead>
+          <thead><tr><th>Ocorrência</th><th>Mercadinho</th><th>Quem</th><th>Produto</th><th>Qtd</th><th>Valor</th><th>{f.situacao === 'base' ? 'Falta pagar' : f.situacao === 'saiu' ? 'Recebido em' : 'Saiu em'}</th></tr></thead>
           <tbody>
             {d.linhas.map((l, k) => (
               <tr key={k}>
                 <td><Link to={`/ocorrencias?id=${l.ocorrencia_id}`}>#{l.numero}</Link> <span className="sutil">{dataHora(l.data_hora)}</span></td>
                 <td>{l.mercadinho_nome}</td>
                 <td>{l.pessoa_rotulo}</td>
-                <td>{l.produto_nome}</td>
+                <td>{l.produto_nome} <Verificacao situacao={l.verificacao} verificado={l.verificado} quantidade={l.quantidade} /></td>
                 <td>{l.quantidade}</td>
                 <td>{real(l.valor)}</td>
                 <td>{f.situacao === 'base' ? real(l.saldo) : (l.saiu_em ? dataHora(l.saiu_em) : '')}</td>

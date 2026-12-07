@@ -30,7 +30,7 @@ function ResumoGeracao({ g, separacoes }) {
         <span>Trazidos do estoque central</span><strong>{r.produtos_do_central ?? 0} produto(s) · {unCentral} un</strong>
       </div>
       <div className="resumo-linha" data-testid="resumo-quebras">
-        <span>Somadas pelas quebras</span><strong>{r.unidades_quebra ?? 0} un</strong>
+        <span>Somadas pelas quebras</span><strong>{r.unidades_quebra ?? 0} un{r.unidades_quebra_ocorrencia ? ` (${r.unidades_quebra_ocorrencia} das ocorrências)` : ''}</strong>
       </div>
       <div className="resumo-linha" data-testid="resumo-transferir">
         <span>Para transferir pela validade</span>
@@ -123,7 +123,7 @@ export default function ListaCompra() {
                     <div>Compra {real(i.preco_compra)} · Venda {real(i.preco_venda)}</div>
                     <div className="destinos">
                       {i.destinos.map((d) => (
-                        <span key={d.mercadinho_id} className="etiqueta cinza">{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}{d.quebra ? ` (${d.quebra} de quebra)` : ''}</span>
+                        <span key={d.mercadinho_id} className="etiqueta cinza">{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}{d.quebra ? ` (${d.quebra} de quebra${d.quebra_ocorrencia ? `, ${d.quebra_ocorrencia} das ocorrências` : ''})` : ''}</span>
                       ))}
                     </div>
                   </li>

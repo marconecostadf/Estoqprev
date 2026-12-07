@@ -35,6 +35,7 @@ from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
 from ..validades_mercadinho import registros_validade
 from ..security import exige
+from ..verificacao import cruzar
 from ..util import saida
 from .central import LOCAL as LOCAL_CENTRAL, entrar_no_central, ordem_fefo, sair_por_validade
 from .parametros import ler_parametros
@@ -153,30 +154,9 @@ async def _saldo_local(a: dict, codigo: str) -> int:
 async def abatimentos(mercadinho_id: str) -> dict[str, int]:
     """{item do levantamento: unidades achadas em ocorrências} para os levantamentos do mercadinho.
 
-    Soma o que foi levado sem pagar nas ocorrências do mercadinho (orçamento não cancelado) e abate da falta
-    de cada produto, começando pelo levantamento mais recente."""
-    db = get_db()
-    ocorrencias = [o["_id"] async for o in db.ocorrencias.find({"mercadinho_id": mercadinho_id}, {"_id": 1})]
-    if not ocorrencias:
-        return {}
-    achados: dict[str, int] = {}
-    async for o in db.orcamentos.find({"ocorrencia_id": {"$in": ocorrencias}, "situacao": {"$ne": "cancelado"}}):
-        for i in o.get("itens", []):
-            if i.get("tipo") != "pago":
-                achados[i["produto_codigo"]] = achados.get(i["produto_codigo"], 0) + (i.get("quantidade") or 0)
-    if not achados:
-        return {}
-    res: dict[str, int] = {}
-    async for lev in db.acertos.find({"local": "mercadinho", "mercadinho_id": mercadinho_id,
-                                      "situacao": {"$in": ["aberto", "fechando", "fechado"]}}).sort("criado_em", -1):
-        async for i in db.acerto_itens.find({"acerto_id": lev["_id"], "diferenca": {"$lt": 0},
-                                             "produto_codigo": {"$in": list(achados)}}):
-            resta = achados[i["produto_codigo"]]
-            if resta > 0:
-                usado = min(resta, -i["diferenca"])
-                res[i["_id"]] = usado
-                achados[i["produto_codigo"]] = resta - usado
-    return res
+    Desde 07/12/2026 usa o mesmo cruzamento do "verificado" das ocorrências (app.verificacao): a contagem só acha
+    o que a ocorrência registrou ANTES dela, e cada falta é usada uma vez, do levantamento mais antigo ao mais novo."""
+    return (await cruzar(get_db(), mercadinho_id))[0]
 
 
 def aba_de(diferenca: int | None) -> str:
