@@ -132,6 +132,17 @@ async def test_lista_mostra_o_que_falta_pagar(client, admin, base):
     await client.post(f"/api/cobranca/orcamentos/{orc}/pagamentos", headers=admin, json={"valor": 5, "forma": "dinheiro"})
     lista = (await client.get("/api/ocorrencias", headers=admin)).json()["ocorrencias"]
     assert lista[0]["saldo"] == 6.0 and lista[0]["orcamento_situacao"] == "pendente"
+    assert lista[0]["enviado_sindico"] is False
+
+
+async def test_lista_mostra_enviado_ao_sindico(client, admin, base, db):
+    oc, _ = await ocorrencia_com_pessoa(client, admin)
+    pid = (await db.ocorrencias.find_one({"_id": oc}))["pessoa_id"]
+    await db.mercadinhos.update_one({"_id": "P"}, {"$set": {"sindico_nome": "Sr. João", "sindico_telefone": "5561988887777"}})
+    r = await client.post(f"/api/pessoas/{pid}/envios-sindico", headers=admin, json={"canal": "whatsapp_pc"})
+    assert r.status_code == 201, r.text
+    lista = (await client.get("/api/ocorrencias", headers=admin)).json()["ocorrencias"]
+    assert lista[0]["enviado_sindico"] is True
 
 
 async def test_permissao_so_ocorrencias(client, admin, base, criar_funcionario, db):

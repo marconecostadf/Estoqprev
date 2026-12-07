@@ -743,6 +743,7 @@ export default function Ocorrencias() {
               </span>
               <span className="acoes">
                 <Pagamento o={o} />
+                {o.enviado_sindico && <span className="etiqueta azul" title="Foto enviada ao síndico">Enviado</span>}
                 {o.situacao === 'concluida' && <Verificacao situacao={o.verificacao} />}
                 <span className={`etiqueta ${SITUACAO[o.situacao]?.[1] || 'cinza'}`}>{SITUACAO[o.situacao]?.[0] || o.situacao}</span>
               </span>
