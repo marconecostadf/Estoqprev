@@ -101,23 +101,32 @@ async def test_mesmo_produto_soma_no_lote_com_custo_medio(client, admin, produto
     assert [m["custo_unitario"] for m in movs] == [9.0, 10.0], "cada movimentação guarda o custo real da entrada"
 
 
-async def test_um_lote_so_por_produto_fica_a_validade_mais_antiga(client, admin, produtos, db):
-    await entrar(client, admin, qtd=10, validade=dia(120))
-    r = await entrar(client, admin, qtd=5, validade=dia(60))
-    assert r.json()["somou_em_lote_existente"] is True and r.json()["lote"]["validade"] == dia(60)
-    r = await entrar(client, admin, qtd=5, validade=dia(200))
-    assert r.json()["lote"]["validade"] == dia(60) and r.json()["lote"]["quantidade"] == 20
-    assert await db.lotes_central.count_documents({}) == 1
-    mov = await db.movimentacoes_central.find_one({}, sort=[("data", -1)])
-    assert mov["validade"] == dia(200), "o histórico guarda a validade que realmente entrou"
+async def test_um_lote_por_validade_numerado_e_saldo_soma_todos(client, admin, produtos, db):
+    """07/12/2026: validade diferente cria lote novo (Lote 1, 2…); mesma validade soma no lote (custo médio)."""
+    r1 = await entrar(client, admin, qtd=10, validade=dia(120), custo=10.0)
+    r2 = await entrar(client, admin, qtd=5, validade=dia(60), custo=8.0)
+    assert r2.json()["somou_em_lote_existente"] is False
+    assert r1.json()["lote"]["numero"] == 1 and r2.json()["lote"]["numero"] == 2
+    r3 = await entrar(client, admin, qtd=10, validade=dia(120), custo=13.0)
+    assert r3.json()["somou_em_lote_existente"] is True and r3.json()["lote"]["id"] == r1.json()["lote"]["id"]
+    assert r3.json()["lote"]["quantidade"] == 20 and r3.json()["lote"]["custo_unitario"] == 11.5
+    assert (await db.lotes_central.find_one({"_id": r2.json()["lote"]["id"]}))["custo_unitario"] == 8.0  # custo por lote
+    sem = await entrar(client, admin, qtd=2)
+    assert sem.json()["lote"]["numero"] == 3 and sem.json()["lote"]["validade"] is None
+    assert await db.lotes_central.count_documents({}) == 3
     s = (await client.get("/api/central/saldo", headers=admin)).json()
-    assert s["produtos"][0]["lotes"][0]["validades_posteriores"] == [dia(120), dia(200)]
+    p = s["produtos"][0]
+    assert p["quantidade"] == 27  # saldo = soma dos lotes
+    assert [(l["numero"], l["validade"]) for l in p["lotes"]] == [(2, dia(60)), (1, dia(120)), (3, None)]  # vence primeiro no topo
 
 
-async def test_sem_validade_mais_com_validade_fica_a_data(client, admin, produtos, db):
-    await entrar(client, admin, qtd=2)
-    r = await entrar(client, admin, qtd=3, validade=dia(45))
-    assert r.json()["lote"]["validade"] == dia(45)
+async def test_lote_antigo_sem_numero_conta_como_lote_1(client, admin, produtos, db):
+    await db.lotes_central.insert_one({"_id": "antigo", "produto_codigo": "1001", "produto_nome": "TESTE Coca", "validade": dia(30),
+                                       "quantidade": 4, "custo_unitario": 9.0, "is_test": True})
+    r = await entrar(client, admin, qtd=1, validade=dia(90))
+    assert r.json()["lote"]["numero"] == 2
+    s = (await client.get("/api/central/saldo", headers=admin)).json()
+    assert [l["numero"] for l in s["produtos"][0]["lotes"]] == [1, 2]
 
 
 async def test_produto_sem_validade(client, admin, produtos, db):
@@ -125,6 +134,24 @@ async def test_produto_sem_validade(client, admin, produtos, db):
     await entrar(client, admin, codigo="1002", qtd=6, custo=2.1)
     lotes = [l async for l in db.lotes_central.find({"produto_codigo": "1002"})]
     assert len(lotes) == 1 and lotes[0]["validade"] is None and lotes[0]["quantidade"] == 10
+
+
+async def test_retirar_e_transferir_lote_vencido(client, admin, produtos, db, criar_funcionario):
+    await db.mercadinhos.insert_one({"_id": "M1", "nome": "Mercadinho Teste", "ativo": True, "is_test": True})
+    venc = (await entrar(client, admin, qtd=6, validade=dia(-2), custo=5.0)).json()["lote"]
+    r = await client.post(f"/api/central/lotes/{venc['id']}/retirar", headers=admin, json={"quantidade": 2})
+    assert r.status_code == 200 and r.json()["lote"]["quantidade"] == 4
+    mov = await db.movimentacoes_central.find_one({"tipo": "retirada_vencido"})
+    assert mov["quantidade"] == 2 and mov["destino"] == "Retirado (vencido)" and "vencimento" in mov["motivo"]
+    r = await client.post(f"/api/central/lotes/{venc['id']}/transferir", headers=admin, json={"mercadinho_id": "M1", "quantidade": 3})
+    assert r.status_code == 201, r.text
+    assert r.json()["destino_nome"] == "Mercadinho Teste" and r.json()["situacao_validade"] == "vencido"
+    assert (await db.lotes_central.find_one({"_id": venc["id"]}))["quantidade"] == 1
+    r = await client.post(f"/api/central/lotes/{venc['id']}/retirar", headers=admin, json={})  # o resto do lote
+    assert r.json()["lote"]["quantidade"] == 0
+    assert (await client.post(f"/api/central/lotes/{venc['id']}/retirar", headers=admin, json={})).status_code == 404
+    _, sem = await criar_funcionario("operador_mercadinho", login="sem.lote")
+    assert (await client.post(f"/api/central/lotes/{venc['id']}/transferir", headers=sem, json={"mercadinho_id": "M1", "quantidade": 1})).status_code == 403
 
 
 # ---- ajustes ----------------------------------------------------------------------
@@ -166,14 +193,14 @@ async def test_ajuste_pela_quantidade_que_ficou_aceita_zero(client, admin, produ
     assert m["tipo"] == "ajuste_saida" and m["quantidade"] == 12 and m["motivo"] == "Quebra"
 
 
-async def test_lote_zerado_some_do_saldo_e_nova_entrada_cria_lote_novo(client, admin, produtos, db):
+async def test_lote_zerado_some_do_saldo_e_mesma_validade_volta_no_mesmo_lote(client, admin, produtos, db):
     lote = (await entrar(client, admin, qtd=2, validade=dia(60))).json()["lote"]
     await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade": -2, "motivo": "Perda"})
     s = (await client.get("/api/central/saldo", headers=admin)).json()
     assert s["produtos"] == []
     r = await entrar(client, admin, qtd=1, validade=dia(60), custo=12.0)
-    assert r.json()["somou_em_lote_existente"] is False
-    assert r.json()["lote"]["custo_unitario"] == 12.0
+    assert r.json()["somou_em_lote_existente"] is True and r.json()["lote"]["id"] == lote["id"]
+    assert r.json()["lote"]["custo_unitario"] == 12.0 and r.json()["lote"]["quantidade"] == 1
 
 
 # ---- saldo por lote ---------------------------------------------------------------

@@ -157,3 +157,21 @@ async def test_quebra_digitada_com_menos_e_mais(client, admin, base, db):
     r = await client.post(f"/api/acertos/{aid}/fechar", headers=admin)
     assert r.json()["acerto"]["unidades_para_menos"] == 3
     assert (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 17
+
+
+async def test_quebra_no_central_baixa_pelo_que_vence_primeiro_comecando_pelos_vencidos(client, admin, db):
+    """07/12/2026: com vários lotes (um por validade) a quebra (−) sai do vencido, depois do que vence antes."""
+    from datetime import timedelta
+    from app.routers.central import hoje
+    d = lambda n: (hoje() + timedelta(days=n)).isoformat()  # noqa: E731
+    await db.produtos.insert_one({"_id": "pf", "codigo": "7001", "nome": "TESTE Fefo", "preco_venda": 5.0, "is_test": True})
+    await db.lotes_central.insert_many([
+        {"_id": "f1", "produto_codigo": "7001", "produto_nome": "TESTE Fefo", "numero": 1, "validade": d(50), "quantidade": 5, "custo_unitario": 3.0, "is_test": True},
+        {"_id": "f2", "produto_codigo": "7001", "produto_nome": "TESTE Fefo", "numero": 2, "validade": d(-3), "quantidade": 2, "custo_unitario": 3.0, "is_test": True},
+        {"_id": "f3", "produto_codigo": "7001", "produto_nome": "TESTE Fefo", "numero": 3, "validade": d(5), "quantidade": 2, "custo_unitario": 3.0, "is_test": True}])
+    from app.routers.central import sair_por_validade
+    usuario = await db.funcionarios.find_one({})
+    baixado = await sair_por_validade({"_id": usuario["_id"], "nome": usuario["nome"]}, "7001", 5, "acerto_saida", None, "Levantamento de quebras")
+    assert baixado == 5
+    assert {l["_id"]: l["quantidade"] async for l in db.lotes_central.find({"produto_codigo": "7001"})} == {"f1": 4, "f2": 0, "f3": 0}
+    assert await sair_por_validade({"_id": usuario["_id"], "nome": usuario["nome"]}, "7001", 99, "acerto_saida", None, "x") == 4

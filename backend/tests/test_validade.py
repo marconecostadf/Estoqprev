@@ -65,8 +65,9 @@ async def test_mercadinho_para_mercadinho(client, admin, base, db):
 async def test_mercadinho_para_central_devolucao(client, admin, base, db):
     r = await transferir(client, admin, {"tipo": "mercadinho", "registro_id": "v2"}, {"tipo": "central"}, 2)
     assert r.status_code == 201, r.text
-    lote = await db.lotes_central.find_one({"_id": "lote-1001"})
-    assert lote["quantidade"] == 22 and lote["validade"] == dia(-1)  # fica a validade mais antiga
+    assert (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 20  # validade diferente: lote novo
+    lote = await db.lotes_central.find_one({"produto_codigo": "1001", "validade": dia(-1)})
+    assert lote["quantidade"] == 2 and lote["numero"] == 2
     mov = await db.movimentacoes_central.find_one({"tipo": "devolucao_mercadinho"})
     assert mov["quantidade"] == 2 and mov["origem"] == "Devolução de Mercadinho A" and mov["transferencia_id"] == r.json()["id"]
     assert mov["funcionario_nome"] == "Admin Teste" and mov["custo_unitario"] == 7.2  # preço de A (12) x 60%
@@ -84,12 +85,13 @@ async def test_central_para_mercadinho(client, admin, base, db):
     assert r.status_code == 422
 
 
-async def test_vencido_so_volta_para_o_central(client, admin, base, db):
+async def test_vencido_do_mercadinho_so_volta_para_o_central(client, admin, base, db):
     r = await transferir(client, admin, {"tipo": "mercadinho", "registro_id": "v2"}, {"tipo": "mercadinho", "mercadinho_id": "P"}, 1)
     assert r.status_code == 422 and "vencido" in r.json()["detail"]
+    # 07/12/2026: lote vencido do central pode ir para mercadinho (opção Transferir do lote vencido)
     await db.lotes_central.update_one({"_id": "lote-1001"}, {"$set": {"validade": dia(-3)}})
     r = await transferir(client, admin, {"tipo": "central", "lote_id": "lote-1001"}, {"tipo": "mercadinho", "mercadinho_id": "A"}, 1)
-    assert r.status_code == 422
+    assert r.status_code == 201 and r.json()["situacao_validade"] == "vencido"
 
 
 async def test_transferencia_desconta_na_proxima_lista(client, admin, base, db):

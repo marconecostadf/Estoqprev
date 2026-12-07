@@ -8,9 +8,9 @@ const SALDO = {
   produtos: [{
     produto_codigo: '1001', produto_nome: 'TESTE Coca', quantidade: 15, valor_total: 130, situacao: 'vencido',
     lotes: [
-      { id: 'l1', validade: '2026-11-27', quantidade: 1, custo_unitario: 8, situacao: 'vencido', dias_para_vencer: -2, valor_total: 8 },
-      { id: 'l2', validade: '2026-12-09', quantidade: 4, custo_unitario: 8, situacao: 'alerta', dias_para_vencer: 10, valor_total: 32 },
-      { id: 'l3', validade: '2027-02-27', quantidade: 10, custo_unitario: 9, situacao: 'ok', dias_para_vencer: 90, valor_total: 90 },
+      { id: 'l1', numero: 3, validade: '2026-11-27', quantidade: 1, custo_unitario: 8, situacao: 'vencido', dias_para_vencer: -2, valor_total: 8 },
+      { id: 'l2', numero: 2, validade: '2026-12-09', quantidade: 4, custo_unitario: 8, situacao: 'alerta', dias_para_vencer: 10, valor_total: 32 },
+      { id: 'l3', numero: 1, validade: '2027-02-27', quantidade: 10, custo_unitario: 9, situacao: 'ok', dias_para_vencer: 90, valor_total: 90 },
     ],
   }],
 }
@@ -288,4 +288,32 @@ test('prazo de transferência próprio do produto: mostra o geral, altera e volt
   await userEvent.clear(screen.getByLabelText('Prazo de transferência (dias antes de vencer)'))
   await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo).toEqual({ dias: null })
+})
+
+test('lotes numerados; lote vencido tem Retirar e Transferir', async () => {
+  const chamadas = backend({
+    'GET /central/mercadinhos': () => [200, [{ id: 'M1', nome: 'Mercadinho P' }]],
+    'POST /central/lotes/l1/retirar': () => [200, { lote: {} }],
+    'POST /central/lotes/l1/transferir': () => [201, {}],
+  })
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  const linhas = screen.getAllByRole('row').slice(1)
+  expect(linhas.map((l) => l.cells[0].textContent)).toEqual(['Lote 3', 'Lote 2', 'Lote 1'])
+  expect(within(linhas[1]).queryByRole('button', { name: 'Retirar' })).not.toBeInTheDocument()
+  await userEvent.click(within(linhas[0]).getByRole('button', { name: 'Retirar' }))
+  let form = screen.getByRole('form', { name: 'Retirar lote vencido' })
+  expect(form).toHaveTextContent('Lote 3 · venceu em 27/11/2026 · saldo 1 un')
+  await userEvent.click(within(form).getByRole('button', { name: 'Confirmar retirada' }))
+  expect(await screen.findByText('TESTE Coca: 1 un retiradas por vencimento (Lote 3).')).toBeInTheDocument()
+  expect(chamadas.find((c) => c.caminho === '/central/lotes/l1/retirar').corpo).toEqual({ quantidade: 1 })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  await userEvent.click(within(screen.getAllByRole('row')[1]).getByRole('button', { name: 'Transferir' }))
+  form = screen.getByRole('form', { name: 'Transferir lote vencido' })
+  await userEvent.click(within(form).getByRole('button', { name: 'Confirmar transferência' }))
+  expect(chamadas.some((c) => c.caminho === '/central/lotes/l1/transferir')).toBe(false)
+  await userEvent.selectOptions(within(form).getByLabelText('Mercadinho'), 'M1')
+  await userEvent.click(within(form).getByRole('button', { name: 'Confirmar transferência' }))
+  expect(await screen.findByText('TESTE Coca: 1 un do Lote 3 transferidas para Mercadinho P.')).toBeInTheDocument()
+  expect(chamadas.find((c) => c.caminho === '/central/lotes/l1/transferir').corpo).toEqual({ mercadinho_id: 'M1', quantidade: 1 })
 })

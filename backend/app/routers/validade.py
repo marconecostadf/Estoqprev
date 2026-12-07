@@ -144,7 +144,9 @@ async def transferir(dados: Transferencia, usuario: dict = Depends(pode)):
         produto = {"codigo": lote["produto_codigo"], "nome": lote.get("produto_nome")}
         validade, sit = lote.get("validade"), situacao_validade(lote.get("validade"), prazo)[0]
         custo = lote["custo_unitario"]
-    if sit == "vencido" and d.tipo == "mercadinho":
+    # 07/12/2026: lote VENCIDO do estoque central pode ser transferido para mercadinho (decisão do Marcone);
+    # do mercadinho, o vencido continua só podendo voltar para o central
+    if sit == "vencido" and d.tipo == "mercadinho" and o.tipo == "mercadinho":
         raise HTTPException(422, "Produto vencido não vai para mercadinho: só pode voltar para o estoque central.")
     if not custo:
         raise HTTPException(422, "Sem preço na tabela do mercadinho para calcular o custo: informe o custo por unidade.")
