@@ -48,6 +48,40 @@ function JanelaPesquisa({ itens, escolher, rotulo }) {
   )
 }
 
+// Prazo de transferência próprio do produto: quantos dias antes de vencer ele entra no alerta (vazio = prazo geral).
+function PrazoTransferencia({ p, prazoGeral, salvo, setErro }) {
+  const [editando, setEditando] = useState(false)
+  const [dias, setDias] = useState(p.prazo_transferencia_dias ?? '')
+  async function salvar(e) {
+    e.preventDefault()
+    try {
+      await api(`/central/produtos/${encodeURIComponent(p.produto_codigo)}/prazo-transferencia`, { metodo: 'PUT',
+        corpo: { dias: dias === '' ? null : parseInt(dias, 10) } })
+      setEditando(false)
+      salvo(dias === '' ? `${p.produto_nome}: prazo de transferência volta ao geral (${prazoGeral} dias).`
+        : `${p.produto_nome}: prazo de transferência de ${dias} dias.`)
+    } catch (err) { setErro(err.message) }
+  }
+  if (!editando) {
+    return (
+      <p className="sutil prazo-transferencia" data-testid="prazo-transferencia">
+        Prazo de transferência: <strong>{p.prazo_transferencia_dias != null ? `${p.prazo_transferencia_dias} dias (deste produto)` : `${prazoGeral} dias (geral)`}</strong>{' '}
+        <button type="button" className="link" onClick={() => { setDias(p.prazo_transferencia_dias ?? ''); setEditando(true) }}>alterar</button>
+      </p>
+    )
+  }
+  return (
+    <form className="acoes" onSubmit={salvar} aria-label={`Prazo de transferência de ${p.produto_nome}`}>
+      <label htmlFor={`prazo-${p.produto_codigo}`}>Prazo de transferência (dias antes de vencer)</label>
+      <input id={`prazo-${p.produto_codigo}`} type="text" inputMode="numeric" placeholder={`geral: ${prazoGeral}`} style={{ maxWidth: '7rem' }}
+        value={dias} onChange={(e) => setDias(e.target.value.replace(/\D/g, '').slice(0, 3))} />
+      <button type="submit">Salvar</button>
+      <button type="button" className="secundario" onClick={() => setEditando(false)}>Cancelar</button>
+      <span className="sutil">Vazio usa o prazo geral dos Parâmetros.</span>
+    </form>
+  )
+}
+
 function Saldo({ aviso, alertaInicial }) {
   const [dados, setDados] = useState(null)
   const [busca, setBusca] = useState('')
@@ -139,6 +173,10 @@ function Saldo({ aviso, alertaInicial }) {
                 {p.situacao !== 'ok' && p.situacao !== 'sem_validade' && <> <span className={`etiqueta ${SITUACAO[p.situacao].classe}`}>{SITUACAO[p.situacao].rotulo}</span></>}
               </span>
             </button>
+            {aberto[p.produto_codigo] && (
+              <PrazoTransferencia key={p.prazo_transferencia_dias ?? 'geral'} p={p} prazoGeral={dados.prazo_alerta_dias} setErro={setErro}
+                salvo={(m) => { aviso(m); carregar() }} />
+            )}
             {aberto[p.produto_codigo] && p.lotes.length === 0 && (
               <p className="sutil">Sem saldo no estoque central. Para dar entrada, use a aba Nova entrada.</p>
             )}

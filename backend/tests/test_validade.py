@@ -115,3 +115,27 @@ async def test_sem_preco_pede_custo_e_historico(client, admin, base, db):
 async def test_permissao(client, criar_funcionario):
     _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.get("/api/validade", headers=h)).status_code == 403
+
+
+async def test_prazo_de_transferencia_proprio_do_produto(client, admin, base, db, criar_funcionario):
+    # prazo geral 30 dias: v3 (300 dias) está no prazo; com 365 dias para a Coca ela entra no alerta
+    r = await client.put("/api/central/produtos/1001/prazo-transferencia", headers=admin, json={"dias": 365})
+    assert r.status_code == 200 and r.json()["prazo_transferencia_dias"] == 365
+    assert (await db.produtos.find_one({"codigo": "1001"}))["prazo_transferencia_dias"] == 365
+    ids = {i["id"] for i in (await client.get("/api/validade", headers=admin)).json()["itens"]}
+    assert ids == {"v1", "v2", "v3", "lote-1001"}
+    saldo = (await client.get("/api/central/saldo", headers=admin)).json()["produtos"][0]
+    assert saldo["prazo_transferencia_dias"] == 365
+    # 3 dias: v1 (7 dias) e o central (5 dias) saem do alerta
+    await client.put("/api/central/produtos/1001/prazo-transferencia", headers=admin, json={"dias": 3})
+    ids = {i["id"] for i in (await client.get("/api/validade", headers=admin)).json()["itens"]}
+    assert ids == {"v2"}
+    # vazio volta ao prazo geral
+    await client.put("/api/central/produtos/1001/prazo-transferencia", headers=admin, json={"dias": None})
+    assert "prazo_transferencia_dias" not in await db.produtos.find_one({"codigo": "1001"})
+    ids = {i["id"] for i in (await client.get("/api/validade", headers=admin)).json()["itens"]}
+    assert ids == {"v1", "v2", "lote-1001"}
+    assert (await client.put("/api/central/produtos/nao-existe/prazo-transferencia", headers=admin, json={"dias": 5})).status_code == 404
+    assert (await client.put("/api/central/produtos/1001/prazo-transferencia", headers=admin, json={"dias": -1})).status_code == 422
+    _, sem = await criar_funcionario("operador_mercadinho", login="sem.central")
+    assert (await client.put("/api/central/produtos/1001/prazo-transferencia", headers=sem, json={"dias": 5})).status_code == 403

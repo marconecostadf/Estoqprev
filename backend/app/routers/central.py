@@ -101,6 +101,17 @@ async def _produto(codigo: str) -> dict:
     return p
 
 
+async def prazos_transferencia(db) -> dict[str, int]:
+    """Prazo de transferência próprio de cada produto (dias antes de vencer para entrar no alerta), pedido de
+    07/12/2026. Produto sem prazo próprio usa o prazo geral dos Parâmetros."""
+    return {p["codigo"]: p["prazo_transferencia_dias"] async for p in db.produtos.find(
+        {"prazo_transferencia_dias": {"$type": "number"}}, {"codigo": 1, "prazo_transferencia_dias": 1})}
+
+
+class PrazoTransferencia(BaseModel):
+    dias: int | None = Field(default=None, ge=0, le=365)  # vazio = usa o prazo geral dos Parâmetros
+
+
 async def _lote_para_somar(produto_codigo: str) -> dict | None:
     """Regra de junção de lotes: um lote só por produto (o lote com saldo)."""
     return await get_db().lotes_central.find_one({"produto_codigo": produto_codigo, "quantidade": {"$gt": 0}})
@@ -245,6 +256,7 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool =
 
     todos=true: mostra também os produtos cadastrados no estoque central que estão sem saldo (pedido 05/12/2026)."""
     prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
+    prazos = await prazos_transferencia(get_db())
     filtro: dict = {"quantidade": {"$gt": 0}}
     if busca:
         termo = re.escape(busca.strip())
@@ -252,7 +264,7 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool =
     produtos: dict[str, dict] = {}
     ordem = {"vencido": 0, "alerta": 1, "ok": 2, "sem_validade": 3, "sem_saldo": 4}
     async for l in get_db().lotes_central.find(filtro).sort([("validade", 1)]):
-        sit, dias = situacao_validade(l.get("validade"), prazo)
+        sit, dias = situacao_validade(l.get("validade"), prazos.get(l["produto_codigo"], prazo))
         p = produtos.setdefault(l["produto_codigo"], {
             "produto_codigo": l["produto_codigo"], "produto_nome": l.get("produto_nome"),
             "quantidade": 0, "valor_total": 0.0, "situacao": "sem_validade", "lotes": []})
@@ -276,6 +288,8 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool =
                     "produto_codigo": c["produto_codigo"], "produto_nome": c.get("nome"), "quantidade": 0,
                     "valor_total": 0.0, "situacao": "sem_saldo", "lotes": []}
     lista = sorted(produtos.values(), key=lambda p: (ordem[p["situacao"]], p["produto_nome"] or ""))
+    for p in lista:
+        p["prazo_transferencia_dias"] = prazos.get(p["produto_codigo"])
     for p in lista:  # lotes: vencem primeiro no topo, sem validade por último
         p["lotes"].sort(key=lambda l: (l["validade"] is None, l["validade"] or ""))
     if so_alerta:
@@ -283,6 +297,23 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool =
     return {"prazo_alerta_dias": prazo, "produtos": lista,
             "total_unidades": sum(p["quantidade"] for p in lista),
             "valor_total": round(sum(p["valor_total"] for p in lista), 2)}
+
+
+@router.put("/produtos/{codigo}/prazo-transferencia")
+async def alterar_prazo_transferencia(codigo: str, dados: PrazoTransferencia, usuario: dict = Depends(pode)):
+    """Prazo de transferência próprio do produto (vazio volta a usar o prazo geral dos Parâmetros)."""
+    db = get_db()
+    prod = await db.produtos.find_one({"codigo": codigo})
+    if not prod:
+        raise HTTPException(404, "Produto não encontrado no cadastro geral.")
+    if dados.dias is None:
+        await db.produtos.update_one({"_id": prod["_id"]}, {"$unset": {"prazo_transferencia_dias": ""}})
+    else:
+        await db.produtos.update_one({"_id": prod["_id"]}, {"$set": {"prazo_transferencia_dias": dados.dias}})
+    await registrar("produto_prazo_transferencia", usuario, "produto", codigo,
+                    {"antes": prod.get("prazo_transferencia_dias"), "depois": dados.dias})
+    return {"produto_codigo": codigo, "prazo_transferencia_dias": dados.dias,
+            "prazo_geral_dias": (await ler_parametros())["prazo_alerta_validade_dias"]}
 
 
 @router.get("/historico")

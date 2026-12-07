@@ -265,3 +265,27 @@ test('busca do saldo: campo largo e X apaga o que foi digitado', async () => {
   expect(screen.queryByRole('button', { name: 'Limpar busca' })).not.toBeInTheDocument()
   expect(screen.queryByRole('listbox', { name: 'Produtos encontrados' })).not.toBeInTheDocument()
 })
+
+test('prazo de transferência próprio do produto: mostra o geral, altera e volta ao geral', async () => {
+  let prazo = null
+  const chamadas = backend({
+    'GET /central/saldo': () => [200, { ...SALDO, produtos: [{ ...SALDO.produtos[0], prazo_transferencia_dias: prazo }] }],
+    'PUT /central/produtos/1001/prazo-transferencia': (c) => { prazo = c.dias; return [200, {}] },
+  })
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  expect(screen.getByTestId('prazo-transferencia')).toHaveTextContent(`Prazo de transferência: ${SALDO.prazo_alerta_dias} dias (geral)`)
+  await userEvent.click(screen.getByRole('button', { name: 'alterar' }))
+  const campo = screen.getByLabelText('Prazo de transferência (dias antes de vencer)')
+  expect(campo).toHaveAttribute('inputmode', 'numeric')
+  await userEvent.type(campo, '45')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+  expect(await screen.findByText('TESTE Coca: prazo de transferência de 45 dias.')).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ dias: 45 })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  expect(await screen.findByText('45 dias (deste produto)')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'alterar' }))
+  await userEvent.clear(screen.getByLabelText('Prazo de transferência (dias antes de vencer)'))
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo).toEqual({ dias: null })
+})

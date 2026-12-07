@@ -23,7 +23,7 @@ from ..db import get_db, marca_teste
 from ..validades_mercadinho import baixar_quantidade, registro_por_id, registros_validade
 from ..security import exige
 from ..util import saida
-from .central import entrar_no_central, sair_do_central, situacao_validade
+from .central import entrar_no_central, prazos_transferencia, sair_do_central, situacao_validade
 from .parametros import ler_parametros
 
 router = APIRouter(prefix="/validade", tags=["validade"])
@@ -61,6 +61,7 @@ async def listar(situacao: Literal["atencao", "vencido", "alerta", "todos"] = "a
     db = get_db()
     params = await ler_parametros()
     prazo, pct = params["prazo_alerta_validade_dias"], params["percentual_custo"]
+    prazos = await prazos_transferencia(db)  # prazo próprio do produto (07/12/2026); sem ele, o geral
     aceita = {"atencao": {"vencido", "alerta"}, "vencido": {"vencido"}, "alerta": {"alerta"},
               "todos": {"vencido", "alerta", "ok"}}[situacao]
     mercs = {m["_id"]: m async for m in db.mercadinhos.find({"ativo": True})}
@@ -73,7 +74,7 @@ async def listar(situacao: Literal["atencao", "vencido", "alerta", "todos"] = "a
         async for v in registros_validade(mercadinho_id or list(mercs), so_com_quantidade=True):
             if v["mercadinho_id"] not in mercs:
                 continue
-            sit, dias = situacao_validade(v.get("validade"), prazo)
+            sit, dias = situacao_validade(v.get("validade"), prazos.get(v["produto_codigo"], prazo))
             if sit not in aceita:
                 continue
             custo = await _custo(v["mercadinho_id"], v["produto_codigo"], pct)
@@ -89,7 +90,7 @@ async def listar(situacao: Literal["atencao", "vencido", "alerta", "todos"] = "a
             })
     if local in ("todos", "central") and not mercadinho_id:
         async for l in db.lotes_central.find({"quantidade": {"$gt": 0}}):
-            sit, dias = situacao_validade(l.get("validade"), prazo)
+            sit, dias = situacao_validade(l.get("validade"), prazos.get(l["produto_codigo"], prazo))
             if sit not in aceita:
                 continue
             candidatos = sorted(pedidos.get(l["produto_codigo"], []))
