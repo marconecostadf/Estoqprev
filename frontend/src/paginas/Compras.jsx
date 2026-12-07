@@ -137,7 +137,7 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem, mercadinho
         {item.destino === 'central'
           ? <span className="etiqueta destaque">Direto para o estoque central</span>
           : destinosVisiveis.map((d) => (
-            <span key={d.mercadinho_id} className={`etiqueta ${d.mercadinho_id === mercadinho ? 'destaque' : 'cinza'}`}>{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}{d.quebra ? ` (${d.quebra} de quebra)` : ''}</span>
+            <span key={d.mercadinho_id} className={`etiqueta ${d.mercadinho_id === mercadinho ? 'destaque' : 'cinza'}`}>{d.mercadinho_nome}{d.prioritario ? ' ★' : ''}: {d.quantidade}{d.quebra ? ` (${d.quebra} de quebra${d.quebra_ocorrencia ? `, ${d.quebra_ocorrencia} das ocorrências` : ''})` : ''}</span>
           ))}
       </div>
       <div className="estado">

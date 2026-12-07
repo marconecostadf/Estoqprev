@@ -80,3 +80,49 @@ async def test_aviso_de_produto_acabando_com_80_por_cento(client, admin, cenario
     await levantamento(db, "P", agora, {"1001": 8, "2002": 7})
     cards = (await client.get("/api/dashboard", headers=admin)).json()
     assert [(a["produto_codigo"], a["comprado"], a["quebras"], a["percentual"]) for a in cards["produtos_acabando"]] == [("1001", 10, 8, 80)]
+
+
+async def ocorrencia(db, merc, data_hora, itens, criado_em=None, situacao_orc="pendente", oid=None):
+    oid = oid or f"oc-{merc}-{data_hora.isoformat()}"
+    await db.ocorrencias.insert_one({"_id": oid, "mercadinho_id": merc, "data_hora": data_hora, "situacao": "concluida",
+                                     "criado_em": criado_em or datetime.now(timezone.utc), "is_test": True})
+    await db.orcamentos.insert_one({"_id": f"orc-{oid}", "ocorrencia_id": oid, "mercadinho_id": merc, "situacao": situacao_orc,
+                                    "itens": [{"produto_codigo": c, "quantidade": q, "tipo": t} for c, q, t in itens],
+                                    "is_test": True})
+    return oid
+
+
+async def test_ocorrencias_depois_do_ultimo_levantamento_entram_na_lista(client, admin, cenario, db):  # noqa: F811
+    estoque, _ = cenario
+    await estoque("P", minimo=10, local=5)   # planograma pede 5
+    agora = datetime.now(timezone.utc)
+    # sem levantamento concluído no mercadinho: ocorrência não conta (não há marco)
+    await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 2, "levou")], oid="oc-sem-marco")
+    assert (await gerar(client, admin))["itens_compra"][0]["quantidade"] == 5
+    # último levantamento 06/12 18:30 (aqui: 3 h atrás); o mais antigo não é o marco
+    await levantamento(db, "P", agora - timedelta(days=5), {}, aid="lev-velho")
+    await levantamento(db, "P", agora - timedelta(hours=3), {}, aid="lev-ultimo")
+    await db.ocorrencias.delete_many({})
+    await db.orcamentos.delete_many({})
+    # depois do levantamento: 2 levadas sem pagar + 1 paga no caixa (não conta) -> entram 2
+    await ocorrencia(db, "P", agora - timedelta(hours=2), [("1001", 2, "levou"), ("1001", 1, "pago")])
+    # antes do levantamento: já contada no levantamento, não entra
+    await ocorrencia(db, "P", agora - timedelta(hours=4), [("1001", 5, "levou")])
+    # orçamento cancelado não conta; outro mercadinho não soma no P
+    await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 7, "levou")], situacao_orc="cancelado")
+    await ocorrencia(db, "A", agora - timedelta(hours=1), [("1001", 9, "levou")])
+    res = await gerar(client, admin)
+    d = next(x for x in res["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
+    assert (d["quantidade"], d["quebra"], d["quebra_ocorrencia"]) == (7, 2, 2)
+    assert res["geracao"]["resumo"]["unidades_quebra_ocorrencia"] == 2
+    # compra do P finalizada: as ocorrências registradas antes dela já foram para aquela lista
+    r = await client.post("/api/compras/finalizar", headers=admin, json={"mercadinho_id": "P"})
+    assert r.status_code == 201, r.text
+    res = await gerar(client, admin)
+    d = next(x for x in res["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
+    assert (d["quantidade"], d["quebra_ocorrencia"]) == (5, 0)
+    # registrada depois da finalização (mesmo com data anterior, achada nas câmeras depois): entra
+    await ocorrencia(db, "P", agora - timedelta(minutes=90), [("1001", 1, "levou")],
+                     criado_em=datetime.now(timezone.utc) + timedelta(seconds=1))
+    d = next(x for x in (await gerar(client, admin))["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
+    assert (d["quantidade"], d["quebra_ocorrencia"]) == (6, 1)
