@@ -16,6 +16,7 @@ import ListaCompra from './paginas/ListaCompra'
 import Compras from './paginas/Compras'
 import Separacao from './paginas/Separacao'
 import Recebimento from './paginas/Recebimento'
+import RecebimentoCentral from './paginas/RecebimentoCentral'
 import AprovacaoAcesso from './paginas/AprovacaoAcesso'
 import ValidadeTransferencias from './paginas/ValidadeTransferencias'
 import LevantamentoQuebras from './paginas/LevantamentoQuebras'
@@ -46,6 +47,7 @@ export default function App() {
         <Route path="/compras" element={<Protegida permissao="compras"><Compras /></Protegida>} />
         <Route path="/separacao" element={<Protegida permissao="separacao"><Separacao /></Protegida>} />
         <Route path="/recebimento" element={<Protegida permissao="recebimento"><Recebimento /></Protegida>} />
+        <Route path="/recebimento-central" element={<Protegida permissao="recebimento_central"><RecebimentoCentral /></Protegida>} />
         <Route path="/validade" element={<Protegida permissao="validade"><ValidadeTransferencias /></Protegida>} />
         <Route path="/levantamento-quebras" element={<Protegida permissao="acerto_estoque"><LevantamentoQuebras /></Protegida>} />
         <Route path="/acerto-estoque" element={<Navigate to="/levantamento-quebras" replace />} />

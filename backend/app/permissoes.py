@@ -18,6 +18,7 @@ PERMISSOES: dict[str, str] = {
     "compras": "Comprar no mercado (lista compartilhada)",
     "separacao": "Separação e envio do estoque central",
     "recebimento": "Recebimento no mercadinho",
+    "recebimento_central": "Recebimento estoque central (conferir compras e digitar a validade)",
     "validade": "Validade e transferências",
     "acerto_estoque": "Levantamento de quebras (estoque central)",
     "critica_perdas": "Crítica de quebra e divergência",
