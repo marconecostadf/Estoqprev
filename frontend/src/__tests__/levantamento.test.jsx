@@ -184,3 +184,31 @@ test('quebra maior que o estoque é barrada e Desfazer volta para Todos os produ
   await userEvent.click(screen.getByRole('button', { name: 'Voltar' }))
   expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ itens: [{ produto_codigo: '2001', diferenca: 0 }] })
 })
+
+test('marcou errado: trocar o número corrige a quebra na hora e o outro sinal inverte', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /acertos': () => [200, locais({ central: LEV })],
+    'GET /acertos/a1': () => [200, ESTADO],
+    'PUT /acertos/a1/itens': () => [200, ESTADO],
+  })
+  renderizar('/levantamento-quebras', { logadoComo: U })
+  await escolher('Estoque central')
+  await userEvent.click(await screen.findByRole('button', { name: 'Continuar' }))
+  const campo = await screen.findByLabelText('Quantidade da quebra de TESTE Coca')
+  await userEvent.type(campo, '3')
+  await userEvent.click(screen.getByRole('button', { name: 'Menos TESTE Coca' }))
+  expect(screen.getByRole('tab', { name: 'Menor (1)' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('tab', { name: 'Menor (1)' }))
+  // digitou 3 mas era 2: troca o número sem Desfazer
+  const c2 = screen.getByLabelText('Quantidade da quebra de TESTE Coca')
+  await userEvent.clear(c2)
+  await userEvent.type(c2, '2')
+  expect(screen.getByText(/-2 · contado 18/)).toBeInTheDocument()
+  // tocou − sem querer, era +: toca + e vai para Maior
+  await userEvent.click(screen.getByRole('button', { name: 'Mais TESTE Coca' }))
+  expect(screen.getByRole('tab', { name: 'Maior (1)' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'Menor (0)' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Voltar' }))
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ itens: [{ produto_codigo: '1001', diferenca: 2 }] })
+})
