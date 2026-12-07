@@ -27,6 +27,7 @@ import Ocorrencias from './paginas/Ocorrencias'
 import Sindicos from './paginas/Sindicos'
 import BasePerdas from './paginas/BasePerdas'
 import OrdemMenu from './paginas/OrdemMenu'
+import DesempenhoPesquisa from './paginas/DesempenhoPesquisa'
 
 export default function App() {
   const { usuario, carregando } = useAuth()
@@ -53,6 +54,7 @@ export default function App() {
         <Route path="/acerto-estoque" element={<Navigate to="/levantamento-quebras" replace />} />
         <Route path="/critica-perdas" element={<Protegida permissao="critica_perdas"><CriticaPerdas /></Protegida>} />
         <Route path="/ocorrencias" element={<Protegida permissao="ocorrencias"><Ocorrencias /></Protegida>} />
+        <Route path="/desempenho-pesquisa" element={<Protegida permissao="administrador"><DesempenhoPesquisa /></Protegida>} />
         <Route path="/base-perdas" element={<Protegida permissao="base_perdas"><BasePerdas /></Protegida>} />
         <Route path="/sindicos" element={<Protegida permissao="sindicos"><Sindicos /></Protegida>} />
         <Route path="/pessoas" element={<Protegida permissao={['pessoas', 'cobranca', 'ocorrencias']}><Pessoas /></Protegida>} />
