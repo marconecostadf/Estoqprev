@@ -3,8 +3,10 @@
 Regras combinadas com o Marcone (29/11/2026):
 - custo de compra é obrigatório na entrada (o app sugere: custo do cadastro ou percentual sobre a venda);
 - ajuste manual pode aumentar ou diminuir um lote, nunca deixando o lote negativo;
-- um lote só por produto: toda entrada soma no lote do produto, que fica com a validade mais antiga
-  e o custo médio ponderado (resposta do Marcone ao cartão, 29/11);
+- 07/12/2026: um lote por VALIDADE (automático). Entrada com a mesma validade de um lote do produto soma nele
+  (custo médio só dentro do lote); validade diferente (ou sem validade) cria um lote novo, numerado (Lote 1, 2…).
+  O saldo do produto é a soma dos lotes; a baixa sai primeiro do lote que vence antes (sair_por_validade).
+  (Antes: um lote só por produto, com a validade mais antiga e custo médio, resposta ao cartão de 29/11.)
 - verificação de validade: aviso de vencidos/vencendo; depois de conferir que não sobrou produto vencido,
   a validade do lote pode ser alterada (com motivo, fica no histórico);
 - validade é opcional (há produtos sem validade); quantidades em unidades inteiras.
@@ -43,6 +45,7 @@ TIPOS = {
     "conferencia_saida": "Conferência: falta",
     "acerto_entrada": "Levantamento: para mais",
     "acerto_saida": "Levantamento: para menos",
+    "retirada_vencido": "Retirado (vencido)",
 }
 
 
@@ -112,9 +115,23 @@ class PrazoTransferencia(BaseModel):
     dias: int | None = Field(default=None, ge=0, le=365)  # vazio = usa o prazo geral dos Parâmetros
 
 
-async def _lote_para_somar(produto_codigo: str) -> dict | None:
-    """Regra de junção de lotes: um lote só por produto (o lote com saldo)."""
-    return await get_db().lotes_central.find_one({"produto_codigo": produto_codigo, "quantidade": {"$gt": 0}})
+async def _lote_para_somar(produto_codigo: str, validade: str | None) -> dict | None:
+    """Regra de junção de lotes (07/12/2026): soma no lote do produto com a MESMA validade (com saldo primeiro)."""
+    return await get_db().lotes_central.find_one({"produto_codigo": produto_codigo, "validade": validade},
+                                                 sort=[("quantidade", -1)])
+
+
+async def _proximo_numero(produto_codigo: str) -> int:
+    """Número do lote novo do produto: o maior número já usado + 1 (lote antigo sem número conta como 1)."""
+    maior = 0
+    async for l in get_db().lotes_central.find({"produto_codigo": produto_codigo}, {"numero": 1}):
+        maior = max(maior, l.get("numero") or 1)
+    return maior + 1
+
+
+def ordem_fefo(lote: dict) -> tuple:
+    """Ordem de saída: vence primeiro sai primeiro; sem validade por último; empate pelo número do lote."""
+    return (lote.get("validade") is None, lote.get("validade") or "", lote.get("numero") or 1)
 
 
 async def _movimentar(usuario: dict, tipo: str, produto: dict, lote: dict, quantidade: int, custo: float,
@@ -148,7 +165,8 @@ async def buscar_produtos(busca: str = Query(min_length=1), _: dict = Depends(po
 async def entrar_no_central(usuario: dict, produto: dict, quantidade: int, validade: str | None, custo: float,
                             motivo: str, tipo: str = "entrada_manual", origem: str = "Lançamento manual",
                             extra: dict | None = None) -> tuple[dict, dict, bool]:
-    """Entrada no estoque central (um lote por produto: soma, validade mais antiga, custo médio).
+    """Entrada no estoque central (um lote por validade: soma no lote da mesma validade com custo médio,
+    ou cria um lote novo numerado).
 
     Usada pelo lançamento manual e pelas compras (excedente ou compra direta para o central).
     Devolve (lote, movimentação, somou_em_lote_existente).
@@ -156,13 +174,12 @@ async def entrar_no_central(usuario: dict, produto: dict, quantidade: int, valid
     db = get_db()
     agora = datetime.now(timezone.utc)
     recebida = {"validade": validade, "quantidade": quantidade, "data": agora}
-    lote = await _lote_para_somar(produto["codigo"])
+    lote = await _lote_para_somar(produto["codigo"], validade)
     if lote:
         novo_custo = custo_medio(lote["quantidade"], lote["custo_unitario"], quantidade, custo)
-        nova_validade = validade_mais_antiga(lote.get("validade"), validade)
         r = await db.lotes_central.update_one({"_id": lote["_id"], "quantidade": lote["quantidade"]}, {
             "$inc": {"quantidade": quantidade},
-            "$set": {"custo_unitario": novo_custo, "validade": nova_validade, "atualizado_em": agora},
+            "$set": {"custo_unitario": novo_custo, "numero": lote.get("numero") or 1, "atualizado_em": agora},
             "$push": {"validades_recebidas": recebida}})
         if r.modified_count == 0:
             raise HTTPException(409, "O saldo do produto mudou ao mesmo tempo. Tente de novo.")
@@ -170,6 +187,7 @@ async def entrar_no_central(usuario: dict, produto: dict, quantidade: int, valid
     else:
         lote = marca_teste({
             "_id": str(uuid.uuid4()), "produto_codigo": produto["codigo"], "produto_nome": produto["nome"],
+            "numero": await _proximo_numero(produto["codigo"]),
             "validade": validade, "quantidade": quantidade, "custo_unitario": round(custo, 4),
             "validades_recebidas": [recebida], "criado_em": agora, "atualizado_em": agora,
         })
@@ -213,6 +231,26 @@ async def sair_do_central(usuario: dict, lote_id: str, quantidade: int, tipo: st
         await db.movimentacoes_central.update_one({"_id": mov["_id"]}, {"$set": extra})
         mov.update(extra)
     return await db.lotes_central.find_one({"_id": lote_id}), mov
+
+
+async def sair_por_validade(usuario: dict, produto_codigo: str, quantidade: int, tipo: str, motivo: str, destino: str,
+                            extra: dict | None = None, incluir_vencidos: bool = True) -> int:
+    """Baixa do produto começando pelo lote que vence primeiro (vencidos primeiro), passando para o próximo
+    quando um lote não basta. Devolve quanto foi baixado (nunca deixa saldo negativo)."""
+    db = get_db()
+    lotes = sorted([l async for l in db.lotes_central.find({"produto_codigo": produto_codigo, "quantidade": {"$gt": 0}})],
+                   key=ordem_fefo)
+    if not incluir_vencidos:
+        lotes = [l for l in lotes if situacao_validade(l.get("validade"), 0)[0] != "vencido"]
+    falta, baixado = quantidade, 0
+    for l in lotes:
+        if falta <= 0:
+            break
+        q = min(falta, l["quantidade"])
+        await sair_do_central(usuario, l["_id"], q, tipo, motivo, destino, extra)
+        falta -= q
+        baixado += q
+    return baixado
 
 
 @router.post("/ajustes", status_code=201)
@@ -272,7 +310,7 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool =
         p["valor_total"] = round(p["valor_total"] + valor(l["quantidade"], l["custo_unitario"]), 2)
         posteriores = sorted({v["validade"] for v in l.get("validades_recebidas", [])
                               if v.get("validade") and (not l.get("validade") or v["validade"] > l["validade"])})
-        p["lotes"].append({"id": l["_id"], "validade": l.get("validade"), "quantidade": l["quantidade"],
+        p["lotes"].append({"id": l["_id"], "numero": l.get("numero") or 1, "validade": l.get("validade"), "quantidade": l["quantidade"],
                            "validades_posteriores": posteriores,
                            "custo_unitario": round(l["custo_unitario"], 2), "situacao": sit, "dias_para_vencer": dias,
                            "valor_total": valor(l["quantidade"], l["custo_unitario"])})
@@ -291,7 +329,7 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool =
     for p in lista:
         p["prazo_transferencia_dias"] = prazos.get(p["produto_codigo"])
     for p in lista:  # lotes: vencem primeiro no topo, sem validade por último
-        p["lotes"].sort(key=lambda l: (l["validade"] is None, l["validade"] or ""))
+        p["lotes"].sort(key=ordem_fefo)
     if so_alerta:
         lista = [p for p in lista if p["situacao"] in ("vencido", "alerta")]
     return {"prazo_alerta_dias": prazo, "produtos": lista,
@@ -365,6 +403,47 @@ async def alterar_validade(lote_id: str, dados: NovaValidade, usuario: dict = De
     await registrar("central_validade_alterada", usuario, "lote_central", lote_id,
                     {"produto": lote["produto_codigo"], "antes": lote.get("validade"), "depois": nova, "motivo": motivo})
     return {"lote": saida(await db.lotes_central.find_one({"_id": lote_id}))}
+
+
+class Retirada(BaseModel):
+    quantidade: int | None = Field(default=None, gt=0)  # vazio = o lote todo
+    motivo: str | None = None
+
+
+class TransferenciaLote(BaseModel):
+    mercadinho_id: str
+    quantidade: int = Field(gt=0)
+    motivo: str | None = Field(default=None, max_length=200)
+
+
+@router.get("/mercadinhos")
+async def mercadinhos_ativos(_: dict = Depends(pode)):
+    """Mercadinhos para o Transferir do lote."""
+    return [{"id": m["_id"], "nome": m["nome"]} async for m in get_db().mercadinhos.find({"ativo": True}).sort("nome", 1)]
+
+
+@router.post("/lotes/{lote_id}/retirar")
+async def retirar_lote(lote_id: str, dados: Retirada, usuario: dict = Depends(pode)):
+    """Retirar (lote vencido, 07/12/2026): baixa por vencimento, o produto sai do saldo do central."""
+    lote = await get_db().lotes_central.find_one({"_id": lote_id})
+    if not lote or lote["quantidade"] <= 0:
+        raise HTTPException(404, "Lote não encontrado ou sem saldo.")
+    q = dados.quantidade or lote["quantidade"]
+    motivo = _motivo(dados.motivo) or f"Retirado por vencimento (validade {_br(lote.get('validade'))})"
+    novo, mov = await sair_do_central(usuario, lote_id, q, "retirada_vencido", motivo, "Retirado (vencido)")
+    await registrar("central_lote_retirado", usuario, "lote_central", lote_id,
+                    {"produto": lote["produto_codigo"], "quantidade": q, "validade": lote.get("validade"), "motivo": motivo})
+    return {"lote": saida(novo), "movimentacao": saida(mov)}
+
+
+@router.post("/lotes/{lote_id}/transferir", status_code=201)
+async def transferir_lote(lote_id: str, dados: TransferenciaLote, usuario: dict = Depends(pode)):
+    """Transferir um lote (inclusive vencido) do central para um mercadinho; usa a mesma rotina da tela
+    Validade e transferências."""
+    from .validade import Lado, Transferencia, transferir  # import aqui: validade.py importa este módulo
+    return await transferir(Transferencia(origem=Lado(tipo="central", lote_id=lote_id),
+                                          destino=Lado(tipo="mercadinho", mercadinho_id=dados.mercadinho_id),
+                                          quantidade=dados.quantidade, motivo=dados.motivo), usuario)
 
 
 def _br(iso: str | None) -> str:

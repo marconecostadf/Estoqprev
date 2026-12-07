@@ -137,6 +137,7 @@ export default function Separacao() {
                   <strong>{s.quantidade} un</strong>
                 </div>
                 <Validade s={s} />
+                {s.lote_numero && <span className="sutil" data-testid="lote-sep">Lote {s.lote_numero}</span>}
                 {s.origem === 'compra' && <span className="etiqueta cinza">Compra no mercado</span>}
                 {quem(s) && <div className="sutil">{quem(s)}</div>}
                 {aba === 'enviada' && <div className="sutil">Valor {real(s.valor)}</div>}

@@ -36,7 +36,7 @@ from ..db import get_db, marca_teste
 from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
-from .central import LOCAL as LOCAL_CENTRAL, entrar_no_central, sair_do_central
+from .central import LOCAL as LOCAL_CENTRAL, entrar_no_central, ordem_fefo, sair_por_validade
 from .parametros import ler_parametros
 
 router = APIRouter(prefix="/acertos", tags=["acerto de estoque"])
@@ -375,15 +375,18 @@ async def fechar(aid: str, usuario: dict = Depends(pode)):
             aplicado = 0
             extra = {"acerto_id": aid, "acerto_item_id": i["_id"]}
             if dif < 0:
-                lote = await db.lotes_central.find_one({"produto_codigo": i["produto_codigo"], "quantidade": {"$gt": 0}})
-                if lote:
-                    aplicado = -min(-dif, lote["quantidade"])  # nunca deixa o saldo negativo
-                    await sair_do_central(usuario, lote["_id"], -aplicado, "acerto_saida", motivo, "Levantamento de quebras", extra)
-                    menos += -aplicado
+                # baixa pelo lote que vence primeiro, começando pelos vencidos (07/12/2026); nunca deixa negativo
+                baixado = await sair_por_validade(usuario, i["produto_codigo"], -dif, "acerto_saida", motivo,
+                                                  "Levantamento de quebras", extra)
+                if baixado:
+                    aplicado = -baixado
+                    menos += baixado
             elif dif > 0:
                 produto = await db.produtos.find_one({"codigo": i["produto_codigo"]}) or \
                     {"codigo": i["produto_codigo"], "nome": i["produto_nome"]}
-                lote = await db.lotes_central.find_one({"produto_codigo": i["produto_codigo"], "quantidade": {"$gt": 0}})
+                lotes = sorted([x async for x in db.lotes_central.find({"produto_codigo": i["produto_codigo"], "quantidade": {"$gt": 0}})],
+                               key=ordem_fefo)
+                lote = lotes[0] if lotes else None
                 await entrar_no_central(usuario, produto, dif, lote.get("validade") if lote else None,
                                         await _custo(i["produto_codigo"]), motivo,
                                         tipo="acerto_entrada", origem="Levantamento de quebras", extra=extra)

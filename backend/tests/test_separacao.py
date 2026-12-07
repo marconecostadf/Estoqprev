@@ -172,3 +172,24 @@ async def test_itens_trazem_a_categoria_do_cadastro(client, admin, cenario, db):
     await db.produtos.update_many({"codigo": "1001"}, {"$unset": {"categoria": ""}})
     r = await client.get("/api/separacao", headers=admin)
     assert all(i["categoria"] == "Sem categoria" for g in r.json()["mercadinhos"] for i in g["itens"])
+
+
+async def test_separa_primeiro_o_lote_que_vence_antes_e_completa_com_o_proximo(client, admin, cenario, db):  # noqa: F811
+    """07/12/2026: um lote por validade; a lista reserva pelo que vence primeiro e pula o vencido."""
+    estoque, central = cenario
+    await central(3, validade=dia(40), custo=8.0)  # lote-1001
+    await db.lotes_central.insert_many([
+        {"_id": "lote-b", "produto_codigo": "1001", "produto_nome": "TESTE Coca", "numero": 2, "validade": dia(10),
+         "quantidade": 4, "custo_unitario": 7.0, "is_test": True},
+        {"_id": "lote-v", "produto_codigo": "1001", "produto_nome": "TESTE Coca", "numero": 3, "validade": dia(-1),
+         "quantidade": 9, "custo_unitario": 6.0, "is_test": True}])
+    await estoque("P", minimo=6, local=0)
+    await gerar(client, admin)
+    itens = (await client.get("/api/separacao?situacao=reservada", headers=admin)).json()["mercadinhos"][0]["itens"]
+    assert sorted((i["lote_id"], i["quantidade"]) for i in itens) == [("lote-1001", 2), ("lote-b", 4)]
+    assert {i["lote_id"]: i["lote_numero"] for i in itens} == {"lote-1001": 1, "lote-b": 2}
+    r = await client.post("/api/separacao/separar", headers=admin, json={"ids": [i["id"] for i in itens]})
+    r = await client.post("/api/separacao/enviar", headers=admin, json={"ids": [i["id"] for i in itens]})
+    assert r.json()["erros"] == []
+    saldos = {l["_id"]: l["quantidade"] async for l in db.lotes_central.find({})}
+    assert saldos == {"lote-1001": 1, "lote-b": 0, "lote-v": 9}

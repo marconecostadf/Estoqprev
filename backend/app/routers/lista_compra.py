@@ -28,7 +28,7 @@ from ..niveis_central import necessidade_central
 from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
-from .central import prazos_transferencia, situacao_validade
+from .central import ordem_fefo, prazos_transferencia, situacao_validade
 from .parametros import ler_parametros
 
 router = APIRouter(prefix="/lista-compra", tags=["lista de compra"])
@@ -184,38 +184,49 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
             "enviado_apos_excel": enviado, "pendente": pend,
         })
 
-    # 3. Disponível no central (um lote por produto), descontando reservas ativas; vencido não sai.
+    # 3. Disponível no central, por lote (um lote por validade, 07/12/2026), descontando reservas ativas.
+    #    Sai primeiro o lote que vence antes; lote vencido não sai (fica retido).
     reservado: dict[str, int] = {}
     async for s in db.separacoes.find({"situacao": {"$in": list(RESERVA_ATIVA)}}):
         reservado[s["lote_id"]] = reservado.get(s["lote_id"], 0) + s["quantidade"]
-    lotes = {l["produto_codigo"]: l async for l in db.lotes_central.find(
-        {"produto_codigo": {"$in": list(necessidades)}, "quantidade": {"$gt": 0}})}
+    lotes: dict[str, list] = {}
+    async for l in db.lotes_central.find({"produto_codigo": {"$in": list(necessidades)}, "quantidade": {"$gt": 0}}):
+        lotes.setdefault(l["produto_codigo"], []).append(l)
 
     separacoes, itens, vencidos_retidos = [], [], []
     for codigo, lista in necessidades.items():
         # prioritário primeiro; depois maior necessidade; empate pelo nome
         lista.sort(key=lambda n: (not n["mercadinho"].get("prioritario"), -n["necessidade"], n["mercadinho"]["nome"]))
-        lote = lotes.get(codigo)
-        disponivel, sit, dias = 0, None, None
-        if lote:
+        disponiveis = []  # [lote, situação, dias, quanto ainda dá para reservar] na ordem de saída
+        for lote in sorted(lotes.get(codigo, []), key=ordem_fefo):
             sit, dias = situacao_validade(lote.get("validade"), params["prazo_alerta_validade_dias"])
             if sit == "vencido":
                 vencidos_retidos.append({"produto_codigo": codigo, "validade": lote.get("validade"),
                                          "quantidade": lote["quantidade"]})
             else:
-                disponivel = max(0, lote["quantidade"] - reservado.get(lote["_id"], 0))
+                livre = max(0, lote["quantidade"] - reservado.get(lote["_id"], 0))
+                if livre:
+                    disponiveis.append([lote, sit, dias, livre])
         destinos_compra = []
         for n in lista:
-            atende = min(n["necessidade"], disponivel)
-            disponivel -= atende
             e, m = n["estoque"], n["mercadinho"]
-            if atende > 0:
+            atende = 0
+            for d in disponiveis:
+                if atende >= n["necessidade"]:
+                    break
+                lote, sit, dias, livre = d
+                q = min(n["necessidade"] - atende, livre)
+                if q <= 0:
+                    continue
+                d[3] -= q
+                atende += q
                 separacoes.append(marca_teste({
                     "_id": str(uuid.uuid4()), "geracao_id": geracao_id, "situacao": "reservada",
                     "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "prioritario": bool(m.get("prioritario")),
                     "produto_codigo": codigo, "produto_nome": e.get("nome"), "codigo_barras": e.get("codigo_barras"),
-                    "lote_id": lote["_id"], "validade": lote.get("validade"), "situacao_validade": sit,
-                    "dias_para_vencer": dias, "quantidade": atende, "custo_unitario": lote["custo_unitario"],
+                    "lote_id": lote["_id"], "lote_numero": lote.get("numero") or 1, "validade": lote.get("validade"),
+                    "situacao_validade": sit, "dias_para_vencer": dias, "quantidade": q,
+                    "custo_unitario": lote["custo_unitario"],
                     "criado_em": agora, "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"],
                 }))
             falta = n["necessidade"] - atende

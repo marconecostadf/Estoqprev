@@ -36,12 +36,12 @@ async def dashboard(usuario: dict = Depends(usuario_atual)):
 
     if "estoque_central" in perms:
         cards["validade"] = await alertas_validade(usuario)
-        produtos, unidades, total = 0, 0, 0.0
+        codigos, unidades, total = set(), 0, 0.0
         async for l in db.lotes_central.find({"quantidade": {"$gt": 0}}):
-            produtos += 1
+            codigos.add(l["produto_codigo"])  # vários lotes (validades) contam um produto só
             unidades += l["quantidade"]
             total += valor(l["quantidade"], l["custo_unitario"])
-        cards["central"] = {"produtos": produtos, "unidades": unidades, "valor_total": round(total, 2)}
+        cards["central"] = {"produtos": len(codigos), "unidades": unidades, "valor_total": round(total, 2)}
         nec = await necessidade_central(db)
         ultimo = await db.avisos.find_one({"tipo": "abastecer_central"}, sort=[("criado_em", -1)])
         cards["abastecer_central"] = {"itens": nec, "unidades": sum(n["comprar"] for n in nec),
