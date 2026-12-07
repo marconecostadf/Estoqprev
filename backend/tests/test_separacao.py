@@ -162,3 +162,13 @@ async def test_recebido_desconta_pelo_conferido_na_proxima_lista(client, admin, 
     res = await gerar(client, admin)
     comprar_p = sum(d["quantidade"] for i in res["itens_compra"] for d in i["destinos"] if d["mercadinho_id"] == "P")
     assert comprar_p == 3  # precisava de 8, chegaram 5
+
+
+async def test_itens_trazem_a_categoria_do_cadastro(client, admin, cenario, db):  # noqa: F811
+    await db.produtos.update_many({"codigo": "1001"}, {"$set": {"categoria": "bebidas"}})
+    await db.produtos.insert_one({"_id": "p-teste-cat", "codigo": "9999", "nome": "TESTE Outro", "categoria": "Bebidas", "is_test": True})
+    seps = await preparar(client, admin, cenario)
+    assert seps["P"]["categoria"] == "Bebidas"  # mesma categoria escrita de outro jeito vira uma só
+    await db.produtos.update_many({"codigo": "1001"}, {"$unset": {"categoria": ""}})
+    r = await client.get("/api/separacao", headers=admin)
+    assert all(i["categoria"] == "Sem categoria" for g in r.json()["mercadinhos"] for i in g["itens"])

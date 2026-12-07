@@ -512,3 +512,7 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 /* Estoque central, aba Saldo: busca larga */
 .busca-saldo { flex: 1 1 420px; max-width: 640px; min-width: 0; }
 .janela.janela-ajuste label { display: block; margin-top: .5rem; }
+/* Separação e envio: caixinhas de categoria (Todas + uma por categoria) */
+.filtro-categorias { display: flex; flex-wrap: wrap; gap: .4rem 1rem; border: 1px solid #ddd; border-radius: 8px; padding: .5rem .75rem; margin: .5rem 0; }
+.filtro-categorias legend { font-weight: 600; padding: 0 .3rem; }
+.filtro-categorias .caixa input { width: auto; }

@@ -115,6 +115,7 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem }) {
         <strong>{item.produto_nome}</strong>
         <strong className="qtd" data-testid="qtd-item">{doFiltro ? doFiltro.quantidade : item.quantidade} un</strong>
       </div>
+      {item.codigo_barras && <div className="sutil cod-barras" data-testid="cod-barras">Cód. barras {item.codigo_barras}</div>}
       <div className="categoria-item"><span className="etiqueta categoria" data-testid="categoria-item">{categoriaDoItem || SEM_CATEGORIA}</span></div>
       <div className="precos-item">
         <span className="preco-compra" data-testid="preco-compra">Compra prevista {real(item.preco_compra)}</span>

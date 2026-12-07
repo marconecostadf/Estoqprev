@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import AlertaValidade from '../componentes/AlertaValidade'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
+import CampoData from '../componentes/CampoData'
 import CampoBusca from '../componentes/CampoBusca'
 import JanelaAncorada from '../componentes/JanelaAncorada'
 import { dataBR, dataHora, numeroBR, real } from '../formatos'
@@ -169,7 +170,8 @@ function Saldo({ aviso, alertaInicial }) {
           {novaVal.lote.validades_posteriores?.length > 0 && (
             <p className="sutil">Validades que já entraram depois: {novaVal.lote.validades_posteriores.map(dataBR).join(', ')}</p>
           )}
-          <label>Nova validade<input type="date" value={novaVal.validade} disabled={novaVal.semValidade} onChange={(e) => setNovaVal({ ...novaVal, validade: e.target.value })} /></label>
+          <label htmlFor="nova-validade">Nova validade</label>
+          <CampoData id="nova-validade" value={novaVal.validade} disabled={novaVal.semValidade} onChange={(v) => setNovaVal((x) => ({ ...x, validade: v }))} />
           <label className="linha"><input type="checkbox" checked={novaVal.semValidade} onChange={(e) => setNovaVal({ ...novaVal, semValidade: e.target.checked })} /> Produto sem validade</label>
           <label>Motivo<input value={novaVal.motivo} onChange={(e) => setNovaVal({ ...novaVal, motivo: e.target.value })} placeholder="Ex.: vencidos retirados na conferência (opcional)" /></label>
           <label className="linha"><input type="checkbox" checked={novaVal.conferido} onChange={(e) => setNovaVal({ ...novaVal, conferido: e.target.checked })} /> Conferi o estoque central e não há mais produto vencido deste item</label>
@@ -271,7 +273,8 @@ function NovaEntrada({ aviso }) {
           <h3>{produto.nome}</h3>
           <p className="sutil">{produto.codigo}{produto.codigo_barras ? ` · ${produto.codigo_barras}` : ''} · <button type="button" className="link" onClick={() => setProduto(null)}>trocar produto</button></p>
           <label>Quantidade (unidades)<input inputMode="numeric" value={f.quantidade} onChange={(e) => setF({ ...f, quantidade: e.target.value.replace(/\D/g, '') })} required /></label>
-          <label>Validade<input type="date" value={f.validade} onChange={campo('validade')} disabled={f.semValidade} /></label>
+          <label htmlFor="entrada-validade">Validade</label>
+          <CampoData id="entrada-validade" value={f.validade} onChange={(v) => setF((x) => ({ ...x, validade: v }))} disabled={f.semValidade} />
           <label className="linha"><input type="checkbox" checked={f.semValidade} onChange={campo('semValidade')} /> Produto sem validade</label>
           <label>Custo de compra por unidade (R$)<input inputMode="decimal" value={f.custo} onChange={campo('custo')} required /></label>
           {produto.origem_custo === 'percentual' && <p className="sutil">Sugestão pelo percentual dos parâmetros sobre o preço de venda ({real(produto.preco_venda)}). Troque pelo custo real se souber.</p>}

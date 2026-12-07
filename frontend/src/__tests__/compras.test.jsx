@@ -235,14 +235,15 @@ test('filtra por categoria e mostra os produtos dela em ordem alfabética', asyn
   expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Pipoca')
 })
 
-test('card sem código, com a categoria da base e o preço de compra em destaque; filtro usa a base de categorias', async () => {
+test('card só com o código de barras (sem o código do produto), com a categoria da base e o preço de compra em destaque; filtro usa a base de categorias', async () => {
   const mk = (id, nome, categoria) => ({ ...ITEM, id, produto_codigo: `cod${id}`, codigo_barras: `barras${id}`, produto_nome: nome, categoria })
   simularApi({ 'GET /auth/eu': () => [200, U], 'GET /compras/lista': () => [200, { ...LISTA,
     itens: [mk('1', 'TESTE Pizza', 'congelados'), mk('2', 'TESTE Água', 'Bebidas')],
     categorias: [{ nome: 'Bebidas', produtos: 4 }, { nome: 'Congelados', produtos: 2 }, { nome: 'Mercearia', produtos: 7 }] }] })
   renderizar('/compras', { logadoComo: U })
   const itens = await screen.findAllByTestId('item-compra')
-  for (const it of itens) expect(it.textContent).not.toMatch(/Cód\.|Barras|cod\d|barras\d/)
+  for (const it of itens) expect(it.textContent).not.toMatch(/cod\d/)
+  expect(itens.map((i) => within(i).getByTestId('cod-barras').textContent)).toEqual(['Cód. barras barras2', 'Cód. barras barras1'])
   expect(itens.map((i) => within(i).getByTestId('categoria-item').textContent)).toEqual(['Bebidas', 'Congelados'])
   expect(within(itens[0]).getByTestId('preco-compra')).toHaveClass('preco-compra')
   expect(within(itens[0]).getByTestId('preco-compra')).toHaveTextContent('Compra prevista R$')
