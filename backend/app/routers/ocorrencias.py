@@ -152,6 +152,11 @@ async def listar(mercadinho_id: str | None = None, situacao: str | None = None, 
         i["orcamento_situacao"] = orc.get("situacao")
         i["saldo"] = orc.get("saldo") if orc.get("situacao") in ("pendente", "pago") else None
         i["verificacao"] = orc.get("verificacao")  # produtos confirmados pelo levantamento de quebras (07/12/2026)
+    # 07/12/2026: a foto da pessoa já foi enviada ao síndico -> a lista mostra "Enviado" ao lado do "Falta R$"
+    pids = [i["pessoa_id"] for i in itens if i.get("pessoa_id")]
+    enviados = set(await db.envios_sindico.distinct("pessoa_id", {"pessoa_id": {"$in": pids}})) if pids else set()
+    for i in itens:
+        i["enviado_sindico"] = i.get("pessoa_id") in enviados
     mercs = [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1)]
     return {"ocorrencias": itens, "mercadinhos": mercs, "reconhecimento": rostos.disponivel()}
 

@@ -280,7 +280,7 @@ test('lista: filtro por situação e quanto falta pagar', async () => {
   simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /ocorrencias': () => [200, { mercadinhos: MERCS, reconhecimento: true, ocorrencias: [
-      { id: 'a', numero: 1, data_hora: OC.data_hora, situacao: 'concluida', mercadinho_nome: 'Meridian', pessoa_rotulo: 'Pessoa #1', fotos: 1, videos: 0, total: 11, saldo: 6, orcamento_situacao: 'pendente' },
+      { id: 'a', numero: 1, data_hora: OC.data_hora, situacao: 'concluida', mercadinho_nome: 'Meridian', pessoa_rotulo: 'Pessoa #1', fotos: 1, videos: 0, total: 11, saldo: 6, orcamento_situacao: 'pendente', enviado_sindico: true },
       { id: 'b', numero: 2, data_hora: OC.data_hora, situacao: 'concluida', mercadinho_nome: 'Meridian', pessoa_rotulo: 'Pessoa #2', fotos: 1, videos: 0, total: 5, saldo: 0, orcamento_situacao: 'pago' },
       { id: 'c', numero: 3, data_hora: OC.data_hora, situacao: 'aberta', mercadinho_nome: 'Meridian', pessoa_rotulo: null, fotos: 1, videos: 0, total: null }] }],
   })
@@ -288,7 +288,9 @@ test('lista: filtro por situação e quanto falta pagar', async () => {
   const linhas = await screen.findAllByTestId('ocorrencia')
   expect(linhas).toHaveLength(3)
   expect(linhas[0]).toHaveTextContent('Falta R$ 6,00')
+  expect(linhas[0]).toHaveTextContent('Enviado')
   expect(linhas[1]).toHaveTextContent('Pago')
+  expect(linhas[1]).not.toHaveTextContent('Enviado')
   await userEvent.click(screen.getByRole('button', { name: 'Em andamento' }))
   expect(screen.getAllByTestId('ocorrencia')).toHaveLength(1)
   await userEvent.click(screen.getByRole('button', { name: 'Concluídas' }))
