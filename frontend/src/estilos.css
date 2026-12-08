@@ -519,6 +519,10 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 /* Desempenho na pesquisa (07/12/2026) */
 .grade-ranking { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: .75rem; margin: 1rem 0; }
 .lista-ranking { margin: 0; padding-left: 1.25rem; display: grid; gap: .4rem; }
+/* validade na linha do estoque central (08/12/2026) */
+.validade-linha { font-size: .85rem; white-space: nowrap; }
+.validade-linha.vencido { color: #991b1b; }
+.validade-linha.alerta { color: #92400e; }
 
 /* Alterar orçamento: foto da pessoa com a área para trocar (08/12/2026) */
 .orc-foto { display: flex; gap: .7rem; align-items: flex-start; margin-bottom: .8rem; flex-wrap: wrap; }
