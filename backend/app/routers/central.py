@@ -46,6 +46,8 @@ TIPOS = {
     "acerto_entrada": "Levantamento: para mais",
     "acerto_saida": "Levantamento: para menos",
     "retirada_vencido": "Retirado (vencido)",
+    "pausa": "Pausa para o prioritário",
+    "pausa_cancelada": "Pausa cancelada (volta ao saldo)",
 }
 
 

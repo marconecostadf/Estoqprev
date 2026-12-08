@@ -25,6 +25,7 @@ from ..db import get_db, marca_teste
 from ..quebras import cortes, quebras_desde, quebras_ocorrencias
 from ..avisos import itens_central_na_lista
 from ..niveis_central import necessidade_central
+from ..pausas import liquido, separacoes_das_pausas
 from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..util import saida
@@ -48,7 +49,7 @@ async def enviado_apos_excel(mercadinho_id: str, produto_codigo: str, desde: dat
     async for s in db.separacoes.find({"mercadinho_id": mercadinho_id, "produto_codigo": produto_codigo,
                                        "situacao": {"$in": list(JA_ENVIADA)}, "enviado_em": filtro_data}):
         # recebido: vale o que o mercadinho conferiu; ainda em trânsito: o que foi enviado
-        total += s["quantidade_recebida"] if s.get("quantidade_recebida") is not None else s["quantidade"]
+        total += liquido(s)  # troca da pausa (08/12/2026): o que volta não fica no mercadinho
     async for t in db.transferencias.find({"destino_mercadinho_id": mercadinho_id, "produto_codigo": produto_codigo,
                                            "data": filtro_data}):
         total += t["quantidade"]
@@ -68,11 +69,10 @@ async def enviados_por_produto(mercadinhos: dict[str, dict]) -> dict[tuple, int]
 
     async for s in db.separacoes.find({"mercadinho_id": {"$in": list(mercadinhos)}, "situacao": {"$in": list(JA_ENVIADA)}},
                                       {"mercadinho_id": 1, "produto_codigo": 1, "enviado_em": 1, "quantidade": 1,
-                                       "quantidade_recebida": 1}):
+                                       "quantidade_recebida": 1, "troca": 1}):
         if depois(s["mercadinho_id"], s.get("enviado_em")):
             k = (s["mercadinho_id"], s["produto_codigo"])
-            q = s["quantidade_recebida"] if s.get("quantidade_recebida") is not None else s["quantidade"]
-            total[k] = total.get(k, 0) + q
+            total[k] = total.get(k, 0) + liquido(s)
     async for t in db.transferencias.find({"destino_mercadinho_id": {"$in": list(mercadinhos)}},
                                           {"destino_mercadinho_id": 1, "produto_codigo": 1, "data": 1, "quantidade": 1}):
         if depois(t["destino_mercadinho_id"], t.get("data")):
@@ -145,7 +145,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     pendentes: dict[tuple, int] = {}
     async for s in db.separacoes.find({"situacao": {"$in": list(RESERVA_ATIVA)}}):
         k = (s["mercadinho_id"], s["produto_codigo"])
-        pendentes[k] = pendentes.get(k, 0) + s["quantidade"]
+        pendentes[k] = pendentes.get(k, 0) + liquido(s)
     precos = {(p["mercadinho_id"], p["produto_codigo"]): p["preco_venda"]
               async for p in db.precos_mercadinho.find({"mercadinho_id": {"$in": list(mercadinhos)}})}
     enviados = await enviados_por_produto(mercadinhos)
@@ -187,6 +187,10 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
             "mercadinho": m, "necessidade": nec, "estoque": e, "preco_compra": preco_compra,
             "enviado_apos_excel": enviado, "pendente": pend,
         })
+
+    # 2b. Transferência com pausa no central (08/12/2026): envio obrigatório ao prioritário, antes dos lotes;
+    #     o que ele não precisa vira troca (leva tudo, traz do prioritário o mesmo produto para o central).
+    seps_pausa = await separacoes_das_pausas(db, necessidades, mercadinhos, geracao_id, usuario, agora)
 
     # 3. Disponível no central, por lote (um lote por validade, 07/12/2026), descontando reservas ativas.
     #    Sai primeiro o lote que vence antes; lote vencido não sai (fica retido).
@@ -251,6 +255,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
                 "criado_em": agora,
             }))
 
+    separacoes = seps_pausa + separacoes
     if separacoes:
         await db.separacoes.insert_many(separacoes)
     if itens:
@@ -278,6 +283,8 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         "unidades_quebra_ocorrencia": sum(n["estoque"].get("quebra_ocorrencia", 0) for lista in necessidades.values() for n in lista),
         "itens_para_comprar": len(itens), "unidades_para_comprar": sum(i["quantidade"] for i in itens),
         "separacoes": len(separacoes), "unidades_do_central": sum(s["quantidade"] for s in separacoes),
+        "pausas_enviadas": len(seps_pausa), "unidades_pausa": sum(s["quantidade"] for s in seps_pausa),
+        "unidades_troca": sum(s["troca"] for s in seps_pausa),
         "separacoes_anteriores_canceladas": canceladas.modified_count, "vencidos_retidos": len(vencidos_retidos),
     }
     geracao = marca_teste({

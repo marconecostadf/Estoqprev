@@ -65,12 +65,65 @@ function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
   )
 }
 
+function FormPausa({ item, prioritario, aoConcluir, aoCancelar }) {
+  const [qtd, setQtd] = useState(String(item.quantidade))
+  const [motivo, setMotivo] = useState('')
+  const [custo, setCusto] = useState('')
+  const [erro, setErro] = useState('')
+  const id = item.id
+
+  async function enviar(e) {
+    e.preventDefault(); setErro('')
+    const corpo = {
+      origem: item.local === 'central' ? { tipo: 'central', lote_id: item.id } : { tipo: 'mercadinho', registro_id: item.id },
+      quantidade: parseInt(qtd, 10),
+    }
+    if (motivo.trim()) corpo.motivo = motivo.trim()
+    if (custo) corpo.custo_unitario = parseFloat(custo.replace(',', '.'))
+    try { aoConcluir(await api('/validade/pausa', { metodo: 'POST', corpo })) } catch (err) { setErro(err.message) }
+  }
+
+  return (
+    <form className="form-comprado" onSubmit={enviar} aria-label={`Pausa no central ${item.produto_nome}`}>
+      <p className="sutil">
+        Fica em pausa no estoque central e vai <strong>obrigatoriamente para {prioritario.nome}</strong> na próxima lista
+        de compra. Se {prioritario.nome} não precisar de tudo, o app monta a troca: leva estes e traz de lá o mesmo produto
+        para o central.
+      </p>
+      <div className="linha-campos">
+        <div>
+          <label htmlFor={`pqtd-${id}`}>Quantidade</label>
+          <input id={`pqtd-${id}`} type="number" min="1" max={item.quantidade} value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+        </div>
+        <div>
+          <label htmlFor={`pmot-${id}`}>Motivo (opcional)</label>
+          <input id={`pmot-${id}`} value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+        </div>
+        {!item.custo_unitario && (
+          <div>
+            <label htmlFor={`pcusto-${id}`}>Custo por unidade (R$)</label>
+            <input id={`pcusto-${id}`} inputMode="decimal" value={custo} onChange={(e) => setCusto(e.target.value)} required />
+          </div>
+        )}
+      </div>
+      <Aviso erro={erro} />
+      <div className="acoes">
+        <button type="submit">Confirmar pausa</button>
+        <button type="button" className="secundario" onClick={aoCancelar}>Cancelar</button>
+      </div>
+    </form>
+  )
+}
+
+const SITUACAO_PAUSA = { reservada: 'Na lista de compra (a separar)', separada: 'Separada (a enviar)' }
+
 export default function ValidadeTransferencias() {
   const [aba, setAba] = useState('validade')
   const [filtro, setFiltro] = useState({ situacao: 'atencao', local: 'todos', mercadinho_id: '' })
   const [dados, setDados] = useState(null)
   const [historico, setHistorico] = useState(null)
   const [aberto, setAberto] = useState(null)
+  const [pausas, setPausas] = useState(null)
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
 
@@ -81,6 +134,17 @@ export default function ValidadeTransferencias() {
   }, [filtro])
   useEffect(() => { carregar() }, [carregar])
   useEffect(() => { if (aba === 'historico') api('/validade/transferencias').then(setHistorico).catch((e) => setErro(e.message)) }, [aba])
+  const carregarPausas = useCallback(() => { api('/validade/pausas').then(setPausas).catch((e) => setErro(e.message)) }, [])
+  useEffect(() => { if (aba === 'pausas') carregarPausas() }, [aba, carregarPausas])
+
+  async function cancelarPausa(p) {
+    setErro(''); setOk('')
+    try {
+      await api(`/validade/pausas/${p.id}/cancelar`, { metodo: 'POST' })
+      setOk(`Pausa cancelada: ${p.quantidade} un de ${p.produto_nome} entraram no saldo do estoque central.`)
+      carregarPausas()
+    } catch (e) { setErro(e.message) }
+  }
 
   const f = (k) => (e) => setFiltro({ ...filtro, [k]: e.target.value })
   const r = dados?.resumo
@@ -92,6 +156,7 @@ export default function ValidadeTransferencias() {
       </div>
       <div className="abas nao-imprimir" role="tablist">
         <button role="tab" aria-selected={aba === 'validade'} className={aba === 'validade' ? 'aba ativa' : 'aba'} onClick={() => setAba('validade')}>Validade</button>
+        <button role="tab" aria-selected={aba === 'pausas'} className={aba === 'pausas' ? 'aba ativa' : 'aba'} onClick={() => setAba('pausas')}>Em pausa no central</button>
         <button role="tab" aria-selected={aba === 'historico'} className={aba === 'historico' ? 'aba ativa' : 'aba'} onClick={() => setAba('historico')}>Histórico de transferências</button>
       </div>
       <Aviso erro={erro} ok={ok} />
@@ -145,12 +210,51 @@ export default function ValidadeTransferencias() {
                   {i.custo_unitario ? `Custo ${real(i.custo_unitario)} · valor ${real(i.valor)}` : 'Sem preço na tabela do mercadinho'}
                   {i.sugestao && i.situacao_validade !== 'vencido' && ` · Sugestão: ${i.sugestao.mercadinho_nome} (pede ${i.sugestao.pedido} no planograma)`}
                 </div>
-                {aberto === i.id ? (
+                {aberto === `pausa-${i.id}` ? (
+                  <FormPausa item={i} prioritario={dados.prioritario} aoCancelar={() => setAberto(null)}
+                    aoConcluir={(p) => { setAberto(null); setOk(`Em pausa no central: ${p.quantidade} un de ${p.produto_nome}, para ${p.destino_nome} na próxima lista de compra.`); carregar() }} />
+                ) : aberto === i.id ? (
                   <FormTransferir item={i} mercadinhos={dados.mercadinhos} aoCancelar={() => setAberto(null)}
                     aoConcluir={(t) => { setAberto(null); setOk(`Transferido: ${t.quantidade} un de ${t.produto_nome}, de ${t.origem_nome} para ${t.destino_nome}.`); carregar() }} />
                 ) : (
                   <div className="acoes nao-imprimir">
                     <button onClick={() => { setOk(''); setErro(''); setAberto(i.id) }}>Transferir</button>
+                    {i.situacao_validade === 'alerta' && dados.prioritario && i.mercadinho_id !== dados.prioritario.id && (
+                      <button className="secundario" onClick={() => { setOk(''); setErro(''); setAberto(`pausa-${i.id}`) }}>
+                        Pausa no central → {dados.prioritario.nome}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {aba === 'pausas' && (
+        <>
+          <p className="sutil">
+            Produtos com validade próxima guardados no estoque central para {pausas?.prioritario?.nome || 'o mercadinho prioritário'}.
+            Eles não entram no saldo do central e vão obrigatoriamente na próxima lista de compra.
+          </p>
+          {pausas && pausas.pausas.length === 0 && <p className="cartao">Nada em pausa no estoque central.</p>}
+          <ul className="lista">
+            {(pausas?.pausas || []).map((p) => (
+              <li key={p.id} className="cartao sep alerta" data-testid="item-pausa">
+                <div className="item"><strong>{p.produto_nome}</strong><strong>{p.quantidade} un</strong></div>
+                <div>{p.origem_nome} → em pausa → {p.destino_nome}</div>
+                <Validade s={p} />
+                <div className="sutil">{real(p.valor)} pelo custo · {p.motivo} · {dataHora(p.criado_em)} · {p.funcionario_nome}</div>
+                {p.separacao_situacao ? (
+                  <div className="aviso">
+                    {SITUACAO_PAUSA[p.separacao_situacao] || p.separacao_situacao}: levar {p.quantidade} un
+                    {p.troca > 0 ? `, trazer ${p.troca} un de volta (troca)` : ''}
+                  </div>
+                ) : <div className="sutil">Aguardando a próxima lista de compra.</div>}
+                {p.separacao_situacao !== 'separada' && (
+                  <div className="acoes nao-imprimir">
+                    <button className="secundario" onClick={() => cancelarPausa(p)}>Cancelar pausa (volta ao saldo do central)</button>
                   </div>
                 )}
               </li>
