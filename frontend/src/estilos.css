@@ -523,3 +523,8 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .validade-linha { font-size: .85rem; white-space: nowrap; }
 .validade-linha.vencido { color: #991b1b; }
 .validade-linha.alerta { color: #92400e; }
+
+/* Alterar orçamento: foto da pessoa com a área para trocar (08/12/2026) */
+.orc-foto { display: flex; gap: .7rem; align-items: flex-start; margin-bottom: .8rem; flex-wrap: wrap; }
+.orc-foto > div:last-child { flex: 1; min-width: 180px; }
+.orc-foto .foto-pessoa.mini, .orc-foto .midia-vazia.mini { width: 96px; height: 96px; aspect-ratio: 1; object-fit: cover; }

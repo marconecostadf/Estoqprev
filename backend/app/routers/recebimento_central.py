@@ -4,7 +4,8 @@ O que é comprado para o estoque central não entra no saldo na hora: fica aqui,
 Chegam aqui:
 - o excedente de um "Peguei" (quantidade comprada maior que o pedido) quando o destino escolhido é o central;
 - os itens da lista que vão direto para o central;
-- o "Abastecimento do estoque central" feito no Comprar no mercado (produto, quantidade e valor pago).
+- o "Abastecimento do estoque central" feito no Comprar no mercado (produto, quantidade e valor pago);
+- o que volta do mercadinho prioritário na troca da transferência com pausa (08/12/2026).
 Na confirmação a pessoa informa a quantidade que chegou e a VALIDADE (ou "sem validade"); só então entra no saldo
 (lote do produto: soma, validade mais antiga, custo médio). Diferença na quantidade fica registrada.
 """
@@ -27,6 +28,7 @@ ORIGENS = {
     "compra_excedente": "Compra (quantidade a mais)",
     "compra_central": "Compra da lista para o central",
     "abastecimento": "Abastecimento do estoque central",
+    "troca_pausa": "Troca com o mercadinho prioritário",
 }
 
 
@@ -38,7 +40,7 @@ class Confirmar(BaseModel):
 
 
 async def criar_pendente(usuario: dict, produto: dict, quantidade: int, custo: float, origem: str,
-                         item_compra_id: str | None = None) -> dict:
+                         item_compra_id: str | None = None, extra: dict | None = None) -> dict:
     """Põe a compra na fila do Recebimento estoque central (ainda não entra no saldo)."""
     agora = datetime.now(timezone.utc)
     doc = marca_teste({
@@ -47,6 +49,7 @@ async def criar_pendente(usuario: dict, produto: dict, quantidade: int, custo: f
         "codigo_barras": produto.get("codigo_barras"), "categoria": produto.get("categoria"),
         "quantidade": quantidade, "custo_unitario": round(custo, 4),
         "comprado_por_id": usuario["_id"], "comprado_por_nome": usuario["nome"], "criado_em": agora,
+        **(extra or {}),
     })
     await get_db().recebimentos_central.insert_one(doc)
     return doc
@@ -93,7 +96,9 @@ async def confirmar(rec_id: str, dados: Confirmar, usuario: dict = Depends(pode)
             {"codigo": rec["produto_codigo"], "nome": rec["produto_nome"]}
         lote, mov, _ = await entrar_no_central(
             usuario, produto, dados.quantidade_recebida, validade, rec["custo_unitario"],
-            f"Recebimento estoque central — comprado por {rec['comprado_por_nome']}", "entrada_compra",
+            f"Troca com {rec.get('mercadinho_nome')} (pausa) — enviado por {rec['comprado_por_nome']}"
+            if rec.get("origem") == "troca_pausa" else f"Recebimento estoque central — comprado por {rec['comprado_por_nome']}",
+            "devolucao_mercadinho" if rec.get("origem") == "troca_pausa" else "entrada_compra",
             ORIGENS.get(rec.get("origem"), "Compra"), {"recebimento_central_id": rec_id, "item_compra_id": rec.get("item_compra_id")})
         lote_id = lote["_id"]
         await db.recebimentos_central.update_one({"_id": rec_id}, {"$set": {"lote_central_id": lote_id,

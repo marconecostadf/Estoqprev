@@ -249,6 +249,32 @@ test('concluída: alterar orçamento (excluir item) com motivo, e o histórico a
   expect(screen.getByText(/mudou o total de R\$ 18,70 para R\$ 13,20 \(pipoca devolvida\)/)).toBeInTheDocument()
 })
 
+test('alterar orçamento: troca a foto da pessoa na hora', async () => {
+  const PEND = { id: 'o1', situacao: 'pendente', percentual_acrescimo: 0, pago: 0, itens: comNomes([{ produto_codigo: '1001', quantidade: 2 }]),
+    subtotal: 13.2, acrescimo: 0, total: 13.2, saldo: 13.2, valor_abatido: 0, alteracoes: [] }
+  const conc = { ...BASE, ocorrencia: { ...OC, situacao: 'concluida', pessoa_id: 'p13', orcamento_id: 'o1', total: 13.2 }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: PEND }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, conc],
+    'GET /orcamentos/o1/produtos': () => [200, PROD2],
+    'PUT /pessoas/p13/midia/foto': () => [200, { id: 'p13', tem_foto: true }],
+    'GET /ocorrencias/oc1/midias/m1': () => [200, {}],
+    ...arquivosGET,
+  })
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  const doc = await screen.findByTestId('orcamento-concluido')
+  expect(screen.queryByLabelText('Trocar a foto')).not.toBeInTheDocument() // só aparece em Alterar orçamento
+  await userEvent.click(within(doc).getByRole('button', { name: 'Alterar orçamento' }))
+  const area = screen.getByTestId('orcamento-foto')
+  expect(within(area).getByAltText('Foto da pessoa')).toBeInTheDocument()
+  await userEvent.upload(screen.getByLabelText('Trocar a foto'), new File(['x'], 'nova.jpg', { type: 'image/jpeg' }))
+  expect(await screen.findByText('Foto trocada.')).toBeInTheDocument()
+  const put = chamadas.find((c) => c.metodo === 'PUT' && c.caminho === '/pessoas/p13/midia/foto')
+  expect(put).toBeTruthy()
+  expect(chamadas.some((c) => c.metodo === 'PUT' && c.caminho?.startsWith('/orcamentos'))).toBe(false) // o orçamento não muda
+})
+
 test('dados da pessoa: responsável maior (menor de idade na foto) e observação', async () => {
   const P = { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true, nome: null }
   const conc = { ...BASE, ocorrencia: { ...OC, situacao: 'concluida', pessoa_id: 'p13', total: 5.5 }, pessoa: P, orcamento: null }

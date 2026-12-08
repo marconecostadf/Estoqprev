@@ -7,6 +7,7 @@ import Verificacao from '../componentes/Verificacao'
 import JanelaAncorada from '../componentes/JanelaAncorada'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
+import SoltarArquivo from '../componentes/SoltarArquivo'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { useAuth } from '../auth'
@@ -480,7 +481,35 @@ function PagarItem({ orc, item, ancora, aoFechar, aoPagar }) {
 const SIT_ORC = { pendente: ['Falta pagar', 'amarelo'], pago: ['Pago', 'verde'], cancelado: ['Cancelado', 'cinza'] }
 
 /** O orçamento da ocorrência concluída: itens, contas e o botão para alterar (enquanto houver saldo a pagar). */
-function OrcamentoConcluido({ d, setD }) {
+/** Em "Alterar orçamento": troca a foto da pessoa (pedido 08/12/2026). Grava na hora, sem esperar o Salvar. */
+function TrocarFotoOrcamento({ d, setD, versao, aoTrocar }) {
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [enviando, setEnviando] = useState(false)
+  const p = d.pessoa
+  if (!p) return null
+  async function trocar(arquivo) {
+    setErro(''); setOk(''); setEnviando(true)
+    const fd = new FormData(); fd.append('arquivo', arquivo)
+    try {
+      const nova = await api(`/pessoas/${p.id}/midia/foto`, { metodo: 'PUT', formulario: fd })
+      setD({ ...d, pessoa: { ...p, tem_foto: nova?.tem_foto ?? true } })
+      aoTrocar()
+      setOk('Foto trocada.')
+    } catch (e) { setErro(e.message) } finally { setEnviando(false) }
+  }
+  return (
+    <div className="orc-foto" data-testid="orcamento-foto">
+      {p.tem_foto ? <Midia pessoaId={p.id} versao={versao} className="mini" /> : <div className="midia-vazia mini">Sem foto</div>}
+      <div>
+        <Aviso erro={erro} ok={ok} />
+        <SoltarArquivo rotulo={enviando ? 'Enviando a foto…' : 'Trocar a foto'} accept="image/*" capture="environment" aoEscolher={trocar} />
+      </div>
+    </div>
+  )
+}
+
+function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }) {
   const orc = d.orcamento
   const [alterando, setAlterando] = useState(false)
   const [ok, setOk] = useState('')
@@ -494,6 +523,7 @@ function OrcamentoConcluido({ d, setD }) {
     return (
       <div className="orc-documento">
         <h4>Alterar orçamento</h4>
+        <TrocarFotoOrcamento d={d} setD={setD} versao={versaoFoto} aoTrocar={aoTrocarFoto} />
         <MontarOrcamento orcamento={orc} aoCancelar={() => setAlterando(false)}
           aoMudar={(novo) => { setD({ ...d, orcamento: novo, ocorrencia: { ...d.ocorrencia, total: novo.total } }); setAlterando(false); setOk('Orçamento alterado. A Cobrança já está com o valor novo.') }} />
       </div>
@@ -564,20 +594,21 @@ function OrcamentoConcluido({ d, setD }) {
 
 function Concluida({ d, setD, novaOcorrencia }) {
   const o = d.ocorrencia
+  const [versaoFoto, setVersaoFoto] = useState(0)
   return (
     <div className="cartao">
       <h3>Ocorrência #{o.numero}</h3>
       <DataHora o={o} setD={setD} extra={o.observacao ? ` · ${o.observacao}` : ''} />
       {d.pessoa && (
         <div className="pessoa-escolhida">
-          {d.pessoa.tem_foto ? <Midia pessoaId={d.pessoa.id} className="mini" /> : null}
+          {d.pessoa.tem_foto ? <Midia pessoaId={d.pessoa.id} versao={versaoFoto} className="mini" /> : null}
           <div>
             <Link to={`/pessoas?id=${d.pessoa.id}`}><strong>{d.pessoa.rotulo}</strong></Link>
             <DadosPessoa d={d} setD={setD} />
           </div>
         </div>
       )}
-      <OrcamentoConcluido d={d} setD={setD} />
+      <OrcamentoConcluido d={d} setD={setD} versaoFoto={versaoFoto} aoTrocarFoto={() => setVersaoFoto((v) => v + 1)} />
       {d.pessoa && <EnviarSindico pessoa={d.pessoa} ocorrenciaId={o.id} />}
       <Galeria o={o} />
       {novaOcorrencia && <div className="acoes"><button type="button" onClick={novaOcorrencia}>Nova ocorrência</button></div>}
