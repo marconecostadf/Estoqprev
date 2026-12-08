@@ -230,6 +230,33 @@ async def nao_encontrado(item_id: str, dados: Compra | None = None, usuario: dic
     return saida(novo)
 
 
+@router.post("/nao-encontrados/transferir")
+async def transferir_nao_encontrados(usuario: dict = Depends(pode)):
+    """Botão "Transferir todos para A comprar" da aba Não encontrados (07/12/2026): devolve todos os itens não
+    encontrados da lista atual para "A comprar". Só funciona com a aba "A comprar" vazia (lista inteira, sem filtro)."""
+    db = get_db()
+    pendentes = await db.itens_compra.count_documents({"ativa": True, "situacao": "a_comprar"})
+    if pendentes:
+        raise HTTPException(422, f"A aba \"A comprar\" ainda tem {pendentes} {'item' if pendentes == 1 else 'itens'}. "
+                            "Para transferir os não encontrados, ela precisa estar vazia. Como resolver: abra a aba "
+                            "\"A comprar\" (com Todos os mercadinhos e Todas as categorias) e, em cada item, toque em "
+                            "Peguei, Vou buscar, Não encontrado ou Não comprar. Depois volte aqui e toque no botão de novo.")
+    itens = [i async for i in db.itens_compra.find({"ativa": True, "situacao": "nao_encontrado"})]
+    if not itens:
+        raise HTTPException(422, "Não há itens em \"Não encontrados\" para transferir.")
+    movidos = []
+    for item in itens:
+        r = await db.itens_compra.update_one({"_id": item["_id"], "situacao": "nao_encontrado"},
+                                             {"$set": {"situacao": "a_comprar"}, "$unset": SEM_NAO_ENCONTRADO})
+        if r.modified_count:
+            novo = await db.itens_compra.find_one({"_id": item["_id"]})
+            await _avisar(novo)
+            movidos.append(saida(novo))
+    await registrar("compra_nao_encontrados_transferidos", usuario, "item_compra", None,
+                    {"quantidade": len(movidos), "produtos": [i["produto_codigo"] for i in movidos]})
+    return {"transferidos": len(movidos), "itens": movidos}
+
+
 @router.post("/itens/{item_id}/nao-comprar")
 async def nao_comprar(item_id: str, dados: Compra | None = None, usuario: dict = Depends(pode)):
     """O item não vai ser comprado agora: vai para a aba "Não comprar" (Voltar devolve para "A comprar")."""
