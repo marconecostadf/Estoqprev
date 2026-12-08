@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
@@ -116,12 +116,12 @@ test('"Não comprar" leva o item para a aba própria', async () => {
 
 test('Acertar preço lista o que foi comprado acima do previsto', async () => {
   let lista = [{ id: 'ap1', produto_nome: 'TESTE Coca', codigo_barras: '789001', categoria: 'Bebidas', preco_previsto: 9,
-    valor_pago: 11, quantidade: 14, comprado_por_nome: 'Ana Teste', criado_em: '2026-12-06T12:00:00Z' }]
+    valor_pago: 11, quantidade: 14, comprado_por_nome: 'Ana Teste', criado_em: '2026-12-06T12:00:00Z', percentual_custo: 60 }]
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /compras/lista': () => [200, LISTA],
     'GET /compras/acertar-preco': () => [200, lista],
-    'POST /compras/acertar-preco/ap1': () => { lista = []; return [200, {}] },
+    'POST /compras/acertar-preco/ap1': () => { lista = []; return [200, { preco_compra_acertado: 9.59, preco_venda_acertado: 15.98 }] },
   })
   renderizar('/compras', { logadoComo: U })
   await userEvent.click(await screen.findByRole('tab', { name: 'Acertar preço (1)' }))
@@ -130,9 +130,21 @@ test('Acertar preço lista o que foi comprado acima do previsto', async () => {
   expect(item).toHaveTextContent('Cód. barras 789001')
   expect(item).toHaveTextContent('Previsto R$ 9,00')
   expect(item).toHaveTextContent('Pago R$ 11,00')
+  // o preço de compra vem do valor pago e a venda já aparece calculada (11,00 / 60% = 18,33)
+  const compra = within(item).getByLabelText('Preço de compra (R$)')
+  expect(compra).toHaveValue('11')
+  expect(within(item).getByTestId('venda-calculada')).toHaveTextContent('R$ 18,33')
+  // editar a compra recalcula a venda
+  await userEvent.clear(compra)
+  await userEvent.type(compra, '9,59')
+  expect(within(item).getByTestId('venda-calculada')).toHaveTextContent('R$ 15,98')
+  await userEvent.clear(compra)
+  expect(within(item).getByTestId('venda-calculada')).toHaveTextContent('—')
+  expect(within(item).getByRole('button', { name: 'Acertar preço' })).toBeDisabled()
+  await userEvent.type(compra, '9,59')
   await userEvent.click(within(item).getByRole('button', { name: 'Acertar preço' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('TESTE Coca: preço acertado.')
-  expect(chamadas.some((c) => c.metodo === 'POST' && c.caminho === '/compras/acertar-preco/ap1')).toBe(true)
+  expect(await screen.findByRole('status')).toHaveTextContent('TESTE Coca: preço acertado. Compra R$ 9,59 · venda R$ 15,98.')
+  expect(chamadas.find((c) => c.metodo === 'POST' && c.caminho === '/compras/acertar-preco/ap1').corpo).toEqual({ preco_compra: 9.59 })
   expect(await screen.findByText('Nenhum produto comprado acima do preço previsto.')).toBeInTheDocument()
 })
 
@@ -312,25 +324,75 @@ test('card só com o código de barras (sem o código do produto), com a categor
   expect(screen.getByText('Nenhum item nesta aba para os filtros escolhidos.')).toBeInTheDocument()
 })
 
-test('finalizar compra do mercadinho escolhido no filtro e mostra a quebra no destino', async () => {
+test('mostra a quebra no destino do item', async () => {
   const item = { ...ITEM, destinos: [{ ...ITEM.destinos[0], quebra: 3 }, { ...ITEM.destinos[1], quebra: 2, quebra_ocorrencia: 2 }] }
-  const chamadas = simularApi({
+  simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /compras/lista': () => [200, { ...LISTA, itens: [item] }],
-    'GET /compras/finalizacoes': () => [200, [{ mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', finalizada_em: null }]],
-    'POST /compras/finalizar': () => [201, { mercadinho_nome: 'Mercadinho P', finalizada_em: '2026-12-04T21:10:00Z', quebras_desde: '2026-12-05T03:00:00Z' }],
   })
   renderizar('/compras', { logadoComo: U })
   expect(await screen.findByText('Mercadinho P ★: 8 (3 de quebra)')).toBeInTheDocument()
   expect(screen.getByText(/2 de quebra, 2 das ocorrências/)).toBeInTheDocument()
-  expect(screen.queryByTestId('finalizar-compra')).not.toBeInTheDocument()
-  await userEvent.selectOptions(screen.getByLabelText('Mercadinho'), 'P')
-  const caixa = screen.getByTestId('finalizar-compra')
-  expect(caixa).toHaveTextContent('Nenhuma compra finalizada ainda')
-  await userEvent.click(within(caixa).getByRole('button', { name: 'Finalizar compra de Mercadinho P' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Sim, finalizar' }))
-  expect(await screen.findByText(/Compra de Mercadinho P finalizada/)).toBeInTheDocument()
-  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ mercadinho_id: 'P' })
+})
+
+test('finalizar minha compra: comprados vão para o histórico e a lista é recarregada', async () => {
+  let minha = { comprados: 2, indo_buscar: 1, abastecimentos: 1, outros_operadores: [] }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, LISTA],
+    'GET /compras/minha-compra': () => [200, minha],
+    'POST /compras/finalizar': () => {
+      minha = { comprados: 0, indo_buscar: 0, abastecimentos: 0, outros_operadores: [] }
+      return [201, { finalizada_em: '2026-12-08T21:10:00Z', itens: [{}, {}], abastecimentos: [{}] }]
+    },
+  })
+  renderizar('/compras', { logadoComo: U })
+  const caixa = await screen.findByTestId('finalizar-compra')
+  expect(caixa).toHaveTextContent('Sua compra: 2 produtos comprados e 1 abastecimento do central.')
+  await userEvent.click(within(caixa).getByRole('button', { name: 'Finalizar minha compra' }))
+  const dialogo = await screen.findByRole('dialog', { name: 'Confirmar fim da compra' })
+  expect(dialogo).toHaveTextContent('Finalizar sua compra agora?')
+  expect(dialogo).toHaveTextContent('1 item que você estava indo buscar volta para A comprar.')
+  await userEvent.click(within(dialogo).getByRole('button', { name: 'Sim, finalizar' }))
+  expect(await screen.findByText(/2 produtos comprados foram para o Histórico/)).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ outros_cientes: false })
+  expect(chamadas.filter((c) => c.caminho === '/compras/lista').length).toBeGreaterThan(1)
+  await waitFor(() => expect(screen.queryByTestId('finalizar-compra')).not.toBeInTheDocument())
+})
+
+test('finalizar com outro operador comprando pergunta se ele está ciente', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, LISTA],
+    'GET /compras/minha-compra': () => [200, { comprados: 1, indo_buscar: 0, abastecimentos: 0, outros_operadores: ['Bia Teste'] }],
+    'POST /compras/finalizar': () => [201, { finalizada_em: '2026-12-08T21:10:00Z', itens: [{}], abastecimentos: [] }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Finalizar minha compra' }))
+  const caixa = await screen.findByRole('dialog', { name: 'Confirmar fim da compra' })
+  expect(caixa).toHaveTextContent('Outro operador também está comprando: Bia Teste.')
+  expect(caixa).toHaveTextContent('Deseja encerrar? O outro operador está ciente?')
+  await userEvent.click(within(caixa).getByRole('button', { name: 'Sim, encerrar' }))
+  expect(await screen.findByText(/1 produto comprado foi para o Histórico/)).toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ outros_cientes: true })
+})
+
+test('aba Histórico mostra as compras finalizadas com as transferências', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, LISTA],
+    'GET /compras/historico': () => [200, [{ id: 'c1', finalizada_em: '2026-12-08T21:10:00Z', operador_nome: 'Ana Teste', total: 184,
+      itens: [{ item_compra_id: 'i1', produto_nome: 'TESTE Coca', quantidade_comprada: 16, custo_unitario: 9,
+        entregas: [{ mercadinho_nome: 'Mercadinho P', quantidade: 8 }, { mercadinho_nome: 'Mercadinho A', quantidade: 6 }], estoque_central: 2 }],
+      abastecimentos: [{ recebimento_id: 'r1', produto_nome: 'TESTE Água', quantidade: 5, custo_unitario: 8 }] }]],
+  })
+  renderizar('/compras', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Histórico' }))
+  const c = await screen.findByTestId('compra-finalizada')
+  expect(c).toHaveTextContent('Ana Teste · 1 produto · 1 abastecimento · R$ 184,00')
+  expect(c).toHaveTextContent('TESTE Coca: 16 un a R$ 9,00')
+  expect(c).toHaveTextContent('Mercadinho P: 8 · Mercadinho A: 6 · Estoque central: 2')
+  expect(c).toHaveTextContent('TESTE Água: 5 un a R$ 8,00')
 })
 
 test('Não encontrados: transferir todos para "A comprar" bloqueia com itens em "A comprar" e explica como resolver', async () => {

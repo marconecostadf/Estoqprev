@@ -16,6 +16,16 @@ estoque central, onde se confere e digita a validade. Item direto para o central
 central também passam por lá. Situação nova `nao_comprar` (aba "Não comprar"). Peguei de item que outro operador
 está indo buscar é barrado. Valor pago acima da compra prevista entra na lista "Acertar preço" (acertado no
 outro sistema).
+
+08/12/2026: Acertar preço já mostra o preço de venda calculado pelo preço de compra (venda = compra / percentual de
+custo dos Parâmetros); o preço de compra pode ser editado e a venda é recalculada. Os dois ficam gravados no acerto
+(o preço continua sendo lançado no outro sistema).
+Finalizar compra passa a ser POR OPERADOR: cada um finaliza a sua compra. Os itens que ele comprou saem da lista e vão
+para o Histórico de compras, com as transferências (entregas aos mercadinhos e o que foi para o estoque central) e os
+abastecimentos do central que ele registrou. Na lista ficam só os itens não comprados, para conferência (voltam pelo
+planograma na próxima lista); o que ele estava indo buscar volta para "A comprar". Os mercadinhos que receberam algo
+nessa compra ganham a marca de finalização que conta as quebras (app/quebras.py). Se outro operador ainda tem compra
+em andamento na lista, pede a confirmação "Deseja encerrar? O outro operador está ciente?".
 """
 import re
 import uuid
@@ -27,7 +37,7 @@ from pydantic import BaseModel, Field
 from ..auditoria import registrar
 from ..categorias import base_categorias, canonica
 from ..quebras import corte, finalizacoes
-from ..calculos import custo_de_compra
+from ..calculos import custo_de_compra, venda_pelo_percentual
 from ..db import get_db, marca_teste
 from ..security import exige, usuario_do_token
 from ..tempo_real import canais
@@ -56,7 +66,11 @@ class Compra(BaseModel):
 
 
 class Finalizar(BaseModel):
-    mercadinho_id: str
+    outros_cientes: bool = False  # mais de um operador na compra: quem finaliza confirma que o outro está ciente
+
+
+class PrecoAcertado(BaseModel):
+    preco_compra: float | None = Field(default=None, gt=0)  # sem ele vale o valor pago na compra
 
 
 class NovaQuantidade(BaseModel):
@@ -140,20 +154,91 @@ async def ultimas_finalizacoes(_: dict = Depends(pode)):
     return saida_
 
 
-@router.post("/finalizar", status_code=201)
-async def finalizar(dados: Finalizar, usuario: dict = Depends(pode)):
-    """Botão "Finalizar compra" do mercadinho: grava data e hora. As quebras do dia seguinte em diante (00:00)
-    entram na próxima lista."""
+async def _minha_compra(db, usuario: dict) -> dict:
+    """O que entra na finalização do operador e quem mais está com compra em andamento na lista."""
+    comprados = [i async for i in db.itens_compra.find({"ativa": True, "situacao": "comprado", "comprado_por_id": usuario["_id"]})]
+    indo = [i async for i in db.itens_compra.find({"ativa": True, "situacao": "indo_buscar", "indo_buscar_por_id": usuario["_id"]})]
+    abast = [r async for r in db.recebimentos_central.find({"origem": "abastecimento", "comprado_por_id": usuario["_id"],
+                                                            "compra_finalizada_id": {"$exists": False}})]
+    outros: set[str] = set()
+    async for i in db.itens_compra.find({"ativa": True, "situacao": {"$in": ["comprado", "indo_buscar"]}}):
+        k = "comprado" if i["situacao"] == "comprado" else "indo_buscar"
+        if i.get(f"{k}_por_id") and i[f"{k}_por_id"] != usuario["_id"]:
+            outros.add(dois_nomes(i.get(f"{k}_por_nome")) or "outro operador")
+    return {"comprados": comprados, "indo": indo, "abastecimentos": abast, "outros": sorted(outros)}
+
+
+@router.get("/minha-compra")
+async def antes_de_finalizar(usuario: dict = Depends(pode)):
+    """Antes do Finalizar compra: o que o operador comprou e se outro operador está com compra em andamento."""
     db = get_db()
-    m = await db.mercadinhos.find_one({"_id": dados.mercadinho_id, "ativo": True})
-    if not m:
-        raise HTTPException(404, "Mercadinho não encontrado.")
+    c = await _minha_compra(db, usuario)
+    ult = await db.compras_finalizadas.find_one({"operador_id": usuario["_id"]}, sort=[("finalizada_em", -1)])
+    return {"comprados": len(c["comprados"]), "indo_buscar": len(c["indo"]), "abastecimentos": len(c["abastecimentos"]),
+            "outros_operadores": c["outros"], "ultima_finalizada_em": ult["finalizada_em"] if ult else None}
+
+
+@router.post("/finalizar", status_code=201)
+async def finalizar(dados: Finalizar | None = None, usuario: dict = Depends(pode)):
+    """Botão "Finalizar compra" do operador (08/12/2026): os comprados dele vão para o Histórico de compras."""
+    db = get_db()
+    dados = dados or Finalizar()
+    c = await _minha_compra(db, usuario)
+    if not c["comprados"] and not c["abastecimentos"]:
+        raise HTTPException(422, "Você não tem itens comprados para finalizar.")
+    if c["outros"] and not dados.outros_cientes:
+        raise HTTPException(409, f"Outro operador também está comprando ({', '.join(c['outros'])}). "
+                                 "Deseja encerrar? O outro operador está ciente?")
     agora = datetime.now(timezone.utc)
-    doc = marca_teste({"_id": str(uuid.uuid4()), "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"],
-                       "finalizada_em": agora, "finalizada_por_id": usuario["_id"], "finalizada_por_nome": usuario["nome"]})
-    await db.finalizacoes_compra.insert_one(doc)
-    await registrar("compra_finalizada", usuario, "mercadinho", m["_id"], {"mercadinho": m["nome"]})
-    return {**saida(doc), "quebras_desde": corte(agora)}
+    cid = str(uuid.uuid4())
+    itens, mercs, total = [], {}, 0.0
+    for i in sorted(c["comprados"], key=lambda x: x.get("produto_nome") or ""):
+        entregas = [{"mercadinho_id": e["mercadinho_id"], "mercadinho_nome": e["mercadinho_nome"], "quantidade": e["quantidade"]}
+                    async for e in db.separacoes.find({"_id": {"$in": i.get("entregas_ids") or []}})]
+        for e in entregas:
+            mercs[e["mercadinho_id"]] = e["mercadinho_nome"]
+        custo = i.get("custo_real_unitario") or 0
+        total += custo * (i.get("quantidade_comprada") or 0)
+        itens.append({"item_compra_id": i["_id"], "produto_codigo": i["produto_codigo"], "produto_nome": i.get("produto_nome"),
+                      "codigo_barras": i.get("codigo_barras"), "categoria": i.get("categoria"),
+                      "quantidade_pedida": i.get("quantidade"), "quantidade_comprada": i.get("quantidade_comprada"),
+                      "valor_pago_unitario": i.get("valor_real_unitario"), "custo_unitario": custo,
+                      "preco_previsto": i.get("preco_compra"), "comprado_em": i.get("comprado_em"),
+                      "entregas": entregas, "estoque_central": i.get("excedente_central") or 0})
+    abast = [{"recebimento_id": r["_id"], "produto_codigo": r["produto_codigo"], "produto_nome": r.get("produto_nome"),
+              "codigo_barras": r.get("codigo_barras"), "quantidade": r["quantidade"], "custo_unitario": r["custo_unitario"],
+              "criado_em": r.get("criado_em")} for r in c["abastecimentos"]]
+    total += sum(a["quantidade"] * a["custo_unitario"] for a in abast)
+    doc = marca_teste({"_id": cid, "operador_id": usuario["_id"], "operador_nome": usuario["nome"], "finalizada_em": agora,
+                       "itens": itens, "abastecimentos": abast, "total": round(total, 2),
+                       "mercadinhos": [{"mercadinho_id": k, "mercadinho_nome": v} for k, v in sorted(mercs.items(), key=lambda x: x[1])],
+                       "outros_operadores": c["outros"]})
+    await db.compras_finalizadas.insert_one(doc)
+    # marca de finalização dos mercadinhos que receberam algo (as quebras do dia seguinte entram na próxima lista)
+    for mid, nome in mercs.items():
+        await db.finalizacoes_compra.insert_one(marca_teste({
+            "_id": str(uuid.uuid4()), "mercadinho_id": mid, "mercadinho_nome": nome, "finalizada_em": agora,
+            "finalizada_por_id": usuario["_id"], "finalizada_por_nome": usuario["nome"], "compra_finalizada_id": cid}))
+    for i in c["comprados"]:
+        await db.itens_compra.update_one({"_id": i["_id"]}, {"$set": {"ativa": False, "finalizada_em": agora, "compra_finalizada_id": cid}})
+        await _avisar({**i, "ativa": False})
+    for i in c["indo"]:  # estava indo buscar e encerrou: volta para "A comprar"
+        r = await db.itens_compra.update_one({"_id": i["_id"], "situacao": "indo_buscar"},
+                                             {"$set": {"situacao": "a_comprar"}, "$unset": SEM_INDO})
+        if r.modified_count:
+            await _avisar(await db.itens_compra.find_one({"_id": i["_id"]}))
+    if abast:
+        await db.recebimentos_central.update_many({"_id": {"$in": [a["recebimento_id"] for a in abast]}},
+                                                  {"$set": {"compra_finalizada_id": cid}})
+    await registrar("compra_finalizada", usuario, "compra_finalizada", cid, {
+        "itens": len(itens), "abastecimentos": len(abast), "mercadinhos": list(mercs.values()), "outros_operadores": c["outros"]})
+    return {**saida(doc), "quebras_desde": corte(agora), "voltaram_a_comprar": len(c["indo"])}
+
+
+@router.get("/historico")
+async def historico(limite: int = Query(50, ge=1, le=200), _: dict = Depends(pode)):
+    """Histórico de compras finalizadas (todas as pessoas), da mais recente para a mais antiga."""
+    return [saida(c) async for c in get_db().compras_finalizadas.find().sort("finalizada_em", -1).limit(limite)]
 
 
 @router.get("/categorias")
@@ -467,21 +552,31 @@ async def abastecer_central(dados: Abastecimento, usuario: dict = Depends(pode))
 
 @router.get("/acertar-preco")
 async def acertar_preco(_: dict = Depends(pode)):
-    """Produtos comprados acima da compra prevista, para acertar o preço no outro sistema."""
-    return [saida(a) async for a in get_db().acertos_preco.find({"situacao": "pendente"}).sort("criado_em", -1)]
+    """Produtos comprados acima da compra prevista, para acertar o preço no outro sistema. Cada um já vem com o
+    preço de venda calculado pelo valor pago e com o percentual usado, para a tela recalcular ao editar a compra."""
+    percentual = (await ler_parametros())["percentual_custo"]
+    return [{**saida(a), "percentual_custo": percentual, "preco_venda_calculado": venda_pelo_percentual(a["valor_pago"], percentual)}
+            async for a in get_db().acertos_preco.find({"situacao": "pendente"}).sort("criado_em", -1)]
 
 
 @router.post("/acertar-preco/{acerto_id}")
-async def preco_acertado(acerto_id: str, usuario: dict = Depends(pode)):
+async def preco_acertado(acerto_id: str, dados: PrecoAcertado | None = None, usuario: dict = Depends(pode)):
     db = get_db()
+    atual = await db.acertos_preco.find_one({"_id": acerto_id})
+    if not atual:
+        raise HTTPException(404, "Acerto de preço não encontrado.")
+    percentual = (await ler_parametros())["percentual_custo"]
+    compra = round((dados.preco_compra if dados and dados.preco_compra else atual["valor_pago"]), 2)
     r = await db.acertos_preco.update_one({"_id": acerto_id, "situacao": "pendente"}, {"$set": {
         "situacao": "acertado", "acertado_por_id": usuario["_id"], "acertado_por_nome": usuario["nome"],
-        "acertado_em": datetime.now(timezone.utc)}})
+        "acertado_em": datetime.now(timezone.utc), "preco_compra_acertado": compra,
+        "preco_venda_acertado": venda_pelo_percentual(compra, percentual), "percentual_custo": percentual}})
     if r.modified_count == 0:
         raise HTTPException(409, "Este preço já foi acertado.")
     a = await db.acertos_preco.find_one({"_id": acerto_id})
     await registrar("compra_preco_acertado", usuario, "acerto_preco", acerto_id,
-                    {"produto": a["produto_codigo"], "previsto": a["preco_previsto"], "pago": a["valor_pago"]})
+                    {"produto": a["produto_codigo"], "previsto": a["preco_previsto"], "pago": a["valor_pago"],
+                     "compra": a["preco_compra_acertado"], "venda": a["preco_venda_acertado"]})
     return saida(a)
 
 

@@ -407,6 +407,82 @@ async def test_abastecimento_do_central_vai_para_o_recebimento(client, admin, ce
     assert {m["id"] for m in merc} >= {"P", "A"}
 
 
+async def test_acertar_preco_calcula_venda_e_aceita_compra_editada(client, admin, cenario, db):  # noqa: F811
+    item = await preparar(client, admin, cenario)  # compra prevista 9,59; percentual de custo 60%
+    await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin, json={"valor_real_unitario": 12.0})
+    ac = (await client.get("/api/compras/acertar-preco", headers=admin)).json()[0]
+    assert ac["percentual_custo"] == 60 and ac["preco_venda_calculado"] == 20.0   # 12,00 / 60%
+    # o operador corrige o preço de compra: a venda é recalculada e as duas ficam gravadas
+    r = await client.post(f"/api/compras/acertar-preco/{ac['id']}", headers=admin, json={"preco_compra": 9.59})
+    assert r.status_code == 200, r.text
+    assert r.json()["preco_compra_acertado"] == 9.59 and r.json()["preco_venda_acertado"] == 15.98
+    # sem preço editado, vale o valor pago
+    await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)
+    await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin, json={"valor_real_unitario": 6.0})
+    ac = (await client.get("/api/compras/acertar-preco", headers=admin)).json()
+    assert ac == []  # 6,00 não passou do previsto
+    assert (await client.post("/api/compras/acertar-preco/nao-existe", headers=admin)).status_code == 404
+
+
+async def test_finalizar_compra_do_operador_vai_para_o_historico(client, admin, cenario, db):  # noqa: F811
+    estoque, _ = cenario
+    await estoque("P", minimo=8, local=0)
+    await estoque("A", minimo=6, local=0)
+    await estoque("A", minimo=4, local=0, codigo="2002")
+    await gerar(client, admin)
+    itens = {i["produto_codigo"]: i for i in await lista(client, admin)}
+    # nada comprado: não tem o que finalizar
+    r = await client.post("/api/compras/finalizar", headers=admin, json={})
+    assert r.status_code == 422 and "comprados" in r.json()["detail"]
+    # compra 16 de Coca (14 pedidas: 8 P + 6 A; 2 a mais para o central) e vai buscar o outro produto
+    r = await client.post(f"/api/compras/itens/{itens['1001']['id']}/comprado", headers=admin,
+                          json={"quantidade_comprada": 16, "valor_real_unitario": 9.0, "destino_excedente": "central"})
+    assert r.status_code == 200, r.text
+    await client.post(f"/api/compras/itens/{itens['2002']['id']}/avancar", headers=admin, json={})
+    await client.post("/api/compras/abastecimento", headers=admin, json={"produto_codigo": "1001", "quantidade": 5, "valor_unitario": 8.0})
+    prev = (await client.get("/api/compras/minha-compra", headers=admin)).json()
+    assert (prev["comprados"], prev["indo_buscar"], prev["abastecimentos"], prev["outros_operadores"]) == (1, 1, 1, [])
+    r = await client.post("/api/compras/finalizar", headers=admin, json={})
+    assert r.status_code == 201, r.text
+    fim = r.json()
+    assert fim["operador_nome"] == "Admin Teste" and fim["voltaram_a_comprar"] == 1 and fim["total"] == 16 * 9.0 + 5 * 8.0
+    it = fim["itens"][0]
+    assert it["produto_codigo"] == "1001" and it["quantidade_comprada"] == 16 and it["estoque_central"] == 2
+    assert sorted((e["mercadinho_id"], e["quantidade"]) for e in it["entregas"]) == [("A", 6), ("P", 8)]
+    assert fim["abastecimentos"][0]["quantidade"] == 5
+    assert [m["mercadinho_id"] for m in fim["mercadinhos"]] == ["A", "P"]
+    # na lista fica só o não comprado (o que estava indo buscar volta para A comprar)
+    restou = await lista(client, admin)
+    assert [(i["produto_codigo"], i["situacao"]) for i in restou] == [("2002", "a_comprar")]
+    # histórico e marca de finalização dos mercadinhos (quebras)
+    hist = (await client.get("/api/compras/historico", headers=admin)).json()
+    assert len(hist) == 1 and hist[0]["id"] == fim["id"]
+    fins = {f["mercadinho_id"]: f for f in (await client.get("/api/compras/finalizacoes", headers=admin)).json()}
+    assert fins["P"]["finalizada_em"] and fins["A"]["finalizada_em"] and fins["B"]["finalizada_em"] is None
+    # o abastecimento já finalizado não entra de novo
+    assert (await client.post("/api/compras/finalizar", headers=admin, json={})).status_code == 422
+
+
+async def test_finalizar_com_outro_operador_pede_confirmacao(client, admin, cenario, duas_pessoas):  # noqa: F811
+    ana, bia = duas_pessoas
+    estoque, _ = cenario
+    await estoque("P", minimo=8, local=0)
+    await estoque("P", minimo=4, local=0, codigo="2002")
+    await gerar(client, admin)
+    itens = {i["produto_codigo"]: i for i in await lista(client, admin)}
+    await client.post(f"/api/compras/itens/{itens['1001']['id']}/comprado", headers=ana, json={"valor_real_unitario": 9.0})
+    await client.post(f"/api/compras/itens/{itens['2002']['id']}/avancar", headers=bia, json={})
+    assert (await client.get("/api/compras/minha-compra", headers=ana)).json()["outros_operadores"] == ["Bia Teste"]
+    r = await client.post("/api/compras/finalizar", headers=ana, json={})
+    assert r.status_code == 409 and "O outro operador está ciente?" in r.json()["detail"] and "Bia Teste" in r.json()["detail"]
+    assert len(await lista(client, admin)) == 2  # nada saiu
+    r = await client.post("/api/compras/finalizar", headers=ana, json={"outros_cientes": True})
+    assert r.status_code == 201 and r.json()["outros_operadores"] == ["Bia Teste"]
+    # o item que a Bia está indo buscar continua com ela
+    assert [(i["produto_codigo"], i["situacao"], i["indo_buscar_por_nome"]) for i in await lista(client, admin)] == \
+        [("2002", "indo_buscar", "Bia Teste")]
+
+
 async def test_transferir_nao_encontrados_so_com_a_comprar_vazio(client, admin, cenario, duas_pessoas, db):  # noqa: F811
     ana, _ = duas_pessoas
     item = await preparar(client, admin, cenario)

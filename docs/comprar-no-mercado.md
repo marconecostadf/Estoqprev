@@ -81,3 +81,37 @@ Roteiro manual (PC e celular):
 2. Abra **Não encontrados**, toque **Transferir todos...** e **Sim, transferir**: aparece a mensagem de erro com "Como resolver".
 3. Toque **Ir para "A comprar"**, marque o item como **Peguei** (ou Não comprar).
 4. Volte a **Não encontrados**, transfira de novo: "1 item transferido para "A comprar"." e o item aparece em "A comprar".
+
+## Acertar preço calcula a venda (08/12/2026)
+
+Na aba **Acertar preço**, cada produto mostra o **Preço de compra** (vem do valor pago e pode ser editado) e o
+**Preço de venda** já calculado: venda = compra ÷ percentual de custo dos Parâmetros (60%), arredondada ao centavo.
+Ex.: compra 9,59 → venda 15,98; compra 6,00 → venda 10,00. Editar a compra recalcula a venda na hora.
+Ao tocar **Acertar preço**, compra e venda ficam gravadas no registro (`preco_compra_acertado`, `preco_venda_acertado`).
+O preço continua sendo lançado no TouchPay; o app não muda o preço de venda dos mercadinhos (vem do planograma).
+
+## Finalizar compra por operador e Histórico (08/12/2026)
+
+Regras do Marcone: cada operador finaliza a **sua** compra. Os comprados dele vão para o **Histórico** com as
+transferências e os abastecimentos do estoque central; na lista ficam só os não comprados, para conferência
+(voltam pelo planograma na próxima lista).
+
+- O quadro "Sua compra: N produtos comprados" aparece para quem tem compra a finalizar, com o botão **Finalizar minha compra**.
+- Ao finalizar: os itens comprados por ele saem da lista; o que ele estava indo buscar volta para "A comprar"
+  (assumido); os abastecimentos do central que ele registrou entram junto.
+- Outro operador com item comprado ou indo buscar na lista: aparece "Outro operador também está comprando: Fulano.
+  **Deseja encerrar? O outro operador está ciente?**" com **Sim, encerrar** / Cancelar.
+- Aba **Histórico**: data, operador, produtos, total; abrindo, cada produto com quantidade, valor e para onde foi
+  (cada mercadinho e estoque central) e os abastecimentos.
+- Os mercadinhos que receberam algo na compra ganham a marca de finalização (as ocorrências registradas depois entram
+  na próxima lista). Assumido: um mercadinho que não recebeu nada não é marcado.
+- API: `GET /api/compras/minha-compra`, `POST /api/compras/finalizar {outros_cientes}`, `GET /api/compras/historico`.
+  Coleção nova `compras_finalizadas`.
+
+Roteiro manual (celular, dois operadores):
+1. Gere uma lista com 3 produtos. Operador 1: **Peguei** em um produto com valor acima do previsto e **Vou buscar** em outro.
+2. Abra **Acertar preço**: a venda aparece calculada. Troque a compra (ex.: 9,59): a venda muda para 15,98. Toque **Acertar preço**.
+3. Operador 2: **Vou buscar** no terceiro produto.
+4. Operador 1: **Finalizar minha compra** → aparece a pergunta "Deseja encerrar? O outro operador está ciente?". Toque **Sim, encerrar**.
+5. Na lista: o comprado sumiu, o "indo buscar" do operador 1 voltou para "A comprar", o do operador 2 continua com ele.
+6. Aba **Histórico**: a compra do operador 1 com o produto, a quantidade de cada mercadinho e o valor.

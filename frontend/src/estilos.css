@@ -524,6 +524,13 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .validade-linha.vencido { color: #991b1b; }
 .validade-linha.alerta { color: #92400e; }
 
+/* Acertar preço: preço de compra editável e venda calculada (08/12/2026) */
+.campos-acerto-preco { display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap; margin: .4rem 0; }
+.campos-acerto-preco input { max-width: 9rem; }
+.campos-acerto-preco .rotulo { display: block; font-size: .85rem; }
+.preco-venda-calculado { font-size: 1.15rem; color: var(--verde, #1a7f37); }
+.alerta-operadores { background: #fff4e5; border-left: 4px solid #e69500; padding: .5rem .7rem; border-radius: 6px; }
+.lista-simples { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .4rem; }
 /* Alterar orçamento: foto da pessoa com a área para trocar (08/12/2026) */
 .orc-foto { display: flex; gap: .7rem; align-items: flex-start; margin-bottom: .8rem; flex-wrap: wrap; }
 .orc-foto > div:last-child { flex: 1; min-width: 180px; }

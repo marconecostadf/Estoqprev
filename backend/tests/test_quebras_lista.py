@@ -19,6 +19,16 @@ async def levantamento(db, merc, fechado_em, faltas, aid=None):
                                           "diferenca": -q, "is_test": True})
 
 
+async def marca_fim(db, merc, quando=None):
+    """Marca de compra finalizada do mercadinho (o Finalizar compra do operador grava uma para cada mercadinho que
+    recebeu algo na compra; ver test_compras)."""
+    fid = f"fim-{merc}-{datetime.now(timezone.utc).timestamp()}"
+    await db.finalizacoes_compra.insert_one({"_id": fid, "mercadinho_id": merc, "mercadinho_nome": f"Mercadinho {merc}",
+                                             "finalizada_em": quando or datetime.now(timezone.utc),
+                                             "finalizada_por_nome": "Admin Teste", "is_test": True})
+    return fid
+
+
 def test_corte_e_o_dia_seguinte_as_zero_hora():
     fim = datetime(2026, 12, 4, 21, 10, tzinfo=FUSO)
     assert corte(fim) == datetime(2026, 12, 5, 0, 0, tzinfo=FUSO)
@@ -35,9 +45,7 @@ async def test_finalizar_compra_e_quebras_somam_na_lista(client, admin, cenario,
     assert res["itens_compra"][0]["destinos"][0]["quantidade"] == 5
     # finaliza a compra do mercadinho P ontem às 21:10 (hora local): contam as quebras de hoje 00:00 em diante
     ontem = (datetime.now(FUSO) - timedelta(days=1)).replace(hour=21, minute=10, second=0, microsecond=0)
-    r = await client.post("/api/compras/finalizar", headers=admin, json={"mercadinho_id": "P"})
-    assert r.status_code == 201, r.text
-    await db.finalizacoes_compra.update_one({"_id": r.json()["id"]}, {"$set": {"finalizada_em": ontem.astimezone(timezone.utc)}})
+    await marca_fim(db, "P", ontem.astimezone(timezone.utc))
     hoje_cedo = datetime.now(FUSO).replace(hour=0, minute=0, second=1, microsecond=0)
     await levantamento(db, "P", ontem.astimezone(timezone.utc) + timedelta(minutes=10), {"1001": 7}, aid="lev-ontem")  # antes do corte
     await db.acertos.update_one({"_id": "lev-antes"}, {"$set": {"fechado_em": hoje_cedo.astimezone(timezone.utc)}})
@@ -51,8 +59,7 @@ async def test_finalizar_compra_e_quebras_somam_na_lista(client, admin, cenario,
     assert p["finalizada_por_nome"] and p["quebras_desde"]
     assert next(f for f in fins if f["mercadinho_id"] == "A")["finalizada_em"] is None
     _, h = await criar_funcionario("operador_mercadinho")
-    assert (await client.post("/api/compras/finalizar", headers=h, json={"mercadinho_id": "P"})).status_code == 403
-    assert (await client.post("/api/compras/finalizar", headers=admin, json={"mercadinho_id": "nao"})).status_code == 404
+    assert (await client.post("/api/compras/finalizar", headers=h, json={})).status_code == 403
 
 
 async def test_quebra_sem_pedido_do_planograma_tambem_entra(client, admin, cenario, db):  # noqa: F811
@@ -113,8 +120,7 @@ async def test_ocorrencias_depois_do_ultimo_levantamento_entram_na_lista(client,
     assert (d["quantidade"], d["quebra"], d["quebra_ocorrencia"]) == (7, 2, 2)
     assert res["geracao"]["resumo"]["unidades_quebra_ocorrencia"] == 2
     # compra do P finalizada: as ocorrências registradas antes dela já foram para aquela lista
-    r = await client.post("/api/compras/finalizar", headers=admin, json={"mercadinho_id": "P"})
-    assert r.status_code == 201, r.text
+    await marca_fim(db, "P")
     res = await gerar(client, admin)
     d = next(x for x in res["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
     assert (d["quantidade"], d["quebra_ocorrencia"]) == (5, 0)
