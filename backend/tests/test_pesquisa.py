@@ -17,6 +17,8 @@ async def pegar(client, h, merc="P", dia=None, esperado=201):
 
 
 async def acao(client, h, pid, nome, esperado=200, **corpo):
+    if nome in ("almoco", "fim-expediente") and "horario_gravacao" not in corpo:
+        corpo["horario_gravacao"] = "10:00"
     r = await client.post(f"/api/pesquisa/{pid}/{nome}", headers=h, json=corpo or None)
     assert r.status_code == esperado, r.text
     return r.json()
@@ -237,3 +239,25 @@ async def test_nao_houve_quebra_recusa_com_ocorrencia(client, admin, base):
     r = await acao(client, admin, p["id"], "sem-quebra", esperado=409)
     assert "houve quebra" in r["detail"]
     await acao(client, admin, p["id"], "terminar")
+
+
+async def test_pausa_pede_horario_da_gravacao(client, admin, base):
+    """08/12/2026: na pausa o operador informa o horário da gravação em que parou, para continuar dali na volta."""
+    pid = (await pegar(client, admin))["id"]
+    for ruim in ("", "25:00", "14:61", "abc"):
+        r = await acao(client, admin, pid, "almoco", esperado=422, horario_gravacao=ruim)
+        assert "horário da gravação" in r["detail"]
+    r = await client.post(f"/api/pesquisa/{pid}/almoco", headers=admin)  # sem corpo
+    assert r.status_code == 422
+    a = await acao(client, admin, pid, "almoco", horario_gravacao="9:05")
+    assert a["situacao"] == "almoco" and a["horario_gravacao"] == "09:05"
+    assert a["eventos"][-1]["horario_gravacao"] == "09:05"
+    v = await acao(client, admin, pid, "voltar-almoco")
+    assert v["horario_gravacao"] == "09:05"  # na volta mostra de onde continuar
+    await acao(client, admin, pid, "fim-expediente", esperado=422, horario_gravacao="")
+    f = await acao(client, admin, pid, "fim-expediente", horario_gravacao="17:42:10")
+    assert f["horario_gravacao"] == "17:42" and f["eventos"][-1]["horario_gravacao"] == "17:42"
+    meu = (await client.get("/api/pesquisa/meu-dia", headers=admin)).json()
+    assert meu["horario_gravacao"] == "17:42"
+    # pausa fora de hora continua recusando pela situação (409), antes de olhar o horário
+    await acao(client, admin, pid, "almoco", esperado=409, horario_gravacao="xx")

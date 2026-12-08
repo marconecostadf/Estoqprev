@@ -24,7 +24,7 @@ async def test_cada_operador_abre_o_seu(client, admin, base, criar_funcionario, 
     # aparece em andamento para todos, com quem abriu; "aberto" do local é o de quem pede
     lst = (await client.get("/api/acertos", headers=op1)).json()
     assert [(a["numero"], a["criado_por_nome"], a["meu"]) for a in lst["em_andamento"]] == [
-        (a1["numero"], "TESTE Ana Maria Souza", True), (a2["numero"], "TESTE Bruno Lima", False)]
+        (a1["numero"], "TESTE Ana", True), (a2["numero"], "TESTE Bruno", False)]
     assert lst["em_andamento"][0]["local_nome"] == "Estoque central"
     assert lst["locais"][0]["aberto"]["id"] == a1["id"]
     assert (await client.get("/api/acertos", headers=op2)).json()["locais"][0]["aberto"]["id"] == a2["id"]
@@ -43,7 +43,7 @@ async def test_cada_operador_abre_o_seu(client, admin, base, criar_funcionario, 
     assert await db.acerto_itens.count_documents({"acerto_id": a2["id"]}) == 0  # nada foi salvo
     res = (await client.get(f"/api/acertos/{a2['id']}", headers=op2)).json()
     coca = next(p for p in res["produtos"] if p["produto_codigo"] == "1001")
-    assert coca["em_outro"] == {"numero": a1["numero"], "criado_por_nome": "TESTE Ana Maria Souza"}
+    assert coca["em_outro"] == {"numero": a1["numero"], "criado_por_nome": "TESTE Ana"}
     assert (await dif(client, op2, a2["id"], {"2001": -1})).status_code == 200
 
     # cada um conclui o seu; o saldo do central soma as duas quebras
