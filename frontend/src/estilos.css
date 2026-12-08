@@ -519,3 +519,8 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 /* Desempenho na pesquisa (07/12/2026) */
 .grade-ranking { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: .75rem; margin: 1rem 0; }
 .lista-ranking { margin: 0; padding-left: 1.25rem; display: grid; gap: .4rem; }
+
+/* Alterar orçamento: foto da pessoa com a área para trocar (08/12/2026) */
+.orc-foto { display: flex; gap: .7rem; align-items: flex-start; margin-bottom: .8rem; flex-wrap: wrap; }
+.orc-foto > div:last-child { flex: 1; min-width: 180px; }
+.orc-foto .foto-pessoa.mini, .orc-foto .midia-vazia.mini { width: 96px; height: 96px; aspect-ratio: 1; object-fit: cover; }

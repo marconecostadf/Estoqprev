@@ -374,9 +374,13 @@ async def alterar_pessoa(p: dict, campos: dict, usuario: dict, origem: str | Non
 
 
 @router.put("/pessoas/{pid}/midia/{tipo}")
-async def trocar_midia(pid: str, tipo: str, arquivo: UploadFile = File(...), usuario: dict = Depends(pode)):
+async def trocar_midia(pid: str, tipo: str, arquivo: UploadFile = File(...), usuario: dict = Depends(pode_orcar)):
+    """Troca a foto ou o vídeo. A foto também pode ser trocada em "Alterar orçamento" da ocorrência (08/12/2026):
+    por isso quem tem Ocorrências troca a foto; o vídeo continua só para quem tem Pessoas."""
     if tipo not in ("foto", "video"):
         raise HTTPException(404, "Use foto ou video.")
+    if tipo == "video" and "pessoas" not in usuario["permissoes"]:
+        raise HTTPException(403, "Seu perfil não tem acesso a esta tela.")
     p = await _pessoa(pid)
     novo = await midias.salvar(arquivo, tipo, pid)
     await midias.apagar(p.get(f"{tipo}_id"))

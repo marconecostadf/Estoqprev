@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { TELAS } from '../telas'
-import { dataBR, dataHora, real } from '../formatos'
+import { dataBR, dataHora, doisNomes, real } from '../formatos'
 
 const TIPOS_MOV = {
   entrada_manual: 'Entrada manual', ajuste_entrada: 'Ajuste para mais', ajuste_saida: 'Ajuste para menos',
@@ -39,7 +39,7 @@ export default function Inicio() {
 
   return (
     <section>
-      <h2>Olá, {usuario.nome}</h2>
+      <h2>Olá, {doisNomes(usuario.nome)}</h2>
       <p className="sutil">Perfil: {usuario.perfil_nome}</p>
       <InstalarApp />
       <AtivarNotificacoes usuario={usuario} />
