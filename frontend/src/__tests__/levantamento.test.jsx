@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
 
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'acerto_estoque'] }
-const LEV = { id: 'a1', numero: 2, situacao: 'aberto', local: 'central', local_nome: 'Estoque central', criado_em: '2026-12-03T10:00:00Z', criado_por_nome: 'Admin Teste' }
+const LEV = { id: 'a1', numero: 2, situacao: 'aberto', local: 'central', local_nome: 'Estoque central', criado_em: '2026-12-03T10:00:00Z', criado_por_nome: 'Admin Teste', meu: true }
 const COCA = { produto_codigo: '1001', produto_nome: 'TESTE Coca', codigo_barras: '789', saldo: 20, quantidade: 20, diferenca: 0, salvo: false, aba: 'todos' }
 const BACON = { produto_codigo: '2001', produto_nome: 'TESTE Pipoca Bacon', codigo_barras: null, saldo: 4, quantidade: 4, diferenca: 0, salvo: false, aba: 'todos' }
 const resumo = { salvos: 0, todos: 2, menor: 0, maior: 0, para_menos: 0, para_mais: 0, achado_ocorrencia: 0 }
@@ -211,4 +211,45 @@ test('marcou errado: trocar o número corrige a quebra na hora e o outro sinal i
   expect(screen.getByRole('tab', { name: 'Menor (0)' })).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Voltar' }))
   expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ itens: [{ produto_codigo: '1001', diferenca: 2 }] })
+})
+
+test('08/12: cada operador abre o seu; em andamento aparece para todos e o de outro só se vê', async () => {
+  const meu = { ...LEV, id: 'a1', numero: 2, meu: true }
+  const outro = { ...LEV, id: 'a3', numero: 3, criado_por_nome: 'TESTE Bruno Lima', meu: false }
+  const lista = {
+    locais: [{ local: 'central', mercadinho_id: null, nome: 'Estoque central', aberto: meu, em_andamento: [meu, outro], ultima_contagem: null },
+      { local: 'mercadinho', mercadinho_id: 'P', nome: 'Mercadinho P', aberto: null, em_andamento: [], ultima_contagem: null }],
+    em_andamento: [{ ...meu, local_nome: 'Estoque central' }, { ...outro, local_nome: 'Estoque central' }],
+    fechados: [],
+  }
+  const doOutro = { ...ESTADO, acerto: outro, produtos: [{ ...COCA, em_outro: undefined }, BACON] }
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /acertos': () => [200, lista], 'GET /acertos/a3': () => [200, doOutro] })
+  renderizar('/levantamento-quebras', { logadoComo: U })
+  const cartao = await screen.findByTestId('em-andamento')
+  expect(within(cartao).getAllByText('Em andamento', { selector: '.etiqueta' })).toHaveLength(2)
+  expect(cartao).toHaveTextContent('TESTE Bruno Lima')
+  expect(within(cartao).getByRole('button', { name: 'Continuar' })).toBeInTheDocument()
+  await escolher('Estoque central')
+  expect(screen.getByRole('option', { name: 'Estoque central (seu em andamento)' })).toBeInTheDocument()
+  expect(screen.getByTestId('outros-aqui')).toHaveTextContent('nº 3 de TESTE Bruno Lima')
+
+  await userEvent.click(within(cartao).getByRole('button', { name: 'Ver' }))
+  expect(await screen.findByTestId('situacao')).toHaveTextContent('Em andamento')
+  expect(screen.getByText(/só vê/)).toBeInTheDocument()
+  expect(screen.queryByLabelText('Quantidade da quebra de TESTE Coca')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Concluir levantamento' })).not.toBeInTheDocument()
+  // o administrador pode cancelar o esquecido
+  expect(screen.getByRole('button', { name: 'Cancelar levantamento de TESTE Bruno Lima' })).toBeInTheDocument()
+})
+
+test('08/12: produto já lançado no levantamento de outro operador fica bloqueado', async () => {
+  const estado = { ...ESTADO, produtos: [{ ...COCA, em_outro: { numero: 3, criado_por_nome: 'TESTE Bruno Lima' } }, BACON] }
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /acertos': () => [200, locais()], 'POST /acertos': () => [201, estado], 'GET /acertos/a1': () => [200, estado] })
+  renderizar('/levantamento-quebras', { logadoComo: U })
+  await escolher('Estoque central')
+  await userEvent.click(await screen.findByRole('button', { name: 'Novo levantamento' }))
+  expect(await screen.findByTestId('em-outro')).toHaveTextContent('Já lançado no levantamento nº 3 de TESTE Bruno Lima')
+  expect(screen.queryByLabelText('Quantidade da quebra de TESTE Coca')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Quantidade da quebra de TESTE Pipoca Bacon')).toBeInTheDocument()
+  expect(screen.getByTestId('situacao')).toHaveTextContent('Em andamento')
 })
