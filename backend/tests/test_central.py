@@ -259,7 +259,7 @@ async def test_historico_grava_funcionario_e_filtra(client, admin, produtos, cri
     await client.post("/api/central/ajustes", headers=token, json={"lote_id": lote["id"], "quantidade": -1, "motivo": "Quebra"})
     h = (await client.get("/api/central/historico", headers=admin)).json()
     assert h["total"] == 3
-    assert [i["funcionario_nome"] for i in h["itens"]] == ["Operador Central Teste", "Operador Central Teste", "Admin Teste"]
+    assert [i["funcionario_nome"] for i in h["itens"]] == ["Operador Central", "Operador Central", "Admin Teste"]  # só os dois primeiros nomes (08/12)
     campos = {"tipo", "produto_codigo", "produto_nome", "lote_id", "quantidade", "custo_unitario", "valor_total",
               "origem", "destino", "funcionario_nome", "data", "motivo", "validade"}
     assert campos <= set(h["itens"][0])

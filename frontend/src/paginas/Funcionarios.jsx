@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { doisNomes } from '../formatos'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 
@@ -79,7 +80,7 @@ export default function Funcionarios() {
         {lista.map((f) => (
           <li key={f.id} className="cartao item">
             <div>
-              <strong>{f.nome}</strong>{' '}
+              <strong title={f.nome}>{doisNomes(f.nome)}</strong>{' '}
               {f.acesso === 'pendente' ? <span className="etiqueta destaque">Aguardando aprovação</span>
                 : f.acesso === 'recusado' ? <span className="etiqueta cinza">Acesso recusado</span>
                   : !f.ativo && <span className="etiqueta cinza">Inativo</span>}

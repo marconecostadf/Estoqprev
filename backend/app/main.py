@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
@@ -9,6 +10,7 @@ from .db import conectar, desconectar
 from .avisos import rotina_avisos
 from .routers import acertos, desempenho_pesquisa, niveis_central, push, auditoria, auth, central, cobranca, compras, critica, dashboard, lista_compra, funcionarios, menu, mercadinhos, ocorrencias, parametros, perdas, perfis, pesquisa, pessoas, planograma, recebimento_central, separacao, sindicos, validade
 from .seed import garantir_dados_iniciais
+from .util import encurtar_nomes
 
 
 @asynccontextmanager
@@ -24,8 +26,14 @@ async def lifespan(app: FastAPI):
     await desconectar()
 
 
+class RespostaJSON(JSONResponse):
+    """Resposta padrão: nomes de operadores com só os dois primeiros nomes (pedido 08/12/2026)."""
+    def render(self, content) -> bytes:
+        return super().render(encurtar_nomes(content))
+
+
 def criar_app(com_lifespan: bool = True) -> FastAPI:
-    app = FastAPI(title="ESTOQPREV", lifespan=lifespan if com_lifespan else None)
+    app = FastAPI(title="ESTOQPREV", lifespan=lifespan if com_lifespan else None, default_response_class=RespostaJSON)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

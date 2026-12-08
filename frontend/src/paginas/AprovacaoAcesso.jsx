@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
-import { dataBR, dataHora } from '../formatos'
+import { dataBR, dataHora, doisNomes } from '../formatos'
 
 function Pedido({ f, perfis, aoDecidir }) {
   const [perfil, setPerfil] = useState('')
   return (
     <li className="cartao" data-testid="pedido-acesso">
-      <strong>{f.nome}</strong>
+      <strong title={f.nome}>{doisNomes(f.nome)}</strong>
       <div className="sutil">{f.email} · nascimento {f.data_nascimento ? dataBR(f.data_nascimento) : '—'} · pediu em {dataHora(f.criado_em)}</div>
       <div className="linha-campos">
         <div>
@@ -42,7 +42,7 @@ export default function AprovacaoAcesso() {
     setErro(''); setOk('')
     try {
       await api(`/funcionarios/${f.id}/${acao}`, { metodo: 'POST', corpo: acao === 'aprovar' ? { perfil_id } : undefined })
-      setOk(acao === 'aprovar' ? `Acesso de ${f.nome} aprovado.` : `Acesso de ${f.nome} recusado.`)
+      setOk(acao === 'aprovar' ? `Acesso de ${doisNomes(f.nome)} aprovado.` : `Acesso de ${doisNomes(f.nome)} recusado.`)
       carregar()
     } catch (e) { setErro(e.message) }
   }

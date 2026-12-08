@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { doisNomes } from '../formatos'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { TELAS, montarGrupos } from '../telas'
@@ -55,7 +56,7 @@ export default function Layout({ children }) {
           <NavLink to="/minha-senha">Minha senha</NavLink>
         </nav>
         <div className="lateral-rodape">
-          <div className="quem"><strong>{usuario.nome}</strong><span>{usuario.perfil_nome}</span></div>
+          <div className="quem"><strong>{doisNomes(usuario.nome)}</strong><span>{usuario.perfil_nome}</span></div>
           <button className="secundario" onClick={sair}>Sair</button>
         </div>
       </aside>
