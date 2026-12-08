@@ -123,3 +123,13 @@ test('recebimento mostra só o código de barras', async () => {
   expect(it).toHaveTextContent('7891000')
   expect(it.textContent).not.toMatch(/COD77/)
 })
+
+test('pausa no central aparece como envio obrigatório com Levar e Trazer', async () => {
+  const PZ = { mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', prioritario: true, itens: [
+    { id: 'sp', situacao: 'reservada', origem: 'pausa', produto_codigo: '1001', produto_nome: 'TESTE Coca', quantidade: 10,
+      troca: 6, validade: '2026-12-15', situacao_validade: 'alerta', dias_para_vencer: 7 }] }
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /separacao': () => [200, { mercadinhos: [PZ], contagem: CONT }] })
+  renderizar('/separacao', { logadoComo: U })
+  expect(await screen.findByTestId('pausa-sep')).toHaveTextContent(
+    'Pausa no central: envio obrigatório · Levar 10 un · Trazer 6 un de volta para o central (troca)')
+})

@@ -107,7 +107,9 @@ async def listar(situacao: Literal["atencao", "vencido", "alerta", "todos"] = "a
     resumo = {"vencidos": sum(1 for i in itens if i["situacao_validade"] == "vencido"),
               "vencendo": sum(1 for i in itens if i["situacao_validade"] == "alerta"),
               "valor": round(sum(i["valor"] or 0 for i in itens), 2), "prazo_dias": prazo}
+    prio = next((m for m in mercs.values() if m.get("prioritario")), None)
     return {"itens": itens, "resumo": resumo,
+            "prioritario": {"id": prio["_id"], "nome": prio["nome"]} if prio else None,
             "mercadinhos": [{"id": m["_id"], "nome": m["nome"]} for m in sorted(mercs.values(), key=lambda m: m["nome"])]}
 
 
@@ -186,3 +188,124 @@ async def transferir(dados: Transferencia, usuario: dict = Depends(pode)):
 async def historico(limite: int = Query(100, ge=1, le=500), _: dict = Depends(pode)):
     cur = get_db().transferencias.find({}).sort("data", -1).limit(limite)
     return [saida(t) async for t in cur]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Transferência com pausa no estoque central (08/12/2026) — regras em app/pausas.py
+# ---------------------------------------------------------------------------------------------------------------
+class Pausa(BaseModel):
+    origem: Lado
+    quantidade: int = Field(gt=0)
+    motivo: str | None = Field(default=None, max_length=200)
+    custo_unitario: float | None = Field(default=None, gt=0)
+
+
+@router.post("/pausa", status_code=201)
+async def criar_pausa(dados: Pausa, usuario: dict = Depends(pode)):
+    """Tira o produto (validade próxima) do mercadinho ou do lote do central e deixa em pausa no central,
+    reservado para o mercadinho prioritário, que recebe obrigatoriamente na próxima lista de compra."""
+    db = get_db()
+    params = await ler_parametros()
+    prazos = await prazos_transferencia(db)
+    o, q = dados.origem, dados.quantidade
+    prio = await db.mercadinhos.find_one({"prioritario": True, "ativo": True})
+    if not prio:
+        raise HTTPException(422, "Nenhum mercadinho está marcado como prioritário. Marque um em Mercadinhos.")
+    agora = datetime.now(timezone.utc)
+    if o.tipo == "mercadinho":
+        reg = await registro_por_id(o.registro_id) if o.registro_id else None
+        if not reg:
+            raise HTTPException(404, "Produto não encontrado no mercadinho (envie de novo o arquivo de validade em Importar planograma).")
+        if reg["mercadinho_id"] == prio["_id"]:
+            raise HTTPException(422, f"Este produto já está no mercadinho prioritário ({prio['nome']}).")
+        origem_merc = await db.mercadinhos.find_one({"_id": reg["mercadinho_id"]})
+        codigo, nome, validade = reg["produto_codigo"], reg.get("nome"), reg.get("validade")
+        custo = dados.custo_unitario or await _custo(reg["mercadinho_id"], codigo, params["percentual_custo"])
+    else:
+        lote = await db.lotes_central.find_one({"_id": o.lote_id}) if o.lote_id else None
+        if not lote:
+            raise HTTPException(404, "Lote do estoque central não encontrado.")
+        origem_merc = None
+        codigo, nome, validade, custo = lote["produto_codigo"], lote.get("produto_nome"), lote.get("validade"), lote["custo_unitario"]
+    prazo = prazos.get(codigo, params["prazo_alerta_validade_dias"])
+    sit, dias = situacao_validade(validade, prazo)
+    if sit != "alerta":
+        raise HTTPException(422, f"A pausa no central é só para produto com validade próxima (até {prazo} dias para vencer).")
+    if not custo:
+        raise HTTPException(422, "Sem preço na tabela do mercadinho para calcular o custo: informe o custo por unidade.")
+    nome_origem = origem_merc["nome"] if origem_merc else "Estoque central"
+    motivo = (dados.motivo or "").strip() or "Validade próxima — pausa no central para o prioritário"
+    prod = await db.produtos.find_one({"codigo": codigo}) or {}
+    pausa = marca_teste({
+        "_id": str(uuid.uuid4()), "situacao": "em_pausa", "produto_codigo": codigo, "produto_nome": nome or prod.get("nome"),
+        "codigo_barras": prod.get("codigo_barras"), "quantidade": q, "validade": validade, "custo_unitario": round(custo, 4),
+        "valor": valor(q, custo), "motivo": motivo,
+        "origem_tipo": o.tipo, "origem_mercadinho_id": origem_merc["_id"] if origem_merc else None, "origem_nome": nome_origem,
+        "destino_mercadinho_id": prio["_id"], "destino_nome": prio["nome"],
+        "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"], "criado_em": agora,
+    })
+    destino_nome = f"Estoque central (em pausa para {prio['nome']})"
+    transf = marca_teste({
+        "_id": str(uuid.uuid4()), "data": agora, "produto_codigo": codigo, "produto_nome": pausa["produto_nome"],
+        "quantidade": q, "validade": validade, "situacao_validade": sit, "custo_unitario": pausa["custo_unitario"],
+        "valor": pausa["valor"], "motivo": motivo, "pausa_id": pausa["_id"],
+        "origem_tipo": o.tipo, "origem_mercadinho_id": pausa["origem_mercadinho_id"], "origem_nome": nome_origem,
+        "destino_tipo": "pausa", "destino_mercadinho_id": None, "destino_nome": destino_nome,
+        "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"],
+    })
+    if o.tipo == "mercadinho":
+        if not await baixar_quantidade(reg["_id"], q, agora):
+            raise HTTPException(422, f"{nome_origem} tem só {reg['quantidade']} unidade(s) com esta validade.")
+    else:
+        _, mov = await sair_do_central(usuario, lote["_id"], q, "pausa", motivo, destino_nome,
+                                       {"pausa_id": pausa["_id"], "transferencia_id": transf["_id"]})
+        pausa["movimentacao_central_id"] = mov["_id"]
+    pausa["transferencia_id"] = transf["_id"]
+    await db.pausas_central.insert_one(pausa)
+    await db.transferencias.insert_one(transf)
+    await registrar("pausa_central", usuario, "pausa_central", pausa["_id"], {
+        "produto": codigo, "quantidade": q, "de": nome_origem, "para": prio["nome"], "validade": validade})
+    return saida(pausa)
+
+
+@router.get("/pausas")
+async def listar_pausas(situacao: Literal["em_pausa", "enviada", "cancelada", "todas"] = "em_pausa", _: dict = Depends(pode)):
+    db = get_db()
+    filtro = {} if situacao == "todas" else {"situacao": situacao}
+    pausas = [p async for p in db.pausas_central.find(filtro).sort("criado_em", -1).limit(300)]
+    ids = [p["separacao_id"] for p in pausas if p.get("separacao_id")]
+    seps = {s["_id"]: s async for s in db.separacoes.find({"_id": {"$in": ids}})} if ids else {}
+    prio = await db.mercadinhos.find_one({"prioritario": True, "ativo": True})
+    out = []
+    for p in pausas:
+        s = seps.get(p.get("separacao_id"))
+        if s and s["situacao"] != "cancelada":
+            p["separacao_situacao"] = s["situacao"]
+            p["reabastecimento"], p["troca"] = s.get("reabastecimento", 0), s.get("troca", 0)
+        out.append(saida(p))
+    return {"pausas": out, "prioritario": {"id": prio["_id"], "nome": prio["nome"]} if prio else None}
+
+
+@router.post("/pausas/{pausa_id}/cancelar")
+async def cancelar_pausa(pausa_id: str, usuario: dict = Depends(pode)):
+    """Desiste da pausa: o produto, que já está no central, entra no saldo (lote da validade)."""
+    db = get_db()
+    p = await db.pausas_central.find_one({"_id": pausa_id})
+    if not p or p["situacao"] != "em_pausa":
+        raise HTTPException(404, "Pausa não encontrada ou já enviada.")
+    if p.get("separacao_id") and await db.separacoes.count_documents({"_id": p["separacao_id"], "situacao": "separada"}):
+        raise HTTPException(422, "A pausa já foi separada para o envio. Desfaça a separação antes de cancelar.")
+    r = await db.pausas_central.update_one({"_id": pausa_id, "situacao": "em_pausa"}, {"$set": {
+        "situacao": "cancelada", "cancelada_em": datetime.now(timezone.utc), "cancelada_por_nome": usuario["nome"]}})
+    if r.modified_count == 0:
+        raise HTTPException(409, "A pausa mudou ao mesmo tempo. Atualize a tela.")
+    if p.get("separacao_id"):
+        await db.separacoes.update_many({"_id": p["separacao_id"], "situacao": "reservada"}, {"$set": {
+            "situacao": "cancelada", "cancelada_em": datetime.now(timezone.utc), "cancelada_por": "Pausa cancelada"}})
+    prod = await db.produtos.find_one({"codigo": p["produto_codigo"]}) or {"codigo": p["produto_codigo"], "nome": p.get("produto_nome")}
+    lote, mov, _ = await entrar_no_central(usuario, prod, p["quantidade"], p.get("validade"), p["custo_unitario"],
+                                           "Pausa cancelada: produto entra no saldo do central", "pausa_cancelada",
+                                           f"Pausa de {p['origem_nome']}", {"pausa_id": pausa_id})
+    await registrar("pausa_central_cancelada", usuario, "pausa_central", pausa_id,
+                    {"produto": p["produto_codigo"], "quantidade": p["quantidade"]})
+    return saida(await db.pausas_central.find_one({"_id": pausa_id}))

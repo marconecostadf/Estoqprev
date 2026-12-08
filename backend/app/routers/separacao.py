@@ -129,6 +129,8 @@ async def _enviar(sep_id: str, usuario: dict) -> dict:
     s = await _uma(sep_id)
     if s["situacao"] != "separada":
         raise HTTPException(422, f"{s.get('produto_nome')}: só dá para enviar o que já foi separado.")
+    if s.get("origem") == "pausa":
+        return await _enviar_pausa(s, usuario)
     lote = await get_db().lotes_central.find_one({"_id": s["lote_id"]}) or {}
     prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
     if situacao_validade(lote.get("validade"), prazo)[0] == "vencido":
@@ -150,6 +152,31 @@ async def _enviar(sep_id: str, usuario: dict) -> dict:
                     {"produto": s["produto_codigo"], "mercadinho": s.get("mercadinho_nome"), "quantidade": s["quantidade"],
                      "validade": lote.get("validade")})
     novo["movimentacao_central_id"] = mov["_id"]
+    return novo
+
+
+async def _enviar_pausa(s: dict, usuario: dict) -> dict:
+    """Envio obrigatório da pausa (08/12/2026): o produto já estava fora do saldo do central. Se houver troca,
+    o que volta do prioritário entra na fila do Recebimento estoque central (validade digitada lá)."""
+    from .recebimento_central import criar_pendente  # import aqui: evita ciclo entre routers
+    db = get_db()
+    agora = datetime.now(timezone.utc)
+    novo = await _trocar(s, "separada", {"$set": {"situacao": "enviada", "enviado_em": agora,
+                                                  "enviado_por_id": usuario["_id"], "enviado_por_nome": usuario["nome"]}})
+    await db.pausas_central.update_one({"_id": s["pausa_id"]}, {"$set": {
+        "situacao": "enviada", "enviado_em": agora, "enviado_por_nome": usuario["nome"],
+        "reabastecimento": s.get("reabastecimento", 0), "troca": s.get("troca", 0)}})
+    if s.get("troca"):
+        produto = await db.produtos.find_one({"codigo": s["produto_codigo"]}) or \
+            {"codigo": s["produto_codigo"], "nome": s.get("produto_nome"), "codigo_barras": s.get("codigo_barras")}
+        rec = await criar_pendente(usuario, produto, s["troca"], s.get("custo_unitario") or 0, "troca_pausa",
+                                   extra={"separacao_id": s["_id"], "pausa_id": s["pausa_id"],
+                                          "mercadinho_id": s["mercadinho_id"], "mercadinho_nome": s.get("mercadinho_nome")})
+        await db.separacoes.update_one({"_id": s["_id"]}, {"$set": {"recebimento_central_id": rec["_id"]}})
+        novo["recebimento_central_id"] = rec["_id"]
+    await registrar("separacao_enviada", usuario, "separacao", s["_id"],
+                    {"produto": s["produto_codigo"], "mercadinho": s.get("mercadinho_nome"), "quantidade": s["quantidade"],
+                     "validade": s.get("validade"), "pausa": True, "troca": s.get("troca", 0)})
     return novo
 
 
