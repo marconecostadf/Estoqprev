@@ -19,6 +19,8 @@ async def conectar(mongo_url: str | None = None, db_name: str | None = None) -> 
     await _db.movimentacoes_central.create_index([("data", -1)])
     await _db.separacoes.create_index([("situacao", 1), ("mercadinho_id", 1), ("produto_codigo", 1)])
     await _db.itens_compra.create_index([("geracao_id", 1)])
+    # Histórico de compras finalizadas fica só 90 dias: o MongoDB apaga sozinho depois disso (08/12/2026)
+    await _db.compras_finalizadas.create_index([("finalizada_em", 1)], expireAfterSeconds=90 * 24 * 3600)
     await _db.importacoes.create_index([("mercadinho_id", 1), ("data", -1)])
     await _db.precos_mercadinho.create_index([("mercadinho_id", 1), ("produto_codigo", 1)])
     await _db.produtos_mercadinho.create_index([("mercadinho_id", 1), ("validade", 1)])
