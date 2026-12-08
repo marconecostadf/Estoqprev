@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { duracao } from '../componentes/AgendaPesquisa'
-import { dataBR } from '../formatos'
+import { dataBR, doisNomes } from '../formatos'
 
 // Desempenho na pesquisa (07/12/2026): tempo de conferência das ocorrências por funcionário.
 // Só o administrador vê. Conta o trabalhado a partir de 07/12 (data em que o funcionário trabalhou),
@@ -59,7 +59,7 @@ export default function DesempenhoPesquisa() {
           <label htmlFor="dp-func">Funcionário</label>
           <select id="dp-func" {...campo('operador_id')}>
             <option value="">Todos</option>
-            {(d?.operadores || []).map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
+            {(d?.operadores || []).map((o) => <option key={o.id} value={o.id}>{doisNomes(o.nome)}</option>)}
           </select>
         </div>
       </div>

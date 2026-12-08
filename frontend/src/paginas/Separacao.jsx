@@ -139,6 +139,12 @@ export default function Separacao() {
                 <Validade s={s} />
                 {s.lote_numero && <span className="sutil" data-testid="lote-sep">Lote {s.lote_numero}</span>}
                 {s.origem === 'compra' && <span className="etiqueta cinza">Compra no mercado</span>}
+                {s.origem === 'pausa' && (
+                  <div className="aviso" data-testid="pausa-sep">
+                    Pausa no central: envio obrigatório · Levar {s.quantidade} un
+                    {s.troca > 0 && <> · <strong>Trazer {s.troca} un de volta</strong> para o central (troca)</>}
+                  </div>
+                )}
                 {quem(s) && <div className="sutil">{quem(s)}</div>}
                 {aba === 'enviada' && <div className="sutil">Valor {real(s.valor)}</div>}
                 {s.situacao === 'separada' && (

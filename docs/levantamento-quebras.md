@@ -68,3 +68,18 @@ Pedido do Marcone: o campo de cada produto **vem vazio** e recebe a **quantidade
 11. Na ocorrência, tire o produto. No levantamento, o achado volta a 0.
 12. Toque **Concluir levantamento** e confirme. Abra um novo levantamento no mesmo mercadinho: o cabeçalho mostra a data e hora do anterior em "Última contagem".
 13. Escolha **Estoque central**, abra um levantamento, baixe 1 unidade de um produto e conclua. Em **Estoque central → Saldo** o saldo baixou 1, e no **Histórico** aparece "Levantamento: para menos".
+
+## Cada operador abre o seu (08/12/2026)
+- Antes havia um levantamento aberto por local, compartilhado. Agora **cada operador abre o seu**: um operador tem no máximo um em andamento por local, e outro operador pode abrir o dele no mesmo local.
+- Ao abrir, o levantamento aparece **Em andamento** para todos: cartão "Em andamento" no início da tela (local, número, quem abriu, quando) e etiqueta "Em andamento" dentro do levantamento. Na lista de locais, "(seu em andamento)" ou "(em andamento)".
+- Só quem abriu lança, conclui ou cancela. Os outros tocam **Ver** e só olham. O Administrador também pode cancelar o levantamento de outro (para limpar um esquecido).
+- ASSUMIDO: um produto já lançado (com quebra) no levantamento aberto de outro operador do mesmo local fica bloqueado ("Já lançado no levantamento nº X de Fulano"), para a quebra não ser contada duas vezes.
+- API: `GET /api/acertos` devolve `em_andamento` (todos os abertos, com `meu`) e, em cada local, `em_andamento` e `aberto` (o de quem pede). O levantamento traz `acerto.meu`; o produto lançado por outro traz `em_outro`.
+
+### Roteiro de teste manual
+1. Com `MODO_TESTE=true`, crie dois operadores de teste com "Levantamento de quebras" no perfil (ex.: TESTE Ana e TESTE Bruno).
+2. **No celular**, entre como TESTE Ana, escolha o Estoque central e toque **Novo levantamento**. Confira a etiqueta "Em andamento". Lance a quebra de 1 produto (Coca) e toque **Voltar**: o cartão "Em andamento" mostra o seu com **Continuar**.
+3. **No PC**, entre como TESTE Bruno, abra a tela: o cartão "Em andamento" mostra o da Ana com **Ver**. Toque **Ver**: dá para olhar, mas não há campo de quantidade nem Concluir.
+4. Ainda como Bruno, escolha o Estoque central: aparece "Também em andamento aqui: nº X de TESTE Ana". Toque **Novo levantamento**: abre o dele. A Coca aparece "Já lançado no levantamento nº X de TESTE Ana". Lance outro produto e conclua.
+5. Volte como Ana e conclua o dela. No Estoque central, confira que o saldo baixou nos dois produtos.
+6. Como Administrador, abra um levantamento de um operador e confira o botão "Cancelar levantamento de Fulano".

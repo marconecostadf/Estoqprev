@@ -41,7 +41,7 @@ from ..calculos import custo_de_compra, venda_pelo_percentual
 from ..db import get_db, marca_teste
 from ..security import exige, usuario_do_token
 from ..tempo_real import canais
-from ..util import saida
+from ..util import dois_nomes, saida
 from .central import sair_do_central
 from .recebimento_central import criar_pendente, desfazer_pendente
 from .parametros import ler_parametros
@@ -101,7 +101,7 @@ def _conferir_de(item: dict, de: str | None) -> None:
 def _barrar_outro_indo(item: dict, usuario: dict) -> None:
     """Item em "Indo buscar" só pode ser comprado por quem foi buscar (ou depois de alguém tocar em Voltar)."""
     if item["situacao"] == "indo_buscar" and item.get("indo_buscar_por_id") and item["indo_buscar_por_id"] != usuario["_id"]:
-        raise HTTPException(409, f"Outro operador ({item.get('indo_buscar_por_nome') or 'outra pessoa'}) está indo buscar este produto.")
+        raise HTTPException(409, f"Outro operador ({dois_nomes(item.get('indo_buscar_por_nome')) or 'outra pessoa'}) está indo buscar este produto.")
 
 
 async def _avisar(item: dict) -> None:
@@ -164,7 +164,7 @@ async def _minha_compra(db, usuario: dict) -> dict:
     async for i in db.itens_compra.find({"ativa": True, "situacao": {"$in": ["comprado", "indo_buscar"]}}):
         k = "comprado" if i["situacao"] == "comprado" else "indo_buscar"
         if i.get(f"{k}_por_id") and i[f"{k}_por_id"] != usuario["_id"]:
-            outros.add(i.get(f"{k}_por_nome") or "outro operador")
+            outros.add(dois_nomes(i.get(f"{k}_por_nome")) or "outro operador")
     return {"comprados": comprados, "indo": indo, "abastecimentos": abast, "outros": sorted(outros)}
 
 

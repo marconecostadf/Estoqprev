@@ -19,7 +19,12 @@ Regras combinadas com o Marcone:
 
 A diferença de cada produto é a quantidade informada menos o saldo no momento em que o produto foi salvo.
 Assim, uma entrada ou um envio feitos entre salvar e concluir não são apagados pelo levantamento.
-Um levantamento aberto por local. Nomes internos (acertos, acerto_itens, permissão acerto_estoque) mantidos
+- 08/12/2026: cada operador abre o SEU levantamento (antes era um aberto por local, compartilhado). Ao abrir, ele
+  aparece "em andamento" para todos, com o nome de quem abriu. Só quem abriu mexe, conclui ou cancela (o
+  administrador também pode cancelar o de outro, para limpar um esquecido); os outros só veem. Um operador tem
+  no máximo um aberto por local. ASSUMIDO: um produto já lançado (com quebra) no levantamento aberto de outro
+  operador do mesmo local não pode ser lançado de novo, para a quebra não ser contada duas vezes.
+Nomes internos (acertos, acerto_itens, permissão acerto_estoque) mantidos
 para não perder os dados já gravados.
 """
 import re
@@ -33,6 +38,7 @@ from pydantic import BaseModel, Field
 from ..auditoria import registrar
 from ..calculos import custo_de_compra
 from ..db import get_db, marca_teste
+from ..permissoes import PERFIL_ADMIN
 from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..verificacao import cruzar
@@ -86,6 +92,34 @@ async def _acerto(aid: str, aberto: bool = False) -> dict:
         textos = {"fechando": "está sendo concluído", "fechado": "já foi concluído", "cancelado": "foi cancelado"}
         raise HTTPException(409, f"Este levantamento {textos.get(a['situacao'], 'não está aberto')}.")
     return a
+
+
+def _eh_dono(a: dict, usuario: dict) -> bool:
+    return a.get("criado_por_id") == usuario["_id"]
+
+
+async def _meu_aberto(aid: str, usuario: dict) -> dict:
+    """O levantamento aberto, desde que seja de quem está mexendo."""
+    a = await _acerto(aid, aberto=True)
+    if not _eh_dono(a, usuario):
+        raise HTTPException(403, f"Este levantamento é de {a.get('criado_por_nome') or 'outro operador'}. "
+                                 "Abra o seu para lançar as quebras.")
+    return a
+
+
+async def _lancados_por_outros(a: dict) -> dict[str, dict]:
+    """{produto: levantamento} dos produtos com quebra salva nos levantamentos abertos de OUTROS operadores do
+    mesmo local."""
+    db = get_db()
+    outros = {o["_id"]: o async for o in db.acertos.find({**_filtro_local(a), "situacao": {"$in": ABERTOS},
+                                                          "_id": {"$ne": a["_id"]}})}
+    if not outros:
+        return {}
+    res: dict[str, dict] = {}
+    async for i in db.acerto_itens.find({"acerto_id": {"$in": list(outros)}, "diferenca": {"$ne": 0}}):
+        o = outros[i["acerto_id"]]
+        res[i["produto_codigo"]] = {"numero": o["numero"], "criado_por_nome": o.get("criado_por_nome")}
+    return res
 
 
 async def _produtos_do_central() -> dict[str, dict]:
@@ -165,7 +199,7 @@ def aba_de(diferenca: int | None) -> str:
     return "menor" if diferenca < 0 else "maior"
 
 
-async def montar(a: dict) -> dict:
+async def montar(a: dict, usuario: dict | None = None) -> dict:
     """Todos os produtos do local com a aba de cada um. Aberto: inclui os ainda não mexidos (quantidade começa
     no saldo). Fechado/cancelado: só os que foram salvos. No mercadinho, a falta mostra o que já foi achado em
     ocorrências."""
@@ -184,13 +218,18 @@ async def montar(a: dict) -> dict:
         for c, p in (await _produtos_do_local(a)).items():
             if c not in por_codigo:
                 produtos.append({**p, "quantidade": p["saldo"], "diferenca": 0, "salvo": False, "aba": "todos"})
+        outros = await _lancados_por_outros(a)
+        for p in produtos:
+            if p["produto_codigo"] in outros and not p.get("diferenca"):
+                p["em_outro"] = outros[p["produto_codigo"]]
     produtos.sort(key=lambda p: (p.get("produto_nome") or "").lower())
     menor = [p for p in produtos if p["aba"] == "menor"]
     maior = [p for p in produtos if p["aba"] == "maior"]
     anterior = await db.acertos.find_one({**_filtro_local(a), "situacao": "fechado", "_id": {"$ne": a["_id"]},
                                           "fechado_em": {"$lt": a.get("criado_em")}}, sort=[("fechado_em", -1)])
     return {
-        "acerto": saida(dict(a)) | {"local": _local(a), "local_nome": nome_local(a)}, "produtos": produtos,
+        "acerto": saida(dict(a)) | {"local": _local(a), "local_nome": nome_local(a),
+                                    "meu": bool(usuario) and _eh_dono(a, usuario)}, "produtos": produtos,
         "ultima_contagem": anterior["fechado_em"] if anterior else None,
         "resumo": {
             "salvos": len(salvos), "todos": len(produtos) - len(menor) - len(maior),
@@ -202,22 +241,26 @@ async def montar(a: dict) -> dict:
 
 
 @router.get("")
-async def listar(_: dict = Depends(pode)):
-    """Os locais (Estoque central e mercadinhos ativos), cada um com o levantamento aberto e a data da última
-    contagem, e os últimos concluídos."""
+async def listar(usuario: dict = Depends(pode)):
+    """Os locais (Estoque central e mercadinhos ativos), cada um com o levantamento aberto de quem pede (`aberto`),
+    os abertos de todos (`em_andamento`) e a data da última contagem; os em andamento de todos os locais e os
+    últimos concluídos."""
     db = get_db()
     locais = [{"local": "central", "mercadinho_id": None, "nome": LOCAL_CENTRAL}]
     async for m in db.mercadinhos.find({"ativo": True}).sort("nome", 1):
         locais.append({"local": "mercadinho", "mercadinho_id": m["_id"], "nome": m["nome"]})
     for l in locais:
         f = _filtro_local(l)
-        aberto = await db.acertos.find_one({**f, "situacao": {"$in": ABERTOS}})
+        abertos = [saida(a) | {"meu": _eh_dono(a, usuario)}
+                   async for a in db.acertos.find({**f, "situacao": {"$in": ABERTOS}}).sort("criado_em", 1)]
         ultimo = await db.acertos.find_one({**f, "situacao": "fechado"}, sort=[("fechado_em", -1)])
-        l["aberto"] = saida(aberto) if aberto else None
+        l["em_andamento"] = abertos
+        l["aberto"] = next((a for a in abertos if a["meu"]), None)
         l["ultima_contagem"] = ultimo["fechado_em"] if ultimo else None
     fechados = [saida(a) | {"local_nome": nome_local(a)}
                 async for a in db.acertos.find({"situacao": "fechado"}).sort("fechado_em", -1).limit(20)]
-    return {"locais": locais, "fechados": fechados}
+    em_andamento = [a | {"local_nome": l["nome"]} for l in locais for a in l["em_andamento"]]
+    return {"locais": locais, "em_andamento": em_andamento, "fechados": fechados}
 
 
 @router.post("", status_code=201)
@@ -230,8 +273,8 @@ async def criar(dados: NovoLevantamento | None = None, usuario: dict = Depends(p
         if not m:
             raise HTTPException(422, "Escolha um mercadinho ativo.")
         doc.update(mercadinho_id=m["_id"], mercadinho_nome=m["nome"])
-    if await db.acertos.find_one({**_filtro_local(doc), "situacao": {"$in": ABERTOS}}):
-        raise HTTPException(409, f"Já existe um levantamento aberto em {nome_local(doc)}. Continue o que está aberto ou cancele-o.")
+    if await db.acertos.find_one({**_filtro_local(doc), "situacao": {"$in": ABERTOS}, "criado_por_id": usuario["_id"]}):
+        raise HTTPException(409, f"Você já tem um levantamento em andamento em {nome_local(doc)}. Continue o seu ou cancele-o.")
     ultimo = await db.acertos.find_one({}, sort=[("numero", -1)])
     a = marca_teste({
         **doc, "_id": str(uuid.uuid4()), "numero": (ultimo or {}).get("numero", 0) + 1, "situacao": "aberto",
@@ -239,18 +282,18 @@ async def criar(dados: NovoLevantamento | None = None, usuario: dict = Depends(p
     })
     await db.acertos.insert_one(a)
     await registrar("acerto_aberto", usuario, "acerto", a["_id"], {"numero": a["numero"], "local": nome_local(a)})
-    return await montar(a)
+    return await montar(a, usuario)
 
 
 @router.get("/{aid}")
-async def ver(aid: str, _: dict = Depends(pode)):
-    return await montar(await _acerto(aid))
+async def ver(aid: str, usuario: dict = Depends(pode)):
+    return await montar(await _acerto(aid), usuario)
 
 
 @router.get("/{aid}/buscar")
-async def buscar(aid: str, busca: str, _: dict = Depends(pode)):
+async def buscar(aid: str, busca: str, usuario: dict = Depends(pode)):
     """Acha um produto do cadastro geral para incluir no levantamento (por nome, código ou código de barras)."""
-    a = await _acerto(aid, aberto=True)
+    a = await _meu_aberto(aid, usuario)
     termo = busca.strip()
     if len(termo) < 2:
         return []
@@ -266,7 +309,7 @@ async def buscar(aid: str, busca: str, _: dict = Depends(pode)):
 @router.put("/{aid}/itens")
 async def salvar_itens(aid: str, dados: ItensAcerto, usuario: dict = Depends(pode)):
     """Salva de uma vez as quantidades mexidas na tela (é chamado ao sair). O saldo ainda não muda."""
-    a = await _acerto(aid, aberto=True)
+    a = await _meu_aberto(aid, usuario)
     db = get_db()
     agora = datetime.now(timezone.utc)
     ultimos = {i.produto_codigo.strip(): i for i in dados.itens}  # se repetir, vale o último
@@ -277,6 +320,14 @@ async def salvar_itens(aid: str, dados: ItensAcerto, usuario: dict = Depends(pod
     faltando = [c for c in ultimos if c not in do_local and c not in cadastro]
     if faltando:  # valida tudo antes de gravar
         raise HTTPException(422, f"Produto {', '.join(faltando)} não encontrado.")
+    outros = await _lancados_por_outros(a)
+    repetidos = [c for c, i in ultimos.items() if c in outros and (i.diferenca != 0 or i.quantidade is not None)]
+    if repetidos:
+        c = repetidos[0]
+        nome = (do_local.get(c) or {}).get("produto_nome") or (cadastro.get(c) or {}).get("nome") or c
+        o = outros[c]
+        raise HTTPException(409, f"{nome} já foi lançado no levantamento nº {o['numero']} de {o['criado_por_nome']}. "
+                                 "Nada foi salvo; tire esse produto e saia de novo.")
     for codigo, item in ultimos.items():
         local, produto = do_local.get(codigo) or {}, cadastro.get(codigo) or {}
         saldo = local.get("saldo") or 0
@@ -300,15 +351,15 @@ async def salvar_itens(aid: str, dados: ItensAcerto, usuario: dict = Depends(pod
             {"acerto_id": aid, "produto_codigo": codigo},
             {"$set": campos, "$setOnInsert": marca_teste({"_id": str(uuid.uuid4())})}, upsert=True)
     await db.acertos.update_one({"_id": aid}, {"$set": {"atualizado_em": agora}})
-    return await montar(await _acerto(aid))
+    return await montar(await _acerto(aid), usuario)
 
 
 @router.delete("/{aid}/itens/{codigo}")
-async def voltar_item(aid: str, codigo: str, _: dict = Depends(pode)):
+async def voltar_item(aid: str, codigo: str, usuario: dict = Depends(pode)):
     """Desfaz o que foi salvo do produto (ele volta ao saldo, na aba "Todos os produtos")."""
-    await _acerto(aid, aberto=True)
+    await _meu_aberto(aid, usuario)
     await get_db().acerto_itens.delete_one({"acerto_id": aid, "produto_codigo": codigo})
-    return await montar(await _acerto(aid))
+    return await montar(await _acerto(aid), usuario)
 
 
 async def _custo(codigo: str) -> float:
@@ -326,7 +377,7 @@ async def _custo(codigo: str) -> float:
 async def fechar(aid: str, usuario: dict = Depends(pode)):
     """Conclui o levantamento. No central, aplica no saldo a diferença de cada produto salvo; no mercadinho só
     registra (o ajuste do estoque dele é feito no TouchPay)."""
-    a = await _acerto(aid, aberto=True)
+    a = await _meu_aberto(aid, usuario)
     db = get_db()
     itens = [i async for i in db.acerto_itens.find({"acerto_id": aid})]
     if not itens:
@@ -341,7 +392,7 @@ async def fechar(aid: str, usuario: dict = Depends(pode)):
             raise HTTPException(409, "Este levantamento já está sendo concluído.")
         await registrar("acerto_fechado", usuario, "acerto", aid, {"numero": a["numero"], "local": nome_local(a),
                                                                   "conferidos": len(itens), "para_mais": mais, "para_menos": menos})
-        return await montar(await _acerto(aid))
+        return await montar(await _acerto(aid), usuario)
     r = await db.acertos.update_one({"_id": aid, "situacao": "aberto"}, {"$set": {"situacao": "fechando"}})
     if not r.modified_count:
         raise HTTPException(409, "Este levantamento já está sendo concluído.")
@@ -385,13 +436,15 @@ async def fechar(aid: str, usuario: dict = Depends(pode)):
         "ajustes": ajustes, "unidades_para_mais": mais, "unidades_para_menos": menos}})
     await registrar("acerto_fechado", usuario, "acerto", aid, {"numero": a["numero"], "conferidos": len(itens),
                                                               "ajustes": ajustes, "para_mais": mais, "para_menos": menos})
-    return await montar(await _acerto(aid))
+    return await montar(await _acerto(aid), usuario)
 
 
 @router.post("/{aid}/cancelar")
 async def cancelar(aid: str, usuario: dict = Depends(pode)):
-    """Descarta o levantamento aberto sem mexer no saldo."""
+    """Descarta o levantamento aberto sem mexer no saldo. Só quem abriu ou o administrador."""
     a = await _acerto(aid, aberto=True)
+    if not _eh_dono(a, usuario) and usuario.get("perfil_id") != PERFIL_ADMIN:
+        raise HTTPException(403, f"Só {a.get('criado_por_nome') or 'quem abriu'} ou o administrador pode cancelar este levantamento.")
     await get_db().acertos.update_one({"_id": aid}, {"$set": {
         "situacao": "cancelado", "cancelado_em": datetime.now(timezone.utc), "cancelado_por_nome": usuario["nome"]}})
     await registrar("acerto_cancelado", usuario, "acerto", aid, {"numero": a["numero"]})

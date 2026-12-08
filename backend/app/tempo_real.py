@@ -4,6 +4,8 @@ import json
 
 from fastapi import WebSocket
 
+from .util import encurtar_nomes
+
 
 class Canais:
     def __init__(self) -> None:
@@ -20,7 +22,7 @@ class Canais:
         return len(self._conexoes.get(canal, set()))
 
     async def avisar(self, canal: str, mensagem: dict) -> None:
-        texto = json.dumps(mensagem, default=str)
+        texto = json.dumps(encurtar_nomes(mensagem), default=str)
         mortos = []
         for ws in list(self._conexoes.get(canal, set())):
             try:

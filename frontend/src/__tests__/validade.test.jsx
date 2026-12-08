@@ -82,3 +82,43 @@ test('do central para um mercadinho e histórico de transferências', async () =
   expect(t).toHaveTextContent('R$ 7,50 pelo custo')
   expect(t).toHaveTextContent('Admin Teste')
 })
+
+test('pausa no central: só para vencendo, destino é o prioritário', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /validade': () => [200, { ...DADOS, prioritario: { id: 'A', nome: 'Lago' } }],
+    'POST /validade/pausa': (c) => [201, { quantidade: c.quantidade, produto_nome: 'TESTE Coca', destino_nome: 'Lago' }],
+  })
+  renderizar('/validade', { logadoComo: U })
+  const [vencido, vencendo, central] = await screen.findAllByTestId('item-validade')
+  expect(within(vencido).queryByRole('button', { name: /Pausa no central/ })).toBeNull()
+  expect(within(central).getByRole('button', { name: 'Pausa no central → Lago' })).toBeInTheDocument()
+  await userEvent.click(within(vencendo).getByRole('button', { name: 'Pausa no central → Lago' }))
+  expect(vencendo).toHaveTextContent('vai obrigatoriamente para Lago na próxima lista')
+  const qtd = within(vencendo).getByLabelText('Quantidade')
+  await userEvent.clear(qtd)
+  await userEvent.type(qtd, '5')
+  await userEvent.click(within(vencendo).getByRole('button', { name: 'Confirmar pausa' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Em pausa no central: 5 un de TESTE Coca, para Lago')
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ origem: { tipo: 'mercadinho', registro_id: 'v1' }, quantidade: 5 })
+})
+
+test('aba Em pausa no central mostra a troca e cancela', async () => {
+  const PAUSA = { id: 'pz1', produto_nome: 'TESTE Coca', quantidade: 10, origem_nome: 'Meridian', destino_nome: 'Lago', valor: 60,
+    motivo: 'Validade próxima', criado_em: '2026-12-08T01:00:00Z', funcionario_nome: 'Admin Teste', validade: '2026-12-15',
+    situacao_validade: 'alerta', separacao_situacao: 'reservada', troca: 6 }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /validade': () => [200, DADOS],
+    'GET /validade/pausas': () => [200, { pausas: [PAUSA], prioritario: { id: 'A', nome: 'Lago' } }],
+    'POST /validade/pausas/pz1/cancelar': () => [200, { ...PAUSA, situacao: 'cancelada' }],
+  })
+  renderizar('/validade', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Em pausa no central' }))
+  const item = await screen.findByTestId('item-pausa')
+  expect(item).toHaveTextContent('Meridian → em pausa → Lago')
+  expect(item).toHaveTextContent('levar 10 un, trazer 6 un de volta (troca)')
+  await userEvent.click(within(item).getByRole('button', { name: /Cancelar pausa/ }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Pausa cancelada: 10 un de TESTE Coca')
+  expect(chamadas.some((c) => c.metodo === 'POST' && c.caminho === '/validade/pausas/pz1/cancelar')).toBe(true)
+})
