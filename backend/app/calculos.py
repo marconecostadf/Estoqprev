@@ -10,6 +10,16 @@ def custo_pelo_percentual(valor_venda: float, percentual: float) -> float:
     return float(v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def venda_pelo_percentual(custo: float, percentual: float) -> float:
+    """Preço de venda calculado a partir do preço de compra (Acertar preço, 08/12/2026): a conta ao contrário do
+    percentual de custo. Venda = compra / percentual, arredondado a 2 casas (meio para cima).
+
+    Ex.: 6,00 / 60% = 10,00; 9,59 / 60% = 15,983 -> 15,98.
+    """
+    v = Decimal(str(custo)) * Decimal("100") / Decimal(str(percentual))
+    return float(v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def custo_de_compra(preco_compra: float | None, preco_venda: float | None, percentual: float) -> tuple[float | None, str]:
     """Custo de compra de um produto: o custo real registrado ou, na falta dele, o percentual sobre a venda.
 

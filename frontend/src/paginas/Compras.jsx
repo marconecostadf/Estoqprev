@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, token } from '../api'
 import Aviso from '../componentes/Aviso'
 import { useAuth } from '../auth'
-import { dataBR, dataHora, real } from '../formatos'
+import { dataHora, real } from '../formatos'
 import CampoBusca from '../componentes/CampoBusca'
 
 const ESTADOS = {
@@ -261,24 +261,93 @@ function Abastecimento({ aoRegistrar, aoErrar }) {
   )
 }
 
+// mesma conta do backend: venda = compra / percentual de custo, arredondado ao centavo
+export function vendaPeloPercentual(compra, percentual) {
+  if (!compra || !percentual) return null
+  return Math.round((compra * 100 / percentual) * 100 + 1e-9) / 100
+}
+const numero = (t) => { const v = parseFloat(String(t).replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null }
+
 // Produtos comprados acima da compra prevista: o preço é acertado no outro sistema e aqui só se marca.
+// 08/12/2026: já mostra o preço de venda calculado pelo preço de compra; editar a compra recalcula a venda.
+function AcertoPreco({ a, aoAcertar, ocupado }) {
+  const [compra, setCompra] = useState(String(a.valor_pago).replace('.', ','))
+  const valorCompra = numero(compra)
+  const venda = vendaPeloPercentual(valorCompra, a.percentual_custo)
+  return (
+    <li className="cartao item-compra" data-testid="item-acertar-preco">
+      <div className="item">
+        <strong>{a.produto_nome}</strong>
+        <button disabled={ocupado || !valorCompra} onClick={() => aoAcertar(a, valorCompra)}>Acertar preço</button>
+      </div>
+      {a.codigo_barras && <div className="sutil cod-barras">Cód. barras {a.codigo_barras}</div>}
+      {a.categoria && <div className="categoria-item"><span className="etiqueta categoria">{a.categoria}</span></div>}
+      <div className="precos-item">
+        <span className="preco-compra">Previsto {real(a.preco_previsto)}</span>
+        <span className="vermelho-texto"><strong>Pago {real(a.valor_pago)}</strong></span>
+      </div>
+      <div className="campos-acerto-preco">
+        <div>
+          <label htmlFor={`acerto-compra-${a.id}`}>Preço de compra (R$)</label>
+          <input id={`acerto-compra-${a.id}`} inputMode="decimal" value={compra} onChange={(e) => setCompra(e.target.value)} />
+        </div>
+        <div>
+          <span className="rotulo">Preço de venda</span>
+          <strong className="preco-venda-calculado" data-testid="venda-calculada">{venda ? real(venda) : '—'}</strong>
+        </div>
+      </div>
+      {a.percentual_custo && <div className="sutil">Venda = compra ÷ {String(a.percentual_custo).replace('.', ',')}% (percentual de custo dos Parâmetros)</div>}
+      <div className="sutil">{a.quantidade} un · comprado por {a.comprado_por_nome} em {dataHora(a.criado_em)}{a.origem === 'abastecimento' ? ' · abastecimento do central' : ''}</div>
+    </li>
+  )
+}
+
 function AcertarPreco({ itens, aoAcertar, ocupado }) {
   if (!itens.length) return <p className="sutil">Nenhum produto comprado acima do preço previsto.</p>
   return (
     <ul className="lista" aria-label="Acertar preço">
-      {itens.map((a) => (
-        <li key={a.id} className="cartao item-compra" data-testid="item-acertar-preco">
-          <div className="item">
-            <strong>{a.produto_nome}</strong>
-            <button disabled={ocupado} onClick={() => aoAcertar(a)}>Acertar preço</button>
-          </div>
-          {a.codigo_barras && <div className="sutil cod-barras">Cód. barras {a.codigo_barras}</div>}
-          {a.categoria && <div className="categoria-item"><span className="etiqueta categoria">{a.categoria}</span></div>}
-          <div className="precos-item">
-            <span className="preco-compra">Previsto {real(a.preco_previsto)}</span>
-            <span className="vermelho-texto"><strong>Pago {real(a.valor_pago)}</strong></span>
-          </div>
-          <div className="sutil">{a.quantidade} un · comprado por {a.comprado_por_nome} em {dataHora(a.criado_em)}{a.origem === 'abastecimento' ? ' · abastecimento do central' : ''}</div>
+      {itens.map((a) => <AcertoPreco key={a.id} a={a} aoAcertar={aoAcertar} ocupado={ocupado} />)}
+    </ul>
+  )
+}
+
+// Histórico de compras finalizadas (08/12/2026): o que cada operador comprou, para onde foi e os abastecimentos.
+function HistoricoCompras() {
+  const [compras, setCompras] = useState(null)
+  const [erro, setErro] = useState('')
+  useEffect(() => { api('/compras/historico').then(setCompras).catch((e) => setErro(e.message)) }, [])
+  if (erro) return <p className="vermelho-texto">{erro}</p>
+  if (!compras) return <p className="sutil">Carregando…</p>
+  if (!compras.length) return <p className="sutil">Nenhuma compra finalizada ainda.</p>
+  return (
+    <ul className="lista" aria-label="Histórico de compras">
+      {compras.map((c) => (
+        <li key={c.id} className="cartao" data-testid="compra-finalizada">
+          <details>
+            <summary>
+              <strong>{dataHora(c.finalizada_em)}</strong> · {c.operador_nome} · {c.itens.length} {c.itens.length === 1 ? 'produto' : 'produtos'}
+              {c.abastecimentos?.length > 0 && ` · ${c.abastecimentos.length} abastecimento${c.abastecimentos.length > 1 ? 's' : ''}`} · {real(c.total)}
+            </summary>
+            {c.itens.length > 0 && (
+              <ul className="lista-simples">
+                {c.itens.map((i) => (
+                  <li key={i.item_compra_id}>
+                    <strong>{i.produto_nome}</strong>: {i.quantidade_comprada} un a {real(i.custo_unitario)}
+                    <div className="sutil">{[...i.entregas.map((e) => `${e.mercadinho_nome}: ${e.quantidade}`),
+                      ...(i.estoque_central ? [`Estoque central: ${i.estoque_central}`] : [])].join(' · ')}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {c.abastecimentos?.length > 0 && (
+              <>
+                <div className="sutil"><strong>Abastecimento do estoque central</strong></div>
+                <ul className="lista-simples">
+                  {c.abastecimentos.map((a) => <li key={a.recebimento_id}><strong>{a.produto_nome}</strong>: {a.quantidade} un a {real(a.custo_unitario)}</li>)}
+                </ul>
+              </>
+            )}
+          </details>
         </li>
       ))}
     </ul>
@@ -295,7 +364,7 @@ export default function Compras() {
   const [mercadinho, setMercadinho] = useState('')
   const [categoria, setCategoria] = useState('')
   const [baseCategorias, setBaseCategorias] = useState([])
-  const [finalizacoes, setFinalizacoes] = useState([])
+  const [minha, setMinha] = useState(null) // o que o operador comprou e quem mais está comprando
   const [confirmarFim, setConfirmarFim] = useState(false)
   const [mercadinhosAtivos, setMercadinhosAtivos] = useState([])
   const [acertos, setAcertos] = useState([])
@@ -305,30 +374,44 @@ export default function Compras() {
   })
     .catch((e) => setErro(e.message)), [])
   useEffect(() => { carregar() }, [carregar])
-  const carregarFinalizacoes = useCallback(() => api('/compras/finalizacoes').then(setFinalizacoes).catch(() => {}), [])
-  useEffect(() => { carregarFinalizacoes() }, [carregarFinalizacoes])
-  useEffect(() => { setConfirmarFim(false) }, [mercadinho])
+  const carregarMinha = useCallback(() => api('/compras/minha-compra').then(setMinha).catch(() => {}), [])
+  useEffect(() => { carregarMinha() }, [carregarMinha])
   useEffect(() => { api('/compras/mercadinhos').then(setMercadinhosAtivos).catch(() => {}) }, [])
   const carregarAcertos = useCallback(() => api('/compras/acertar-preco').then(setAcertos).catch(() => {}), [])
   useEffect(() => { carregarAcertos() }, [carregarAcertos])
 
-  async function acertarPreco(a) {
+  async function acertarPreco(a, precoCompra) {
     setErro(''); setOk(''); setOcupado(true)
     try {
-      await api(`/compras/acertar-preco/${a.id}`, { metodo: 'POST' })
-      setOk(`${a.produto_nome}: preço acertado.`)
+      const r = await api(`/compras/acertar-preco/${a.id}`, { metodo: 'POST', corpo: { preco_compra: precoCompra } })
+      setOk(`${a.produto_nome}: preço acertado. Compra ${real(r.preco_compra_acertado ?? precoCompra)} · venda ${real(r.preco_venda_acertado ?? vendaPeloPercentual(precoCompra, a.percentual_custo))}.`)
       carregarAcertos()
     } catch (e) { setErro(e.message); carregarAcertos() } finally { setOcupado(false) }
+  }
+
+  // antes de finalizar: atualiza o que o operador comprou e se outro operador ainda está comprando
+  async function pedirFim() {
+    setErro(''); setOk(''); setOcupado(true)
+    try {
+      setMinha(await api('/compras/minha-compra'))
+      setConfirmarFim(true)
+    } catch (e) { setErro(e.message) } finally { setOcupado(false) }
   }
 
   async function finalizarCompra() {
     setErro(''); setOk(''); setOcupado(true)
     try {
-      const r = await api('/compras/finalizar', { metodo: 'POST', corpo: { mercadinho_id: mercadinho } })
-      setOk(`Compra de ${r.mercadinho_nome} finalizada em ${dataHora(r.finalizada_em)}. As quebras a partir de ${dataBR(r.quebras_desde)} às 00:00 entram na próxima lista.`)
+      const outros = (minha?.outros_operadores || []).length > 0
+      const r = await api('/compras/finalizar', { metodo: 'POST', corpo: { outros_cientes: outros } })
+      const n = r.itens.length
+      setOk(`Sua compra foi finalizada em ${dataHora(r.finalizada_em)}. ${n} ${n === 1 ? 'produto comprado foi' : 'produtos comprados foram'} para o Histórico. Na lista ficam só os não comprados.`)
       setConfirmarFim(false)
-      carregarFinalizacoes()
-    } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+      carregar()
+      carregarMinha()
+    } catch (e) {
+      setErro(e.message)
+      if (e.status === 409) carregarMinha() // outro operador entrou na compra enquanto isso
+    } finally { setOcupado(false) }
   }
 
   const atualizarItem = useCallback((item) => setItens((lista) => {
@@ -343,7 +426,7 @@ export default function Compras() {
     try {
       const item = await api(caminho, { metodo, corpo })
       atualizarItem(item)
-      if (caminho.endsWith('/comprado') || caminho.endsWith('/avancar') || caminho.endsWith('/voltar')) carregarAcertos()
+      if (caminho.endsWith('/comprado') || caminho.endsWith('/avancar') || caminho.endsWith('/voltar')) { carregarAcertos(); carregarMinha() }
       return true
     } catch (e) {
       setErro(e.message)
@@ -368,7 +451,7 @@ export default function Compras() {
   const daCategoria = (i) => !categoria || categoriaDe(i) === categoria
   const daLista = doMercadinhoLista.filter(daCategoria)
   // com uma categoria escolhida, os produtos dela aparecem em ordem alfabética
-  const lista = filtro !== 'acertar_preco' && filtro !== 'abastecimento'
+  const lista = !['acertar_preco', 'abastecimento', 'historico'].includes(filtro)
   // "Todos" não mostra o que foi marcado "Não comprar" (fica só na aba dele)
   const visiveis = daLista.filter((i) => (filtro === 'todos' ? i.situacao !== 'nao_comprar' : i.situacao === filtro))
     .sort(categoria ? (a, b) => (a.produto_nome || '').localeCompare(b.produto_nome || '') : () => 0)
@@ -404,32 +487,32 @@ export default function Compras() {
           </div>
         </div>
       )}
-      {mercadinho && mercadinho !== 'central' && (() => {
-        const f = finalizacoes.find((x) => x.mercadinho_id === mercadinho)
-        const nome = f?.mercadinho_nome || mercadinhos.find(([id]) => id === mercadinho)?.[1]
-        return (
-          <div className="cartao finalizar-compra nao-imprimir" data-testid="finalizar-compra">
-            <p className="sutil">{f?.finalizada_em
-              ? `Última compra finalizada em ${dataHora(f.finalizada_em)} por ${f.finalizada_por_nome}. Quebras a partir de ${dataBR(f.quebras_desde)} às 00:00 entram na próxima lista.`
-              : 'Nenhuma compra finalizada ainda para este mercadinho. As quebras começam a contar depois da primeira.'}</p>
-            {!confirmarFim
-              ? <button onClick={() => setConfirmarFim(true)} disabled={ocupado}>Finalizar compra de {nome}</button>
-              : (
-                <div className="acoes" role="dialog" aria-label="Confirmar fim da compra">
-                  <span>Finalizar a compra de <strong>{nome}</strong> agora?</span>
-                  <button onClick={finalizarCompra} disabled={ocupado}>Sim, finalizar</button>
-                  <button className="secundario" onClick={() => setConfirmarFim(false)}>Cancelar</button>
-                </div>
-              )}
-          </div>
-        )
-      })()}
+      {minha && (minha.comprados > 0 || minha.abastecimentos > 0) && (
+        <div className="cartao finalizar-compra nao-imprimir" data-testid="finalizar-compra">
+          <p className="sutil">Sua compra: <strong>{minha.comprados}</strong> {minha.comprados === 1 ? 'produto comprado' : 'produtos comprados'}
+            {minha.abastecimentos > 0 && <> e <strong>{minha.abastecimentos}</strong> abastecimento{minha.abastecimentos > 1 ? 's' : ''} do central</>}.</p>
+          {!confirmarFim
+            ? <button onClick={pedirFim} disabled={ocupado}>Finalizar minha compra</button>
+            : (
+              <div className={`acoes${minha.outros_operadores?.length ? ' alerta-operadores' : ''}`} role="dialog" aria-label="Confirmar fim da compra">
+                {minha.outros_operadores?.length > 0
+                  ? <span>Outro operador também está comprando: <strong>{minha.outros_operadores.join(', ')}</strong>.
+                    {' '}<strong>Deseja encerrar? O outro operador está ciente?</strong></span>
+                  : <span>Finalizar sua compra agora?</span>}
+                <span className="sutil">Os produtos que você comprou vão para o Histórico e saem da lista. Ficam só os não comprados.
+                  {minha.indo_buscar > 0 && ` ${minha.indo_buscar} ${minha.indo_buscar === 1 ? 'item que você estava indo buscar volta' : 'itens que você estava indo buscar voltam'} para A comprar.`}</span>
+                <button onClick={finalizarCompra} disabled={ocupado}>{minha.outros_operadores?.length ? 'Sim, encerrar' : 'Sim, finalizar'}</button>
+                <button className="secundario" onClick={() => setConfirmarFim(false)}>Cancelar</button>
+              </div>
+            )}
+        </div>
+      )}
       {itens && (
         <div className="abas nao-imprimir" role="tablist">
           {[['todos', `Todos (${daLista.length - contagem('nao_comprar')})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],
             ['nao_encontrado', `Não encontrados (${contagem('nao_encontrado')})`], ['indo_buscar', `Indo buscar (${contagem('indo_buscar')})`], ['comprado', `Comprados (${contagem('comprado')})`],
             ['nao_comprar', `Não comprar (${contagem('nao_comprar')})`], ['acertar_preco', `Acertar preço (${acertos.length})`],
-            ['abastecimento', 'Abastecimento do central']].map(([k, t]) => (
+            ['abastecimento', 'Abastecimento do central'], ['historico', 'Histórico']].map(([k, t]) => (
             <button key={k} role="tab" aria-selected={filtro === k} className={filtro === k ? 'aba ativa' : 'aba'} onClick={() => setFiltro(k)}>{t}</button>
           ))}
         </div>
@@ -444,9 +527,10 @@ export default function Compras() {
             categoriaDoItem={categoriaDe(i)} mercadinhosAtivos={mercadinhosAtivos} avisar={(m) => { setOk(''); setErro(m) }} />)}
         </ul>
       )}
+      {filtro === 'historico' && <HistoricoCompras />}
       {filtro === 'acertar_preco' && <AcertarPreco itens={acertos} aoAcertar={acertarPreco} ocupado={ocupado} />}
       {filtro === 'abastecimento' && (
-        <Abastecimento aoRegistrar={(r) => { setErro(''); setOk(`${r.produto_nome}: ${r.quantidade} un enviadas para o Recebimento estoque central.`); carregarAcertos() }}
+        <Abastecimento aoRegistrar={(r) => { setErro(''); setOk(`${r.produto_nome}: ${r.quantidade} un enviadas para o Recebimento estoque central.`); carregarAcertos(); carregarMinha() }}
           aoErrar={(m) => { setOk(''); setErro(m) }} />
       )}
     </section>
