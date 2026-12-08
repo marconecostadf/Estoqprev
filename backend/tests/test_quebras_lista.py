@@ -51,12 +51,9 @@ async def test_finalizar_compra_e_quebras_somam_na_lista(client, admin, cenario,
     await db.acertos.update_one({"_id": "lev-antes"}, {"$set": {"fechado_em": hoje_cedo.astimezone(timezone.utc)}})
     res = await gerar(client, admin)
     d = res["itens_compra"][0]["destinos"][0]
-    assert d["quantidade"] == 8 and d["quebra"] == 3   # 5 do planograma + 3 de quebra
-    assert res["geracao"]["resumo"]["unidades_quebra"] == 3
-    # levantamento ainda aberto não conta
-    await db.acertos.insert_one({"_id": "lev-aberto", "local": "mercadinho", "mercadinho_id": "P", "situacao": "aberto", "is_test": True})
-    await db.acerto_itens.insert_one({"_id": "x", "acerto_id": "lev-aberto", "produto_codigo": "1001", "diferenca": -4, "is_test": True})
-    assert (await gerar(client, admin))["itens_compra"][0]["quantidade"] == 8
+    # 07/12/2026: as faltas do levantamento não somam mais na lista (só as ocorrências)
+    assert d["quantidade"] == 5 and d["quebra"] == 0
+    assert res["geracao"]["resumo"]["unidades_quebra"] == 0
     fins = (await client.get("/api/compras/finalizacoes", headers=admin)).json()
     p = next(f for f in fins if f["mercadinho_id"] == "P")
     assert p["finalizada_por_nome"] and p["quebras_desde"]
@@ -68,8 +65,9 @@ async def test_finalizar_compra_e_quebras_somam_na_lista(client, admin, cenario,
 async def test_quebra_sem_pedido_do_planograma_tambem_entra(client, admin, cenario, db):  # noqa: F811
     estoque, _ = cenario
     await estoque("A", minimo=6, local=6)    # planograma não pede nada
-    await marca_fim(db, "A", datetime.now(timezone.utc) - timedelta(days=2))
-    await levantamento(db, "A", datetime.now(timezone.utc), {"1001": 2})
+    agora = datetime.now(timezone.utc)
+    await levantamento(db, "A", agora - timedelta(hours=3), {"1001": 5})   # falta do levantamento não soma
+    await ocorrencia(db, "A", agora - timedelta(hours=1), [("1001", 2, "levou")])
     res = await gerar(client, admin)
     assert res["itens_compra"][0]["quantidade"] == 2 and res["itens_compra"][0]["destinos"][0]["quebra"] == 2
 

@@ -62,3 +62,22 @@ A saída deve terminar com "Dados de teste restantes: 0. Dados reais intactos: s
 ## Filtro por mercadinho (04/12/2026)
 
 Campo **Mercadinho** acima das abas: "Todos os mercadinhos", cada mercadinho que aparece na lista e "Estoque central". Escolhido um mercadinho, a lista e os números das abas mostram só os itens que vão para ele, e a quantidade dele fica destacada no item.
+
+## Transferir os não encontrados para "A comprar" (07/12/2026)
+
+Na aba **Não encontrados** aparecem os produtos e o botão **Transferir todos os itens para "A comprar"**.
+O botão vale para a lista inteira (todos os mercadinhos e categorias, sem os filtros) e pede confirmação.
+
+- Só funciona com a aba **A comprar** vazia. Se ainda houver item em "A comprar", aparece a mensagem de erro
+  com o número de itens e como resolver: abrir a aba "A comprar" (com Todos os mercadinhos e Todas as categorias)
+  e, em cada item, tocar em Peguei, Vou buscar, Não encontrado ou Não comprar. O botão **Ir para "A comprar"**
+  limpa os filtros e abre a aba.
+- Transferidos, os itens perdem o "não encontrado por" e voltam a "A comprar" para todos (ao vivo). Fica na auditoria
+  (`compra_nao_encontrados_transferidos`).
+- API: `POST /api/compras/nao-encontrados/transferir` (permissão `compras`).
+
+Roteiro manual (PC e celular):
+1. Gere uma lista com pelo menos 2 produtos. Marque um como **Não encontrado** e deixe o outro em "A comprar".
+2. Abra **Não encontrados**, toque **Transferir todos...** e **Sim, transferir**: aparece a mensagem de erro com "Como resolver".
+3. Toque **Ir para "A comprar"**, marque o item como **Peguei** (ou Não comprar).
+4. Volte a **Não encontrados**, transfira de novo: "1 item transferido para "A comprar"." e o item aparece em "A comprar".

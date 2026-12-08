@@ -481,3 +481,30 @@ async def test_finalizar_com_outro_operador_pede_confirmacao(client, admin, cena
     # o item que a Bia está indo buscar continua com ela
     assert [(i["produto_codigo"], i["situacao"], i["indo_buscar_por_nome"]) for i in await lista(client, admin)] == \
         [("2002", "indo_buscar", "Bia Teste")]
+
+
+async def test_transferir_nao_encontrados_so_com_a_comprar_vazio(client, admin, cenario, duas_pessoas, db):  # noqa: F811
+    ana, _ = duas_pessoas
+    item = await preparar(client, admin, cenario)
+    url = "/api/compras/nao-encontrados/transferir"
+    # nada em "Não encontrados"... mas há item em "A comprar": o bloqueio vem primeiro e explica como resolver
+    r = await client.post(url, headers=ana)
+    assert r.status_code == 422 and "ainda tem 1 item" in r.json()["detail"] and "Como resolver" in r.json()["detail"]
+    await client.post(f"/api/compras/itens/{item['id']}/nao-encontrado", headers=ana)
+    r = await client.post(url, headers=ana)
+    assert r.status_code == 200, r.text
+    assert r.json()["transferidos"] == 1
+    novo = r.json()["itens"][0]
+    assert novo["situacao"] == "a_comprar" and "nao_encontrado_por_nome" not in novo
+    assert await db.auditoria.find_one({"acao": "compra_nao_encontrados_transferidos"})
+    # de novo: "A comprar" tem o item, então bloqueia
+    assert (await client.post(url, headers=ana)).status_code == 422
+    # com "A comprar" vazio e nada não encontrado: avisa que não há o que transferir
+    await client.post(f"/api/compras/itens/{item['id']}/nao-comprar", headers=ana)
+    r = await client.post(url, headers=ana)
+    assert r.status_code == 422 and "Não há itens" in r.json()["detail"]
+
+
+async def test_transferir_nao_encontrados_exige_permissao(client, criar_funcionario):
+    _, h = await criar_funcionario("operador_mercadinho")
+    assert (await client.post("/api/compras/nao-encontrados/transferir", headers=h)).status_code == 403

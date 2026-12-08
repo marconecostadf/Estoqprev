@@ -394,3 +394,40 @@ test('aba Histórico mostra as compras finalizadas com as transferências', asyn
   expect(c).toHaveTextContent('Mercadinho P: 8 · Mercadinho A: 6 · Estoque central: 2')
   expect(c).toHaveTextContent('TESTE Água: 5 un a R$ 8,00')
 })
+
+test('Não encontrados: transferir todos para "A comprar" bloqueia com itens em "A comprar" e explica como resolver', async () => {
+  const nao = { ...ITEM, id: 'i2', produto_nome: 'TESTE Pipoca', situacao: 'nao_encontrado', nao_encontrado_por_nome: 'Ana Teste' }
+  const msg = 'A aba "A comprar" ainda tem 1 item. Para transferir os não encontrados, ela precisa estar vazia. Como resolver: abra a aba "A comprar"'
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, { ...LISTA, itens: [ITEM, nao] }],
+    'POST /compras/nao-encontrados/transferir': () => [422, { detail: msg }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Não encontrados (1)' }))
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Pipoca')
+  await userEvent.click(screen.getByRole('button', { name: 'Transferir todos os itens para "A comprar"' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Sim, transferir' }))
+  expect(await screen.findByTestId('bloqueio-transferir')).toHaveTextContent('Como resolver')
+  expect(chamadas.some((c) => c.caminho === '/compras/nao-encontrados/transferir')).toBe(true)
+  await userEvent.click(screen.getByRole('button', { name: 'Ir para "A comprar" (1)' }))
+  expect(screen.getByRole('tab', { name: 'A comprar (1)' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByTestId('item-compra')).toHaveTextContent('TESTE Coca')
+})
+
+test('Não encontrados: transferir todos com "A comprar" vazio leva os itens para "A comprar"', async () => {
+  const nao = { ...ITEM, situacao: 'nao_encontrado', nao_encontrado_por_nome: 'Ana Teste' }
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /compras/lista': () => [200, { ...LISTA, itens: [nao] }],
+    'POST /compras/nao-encontrados/transferir': () => [200, { transferidos: 1, itens: [ITEM] }],
+  })
+  renderizar('/compras', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Não encontrados (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Transferir todos os itens para "A comprar"' }))
+  expect(screen.getByRole('dialog', { name: 'Confirmar transferência' })).toHaveTextContent('Transferir os 1 item não encontrado')
+  await userEvent.click(screen.getByRole('button', { name: 'Sim, transferir' }))
+  expect(await screen.findByText('1 item transferido para "A comprar".')).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'A comprar (1)' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'Não encontrados (0)' })).toBeInTheDocument()
+})

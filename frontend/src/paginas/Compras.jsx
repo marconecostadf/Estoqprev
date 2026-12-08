@@ -368,6 +368,8 @@ export default function Compras() {
   const [confirmarFim, setConfirmarFim] = useState(false)
   const [mercadinhosAtivos, setMercadinhosAtivos] = useState([])
   const [acertos, setAcertos] = useState([])
+  const [confirmarTransferir, setConfirmarTransferir] = useState(false)
+  const [bloqueioTransferir, setBloqueioTransferir] = useState('')
 
   const carregar = useCallback(() => api('/compras/lista').then((r) => {
     setGeracao(r.geracao); setItens(ordenar(r.itens)); setBaseCategorias(r.categorias || [])
@@ -396,6 +398,24 @@ export default function Compras() {
       setMinha(await api('/compras/minha-compra'))
       setConfirmarFim(true)
     } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+
+  // aba Não encontrados: devolve todos para "A comprar" (só com a aba "A comprar" vazia, na lista inteira)
+  async function transferirNaoEncontrados() {
+    setErro(''); setOk(''); setBloqueioTransferir(''); setOcupado(true)
+    try {
+      const r = await api('/compras/nao-encontrados/transferir', { metodo: 'POST' })
+      r.itens.forEach(atualizarItem)
+      setOk(`${r.transferidos} ${r.transferidos === 1 ? 'item transferido' : 'itens transferidos'} para "A comprar".`)
+    } catch (e) {
+      if (e.status === 422) setBloqueioTransferir(e.message)
+      else setErro(e.message)
+      carregar()
+    } finally { setOcupado(false); setConfirmarTransferir(false) }
+  }
+
+  function irParaAComprar() {
+    setMercadinho(''); setCategoria(''); setFiltro('a_comprar'); setBloqueioTransferir('')
   }
 
   async function finalizarCompra() {
@@ -456,6 +476,9 @@ export default function Compras() {
   const visiveis = daLista.filter((i) => (filtro === 'todos' ? i.situacao !== 'nao_comprar' : i.situacao === filtro))
     .sort(categoria ? (a, b) => (a.produto_nome || '').localeCompare(b.produto_nome || '') : () => 0)
   const contagem = (s) => daLista.filter((i) => i.situacao === s).length
+  // o botão de transferir vale para a lista inteira (sem os filtros)
+  const totalNaoEncontrados = (itens || []).filter((i) => i.situacao === 'nao_encontrado').length
+  const totalAComprar = (itens || []).filter((i) => i.situacao === 'a_comprar').length
   return (
     <section className="tela-compras">
       <div className="cabecalho">
@@ -519,6 +542,25 @@ export default function Compras() {
       )}
       {filtro === 'nao_encontrado' && visiveis.length > 0 && (
         <p className="sutil nao-imprimir">Itens que não foram achados. Em outro mercado, use "Vou buscar" ou "Peguei" normalmente.</p>
+      )}
+      {filtro === 'nao_encontrado' && totalNaoEncontrados > 0 && (
+        <div className="cartao nao-imprimir" data-testid="transferir-nao-encontrados">
+          {!confirmarTransferir
+            ? <button onClick={() => { setBloqueioTransferir(''); setConfirmarTransferir(true) }} disabled={ocupado}>Transferir todos os itens para "A comprar"</button>
+            : (
+              <div className="acoes" role="dialog" aria-label="Confirmar transferência">
+                <span>Transferir os <strong>{totalNaoEncontrados}</strong> {totalNaoEncontrados === 1 ? 'item não encontrado' : 'itens não encontrados'} (de todos os mercadinhos) para "A comprar"?</span>
+                <button onClick={transferirNaoEncontrados} disabled={ocupado}>Sim, transferir</button>
+                <button className="secundario" onClick={() => setConfirmarTransferir(false)}>Cancelar</button>
+              </div>
+            )}
+          {bloqueioTransferir && (
+            <div className="aviso erro" role="alert" data-testid="bloqueio-transferir">
+              <p>{bloqueioTransferir}</p>
+              {totalAComprar > 0 && <button className="secundario" onClick={irParaAComprar}>Ir para "A comprar" ({totalAComprar})</button>}
+            </div>
+          )}
+        </div>
       )}
       {lista && itens && itens.length > 0 && visiveis.length === 0 && <p className="sutil">Nenhum item nesta aba para os filtros escolhidos.</p>}
       {lista && (
