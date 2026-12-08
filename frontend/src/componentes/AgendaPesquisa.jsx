@@ -42,24 +42,60 @@ export function MeuDia({ dia, aoMudar, aoNovaOcorrencia }) {
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [terminar, setTerminar] = useState(null) // 'terminar' ou 'sem-quebra' esperando confirmação
-  async function fazer(acao) {
+  // pausa (08/12/2026): antes de sair, informa o horário da GRAVAÇÃO em que parou, para continuar dali na volta
+  const [pausa, setPausa] = useState(null) // 'almoco' ou 'fim-expediente' esperando o horário
+  const [horario, setHorario] = useState('')
+  async function fazer(acao, corpo) {
     setErro(''); setOcupado(true)
-    try { await api(`/pesquisa/${dia.id}/${acao}`, { metodo: 'POST' }); setTerminar(null); aoMudar() } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+    try {
+      await api(`/pesquisa/${dia.id}/${acao}`, { metodo: 'POST', ...(corpo ? { corpo } : {}) })
+      setTerminar(null); setPausa(null); setHorario(''); aoMudar()
+    } catch (e) { setErro(e.message) } finally { setOcupado(false) }
+  }
+  function pausar(e) {
+    e.preventDefault()
+    if (!horario) return setErro('Informe o horário da gravação em que você parou.')
+    fazer(pausa, { horario_gravacao: horario })
   }
   const s = dia.situacao
+  // logo depois de voltar da pausa (e até a próxima ação), mostra de onde continuar a gravação
+  const ultimo = (dia.eventos || [])[(dia.eventos || []).length - 1]
+  const voltouAgora = s === 'em_andamento' && ['voltou_almoco', 'inicio_expediente'].includes(ultimo?.tipo)
   return (
     <div className={`cartao meu-dia ${s}`} data-testid="meu-dia">
       <div>
         <span className="etiqueta amarelo">{SITUACAO_DIA[s]}</span>
         <h3>Você está com {dia.mercadinho_nome} · {dataBR(dia.dia)}</h3>
         <p className="sutil">Começou às {hora(dia.inicio)} · {duracao(dia.minutos_trabalhados)} trabalhados (sem contar as pausas)</p>
+        {dia.horario_gravacao && s !== 'em_andamento' && (
+          <p className="gravacao-parou" data-testid="gravacao-parou">
+            Você parou a gravação às <strong>{dia.horario_gravacao}</strong>. Ao voltar, continue a partir desse horário.
+          </p>
+        )}
+        {dia.horario_gravacao && voltouAgora && (
+          <p className="gravacao-parou destaque" role="status" data-testid="continuar-gravacao">
+            Continue a gravação a partir das <strong>{dia.horario_gravacao}</strong>
+          </p>
+        )}
       </div>
+      {pausa && (
+        <form className="formulario pausa-gravacao" onSubmit={pausar}>
+          <label htmlFor="horario-gravacao">
+            {pausa === 'almoco' ? 'Saindo para o almoço.' : 'Encerrando o expediente.'} Em que horário da gravação você parou?
+          </label>
+          <input id="horario-gravacao" type="time" autoFocus value={horario} onChange={(e) => setHorario(e.target.value)} />
+          <div className="acoes">
+            <button type="submit" disabled={ocupado}>{pausa === 'almoco' ? 'Confirmar saída' : 'Confirmar fim do expediente'}</button>
+            <button type="button" className="secundario" onClick={() => { setPausa(null); setErro('') }}>Voltar</button>
+          </div>
+        </form>
+      )}
       <div className="acoes">
-        {s === 'em_andamento' && (
+        {s === 'em_andamento' && !pausa && (
           <>
             <button type="button" onClick={aoNovaOcorrencia}>Nova ocorrência</button>
-            <button type="button" className="secundario" disabled={ocupado} onClick={() => fazer('almoco')}>Saí para o almoço</button>
-            <button type="button" className="secundario" disabled={ocupado} onClick={() => fazer('fim-expediente')}>Fim do expediente</button>
+            <button type="button" className="secundario" disabled={ocupado} onClick={() => { setPausa('almoco'); setTerminar(null) }}>Saí para o almoço</button>
+            <button type="button" className="secundario" disabled={ocupado} onClick={() => { setPausa('fim-expediente'); setTerminar(null) }}>Fim do expediente</button>
             {!terminar
               ? (
                 <>
@@ -115,7 +151,7 @@ function DetalheDia({ id, admin, aoFechar, aoMudar }) {
       </p>
       <ol className="eventos" aria-label="Histórico">
         {d.eventos.map((e, i) => (
-          <li key={i}><strong>{dataHora(e.em)}</strong> · {e.nome} · {e.por_nome}{e.motivo ? ` · motivo: ${e.motivo}` : ''}</li>
+          <li key={i}><strong>{dataHora(e.em)}</strong> · {e.nome} · {e.por_nome}{e.horario_gravacao ? ` · parou a gravação às ${e.horario_gravacao}` : ''}{e.motivo ? ` · motivo: ${e.motivo}` : ''}</li>
         ))}
       </ol>
       {d.ocorrencias.length > 0 && (

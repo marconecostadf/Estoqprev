@@ -10,10 +10,13 @@ Regras do Marcone:
   - só dias que já passaram (nem hoje, nem futuro);
   - um operador por mercadinho e dia; o operador com um dia em aberto não pega outro até terminar;
   - pausas em par: "Saí para o almoço" -> "Voltei do almoço" e "Fim do expediente" -> "Início do expediente";
+  - na pausa (08/12/2026) o operador informa o horário da GRAVAÇÃO em que parou de assistir, para retomar dali
+    na volta (fica no evento da pausa e em `horario_gravacao` do dia);
   - só o administrador libera um dia pego por outro ou reabre um dia terminado (com motivo);
   - tudo fica no histórico (eventos) para consulta.
 A Nova ocorrência só é aceita de quem está trabalhando no dia (não pausado), do mesmo mercadinho e com a data do dia.
 """
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -53,6 +56,18 @@ class Motivo(BaseModel):
     motivo: str = ""
 
 
+class Pausa(BaseModel):
+    horario_gravacao: str = ""  # HH:MM da gravação em que o operador parou de assistir
+
+
+def _horario_gravacao(dados: Pausa | None) -> str:
+    texto = (dados.horario_gravacao if dados else "").strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{2})?", texto)
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        raise HTTPException(422, "Informe o horário da gravação em que você parou (ex.: 14:35).")
+    return f"{int(m.group(1)):02d}:{m.group(2)}"
+
+
 def hoje() -> date:
     return datetime.now(BRASILIA).date()
 
@@ -90,10 +105,12 @@ def minutos_trabalhados(eventos: list[dict], agora: datetime | None = None) -> i
     return int(total // 60)
 
 
-def _evento(tipo: str, usuario: dict, motivo: str | None = None) -> dict:
+def _evento(tipo: str, usuario: dict, motivo: str | None = None, horario_gravacao: str | None = None) -> dict:
     e = {"tipo": tipo, "nome": NOMES_EVENTO[tipo], "em": datetime.now(timezone.utc), "por_id": usuario["_id"], "por_nome": usuario["nome"]}
     if motivo:
         e["motivo"] = motivo
+    if horario_gravacao:
+        e["horario_gravacao"] = horario_gravacao
     return e
 
 
@@ -141,11 +158,14 @@ async def _do_operador(pid: str, usuario: dict) -> dict:
     return p
 
 
-async def _mudar(p: dict, usuario: dict, de: tuple[str, ...], para: str, tipo: str, erro: str) -> dict:
+async def _mudar(p: dict, usuario: dict, de: tuple[str, ...], para: str, tipo: str, erro: str,
+                 horario_gravacao: str | None = None) -> dict:
     if p["situacao"] not in de:
         raise HTTPException(409, erro)
-    ev = _evento(tipo, usuario)
+    ev = _evento(tipo, usuario, horario_gravacao=horario_gravacao)
     mud: dict = {"$set": {"situacao": para}, "$push": {"eventos": ev}}
+    if horario_gravacao:  # a volta mostra de onde continuar a gravação
+        mud["$set"]["horario_gravacao"] = horario_gravacao
     if para in FECHADAS:
         mud["$set"]["termino"] = ev["em"]
         mud["$unset"] = {"aberto_por": ""}
@@ -153,7 +173,10 @@ async def _mudar(p: dict, usuario: dict, de: tuple[str, ...], para: str, tipo: s
         {"_id": p["_id"], "situacao": p["situacao"], "operador_id": usuario["_id"]}, mud, return_document=True)
     if not r:
         raise HTTPException(409, "O dia mudou enquanto você tocava. Atualize a tela.")
-    await registrar(f"pesquisa_{tipo}", usuario, "pesquisa_dia", p["_id"], {"mercadinho": p["mercadinho_nome"], "dia": p["dia"]})
+    det = {"mercadinho": p["mercadinho_nome"], "dia": p["dia"]}
+    if horario_gravacao:
+        det["horario_gravacao"] = horario_gravacao
+    await registrar(f"pesquisa_{tipo}", usuario, "pesquisa_dia", p["_id"], det)
     return _saida(r)
 
 
@@ -252,9 +275,12 @@ async def sem_quebra_direto(dados: Pegar, usuario: dict = Depends(pode)):
 
 
 @router.post("/{pid}/almoco")
-async def sair_almoco(pid: str, usuario: dict = Depends(pode)):
+async def sair_almoco(pid: str, dados: Pausa | None = None, usuario: dict = Depends(pode)):
     p = await _do_operador(pid, usuario)
-    return await _mudar(p, usuario, ("em_andamento",), "almoco", "saiu_almoco", "Para sair para o almoço, o dia tem que estar em andamento.")
+    if p["situacao"] != "em_andamento":
+        raise HTTPException(409, "Para sair para o almoço, o dia tem que estar em andamento.")
+    return await _mudar(p, usuario, ("em_andamento",), "almoco", "saiu_almoco", "Para sair para o almoço, o dia tem que estar em andamento.",
+                        _horario_gravacao(dados))
 
 
 @router.post("/{pid}/voltar-almoco")
@@ -264,10 +290,12 @@ async def voltar_almoco(pid: str, usuario: dict = Depends(pode)):
 
 
 @router.post("/{pid}/fim-expediente")
-async def fim_expediente(pid: str, usuario: dict = Depends(pode)):
+async def fim_expediente(pid: str, dados: Pausa | None = None, usuario: dict = Depends(pode)):
     p = await _do_operador(pid, usuario)
-    return await _mudar(p, usuario, ("em_andamento",), "fora_expediente", "fim_expediente",
-                        "Para encerrar o expediente, o dia tem que estar em andamento (volte do almoço antes).")
+    erro = "Para encerrar o expediente, o dia tem que estar em andamento (volte do almoço antes)."
+    if p["situacao"] != "em_andamento":
+        raise HTTPException(409, erro)
+    return await _mudar(p, usuario, ("em_andamento",), "fora_expediente", "fim_expediente", erro, _horario_gravacao(dados))
 
 
 @router.post("/{pid}/inicio-expediente")

@@ -81,26 +81,39 @@ test('botões em par: almoço e expediente; terminar pede confirmação', async 
     'GET /auth/eu': () => [200, U],
     'GET /ocorrencias': () => [200, LISTA],
     'GET /pesquisa/agenda': () => [200, agenda({ meu_dia: dia })],
-    'POST /pesquisa/pd1/almoco': () => { dia = { ...dia, situacao: 'almoco' }; return [200, dia] },
-    'POST /pesquisa/pd1/voltar-almoco': () => { dia = { ...dia, situacao: 'em_andamento' }; return [200, dia] },
-    'POST /pesquisa/pd1/fim-expediente': () => { dia = { ...dia, situacao: 'fora_expediente' }; return [200, dia] },
-    'POST /pesquisa/pd1/inicio-expediente': () => { dia = { ...dia, situacao: 'em_andamento' }; return [200, dia] },
+    'POST /pesquisa/pd1/almoco': (c) => { dia = { ...dia, situacao: 'almoco', horario_gravacao: c.horario_gravacao }; return [200, dia] },
+    'POST /pesquisa/pd1/voltar-almoco': () => { dia = { ...dia, situacao: 'em_andamento', eventos: [{ tipo: 'voltou_almoco' }] }; return [200, dia] },
+    'POST /pesquisa/pd1/fim-expediente': (c) => { dia = { ...dia, situacao: 'fora_expediente', horario_gravacao: c.horario_gravacao }; return [200, dia] },
+    'POST /pesquisa/pd1/inicio-expediente': () => { dia = { ...dia, situacao: 'em_andamento', eventos: [{ tipo: 'inicio_expediente' }] }; return [200, dia] },
     'POST /pesquisa/pd1/terminar': () => { dia = null; return [200, {}] },
   })
   renderizar('/ocorrencias', { logadoComo: U })
   await userEvent.click(await screen.findByRole('button', { name: 'Saí para o almoço' }))
+  // pede o horário da gravação em que parou (08/12/2026)
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar saída' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('Informe o horário da gravação')
+  await userEvent.type(screen.getByLabelText(/Em que horário da gravação/), '14:35')
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar saída' }))
   const voltar = await screen.findByRole('button', { name: 'Voltei do almoço' })
+  expect(screen.getByTestId('gravacao-parou')).toHaveTextContent('Você parou a gravação às 14:35')
   expect(screen.queryByRole('button', { name: 'Nova ocorrência' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Fim do expediente' })).toBeNull()
   await userEvent.click(voltar)
+  // ao voltar, mostra de onde continuar
+  expect(await screen.findByTestId('continuar-gravacao')).toHaveTextContent('Continue a gravação a partir das 14:35')
   await userEvent.click(await screen.findByRole('button', { name: 'Fim do expediente' }))
+  await userEvent.type(screen.getByLabelText(/Em que horário da gravação/), '18:10')
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar fim do expediente' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Início do expediente' }))
+  expect(await screen.findByTestId('continuar-gravacao')).toHaveTextContent('Continue a gravação a partir das 18:10')
   await userEvent.click(await screen.findByRole('button', { name: 'Terminei o dia' }))
   await userEvent.click(screen.getByRole('button', { name: 'Sim, terminei' }))
   await screen.findByText(/toque num mercadinho/)
   expect(screen.queryByTestId('meu-dia')).toBeNull()
   expect(chamadas.filter((c) => c.metodo === 'POST').map((c) => c.caminho)).toEqual([
     '/pesquisa/pd1/almoco', '/pesquisa/pd1/voltar-almoco', '/pesquisa/pd1/fim-expediente', '/pesquisa/pd1/inicio-expediente', '/pesquisa/pd1/terminar'])
+  expect(chamadas.find((c) => c.caminho === '/pesquisa/pd1/almoco').corpo).toEqual({ horario_gravacao: '14:35' })
+  expect(chamadas.find((c) => c.caminho === '/pesquisa/pd1/fim-expediente').corpo).toEqual({ horario_gravacao: '18:10' })
 })
 
 const DETALHE = {
