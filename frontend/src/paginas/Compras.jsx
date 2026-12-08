@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, token } from '../api'
 import Aviso from '../componentes/Aviso'
 import { useAuth } from '../auth'
-import { dataBR, dataHora, real } from '../formatos'
+import { dataHora, real } from '../formatos'
 import CampoBusca from '../componentes/CampoBusca'
 
 const ESTADOS = {
@@ -345,7 +345,7 @@ export default function Compras() {
     setErro(''); setOk(''); setOcupado(true)
     try {
       const r = await api('/compras/finalizar', { metodo: 'POST', corpo: { mercadinho_id: mercadinho } })
-      setOk(`Compra de ${r.mercadinho_nome} finalizada em ${dataHora(r.finalizada_em)}. As quebras a partir de ${dataBR(r.quebras_desde)} às 00:00 entram na próxima lista.`)
+      setOk(`Compra de ${r.mercadinho_nome} finalizada em ${dataHora(r.finalizada_em)}. As ocorrências registradas a partir de agora entram na próxima lista.`)
       setConfirmarFim(false)
       carregarFinalizacoes()
     } catch (e) { setErro(e.message) } finally { setOcupado(false) }
@@ -433,8 +433,8 @@ export default function Compras() {
         return (
           <div className="cartao finalizar-compra nao-imprimir" data-testid="finalizar-compra">
             <p className="sutil">{f?.finalizada_em
-              ? `Última compra finalizada em ${dataHora(f.finalizada_em)} por ${f.finalizada_por_nome}. Quebras a partir de ${dataBR(f.quebras_desde)} às 00:00 entram na próxima lista.`
-              : 'Nenhuma compra finalizada ainda para este mercadinho. As quebras começam a contar depois da primeira.'}</p>
+              ? `Última compra finalizada em ${dataHora(f.finalizada_em)} por ${f.finalizada_por_nome}. As ocorrências registradas depois disso entram na próxima lista.`
+              : 'Nenhuma compra finalizada ainda para este mercadinho. Entram na lista as ocorrências depois do último levantamento de quebras.'}</p>
             {!confirmarFim
               ? <button onClick={() => setConfirmarFim(true)} disabled={ocupado}>Finalizar compra de {nome}</button>
               : (
