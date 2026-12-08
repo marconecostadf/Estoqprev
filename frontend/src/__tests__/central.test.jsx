@@ -317,3 +317,17 @@ test('lotes numerados; lote vencido tem Retirar e Transferir', async () => {
   expect(await screen.findByText('TESTE Coca: 1 un do Lote 3 transferidas para Mercadinho P.')).toBeInTheDocument()
   expect(chamadas.find((c) => c.caminho === '/central/lotes/l1/transferir').corpo).toEqual({ mercadinho_id: 'M1', quantidade: 1 })
 })
+
+test('produto vencido ou vencendo mostra a validade na própria linha, sem abrir', async () => {
+  const lote = (id, validade, situacao) => ({ id, validade, quantidade: 2, custo_unitario: 8, situacao, dias_para_vencer: 5, valor_total: 16 })
+  backend({ 'GET /central/saldo': () => [200, { ...SALDO, produtos: [
+    { ...SALDO.produtos[0] },
+    { produto_codigo: '2002', produto_nome: 'TESTE Agua', quantidade: 4, valor_total: 16, situacao: 'alerta',
+      lotes: [lote('a1', '2026-12-20', 'ok'), lote('a2', '2026-12-10', 'alerta')] },
+    { produto_codigo: '3003', produto_nome: 'TESTE Pao', quantidade: 2, valor_total: 16, situacao: 'ok', lotes: [lote('b1', '2027-03-01', 'ok')] },
+  ] }] })
+  renderizar('/estoque-central', { logadoComo: U })
+  expect(await screen.findByRole('button', { name: /TESTE Coca/ })).toHaveTextContent('Vencido venceu em 27/11/2026')
+  expect(screen.getByRole('button', { name: /TESTE Agua/ })).toHaveTextContent('Vence em breve vence em 10/12/2026')
+  expect(within(screen.getByRole('button', { name: /TESTE Pao/ })).queryByTestId('validade-linha')).toBeNull()
+})

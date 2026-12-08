@@ -16,6 +16,13 @@ const SITUACAO = {
   sem_saldo: { rotulo: 'Sem saldo', classe: 'cinza' },
 }
 
+// 08/12/2026: produto vencido ou perto de vencer mostra na própria linha a validade (a mais antiga nessa situação)
+function validadeDaLinha(p) {
+  if (p.situacao !== 'vencido' && p.situacao !== 'alerta') return null
+  const datas = (p.lotes || []).filter((l) => l.situacao === p.situacao && l.validade).map((l) => l.validade).sort()
+  return datas[0] || null
+}
+
 function Validade({ lote }) {
   const s = SITUACAO[lote.situacao]
   const dias = lote.dias_para_vencer
@@ -195,6 +202,7 @@ function Saldo({ aviso, alertaInicial }) {
               <span><span className="codigo-curto">{fimCodigo(p.produto_codigo)}</span> <strong>{p.produto_nome}</strong></span>
               <span><strong>{p.quantidade}</strong> un · {real(p.valor_total)}
                 {p.situacao !== 'ok' && p.situacao !== 'sem_validade' && <> <span className={`etiqueta ${SITUACAO[p.situacao].classe}`}>{SITUACAO[p.situacao].rotulo}</span></>}
+                {validadeDaLinha(p) && <> <span className={`validade-linha ${p.situacao}`} data-testid="validade-linha">{p.situacao === 'vencido' ? 'venceu em' : 'vence em'} <strong>{dataBR(validadeDaLinha(p))}</strong></span></>}
               </span>
             </button>
             {aberto[p.produto_codigo] && (
