@@ -29,7 +29,7 @@ em andamento na lista, pede a confirmação "Deseja encerrar? O outro operador e
 """
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
@@ -49,6 +49,7 @@ from .parametros import ler_parametros
 router = APIRouter(prefix="/compras", tags=["compras"])
 pode = exige("compras")
 CANAL = "compras"
+DIAS_HISTORICO = 90  # o Histórico de compras guarda só os últimos 90 dias
 ORDEM = {"a_comprar": 0, "nao_encontrado": 1, "indo_buscar": 2, "comprado": 3, "nao_comprar": 4}
 PODE_COMPRAR = ("a_comprar", "indo_buscar", "nao_encontrado")
 SEM_INDO = {"indo_buscar_por_id": "", "indo_buscar_por_nome": "", "indo_buscar_em": ""}
@@ -237,8 +238,11 @@ async def finalizar(dados: Finalizar | None = None, usuario: dict = Depends(pode
 
 @router.get("/historico")
 async def historico(limite: int = Query(50, ge=1, le=200), _: dict = Depends(pode)):
-    """Histórico de compras finalizadas (todas as pessoas), da mais recente para a mais antiga."""
-    return [saida(c) async for c in get_db().compras_finalizadas.find().sort("finalizada_em", -1).limit(limite)]
+    """Histórico de compras finalizadas (todas as pessoas), da mais recente para a mais antiga. Fica só 90 dias:
+    o que passou disso é apagado (aqui e pelo índice TTL do banco)."""
+    db = get_db()
+    await db.compras_finalizadas.delete_many({"finalizada_em": {"$lt": datetime.now(timezone.utc) - timedelta(days=DIAS_HISTORICO)}})
+    return [saida(c) async for c in db.compras_finalizadas.find().sort("finalizada_em", -1).limit(limite)]
 
 
 @router.get("/categorias")

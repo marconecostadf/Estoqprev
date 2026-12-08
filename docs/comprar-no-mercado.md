@@ -101,6 +101,8 @@ transferências e os abastecimentos do estoque central; na lista ficam só os n�
   (assumido); os abastecimentos do central que ele registrou entram junto.
 - Outro operador com item comprado ou indo buscar na lista: aparece "Outro operador também está comprando: Fulano.
   **Deseja encerrar? O outro operador está ciente?**" com **Sim, encerrar** / Cancelar.
+- O Histórico guarda só os **últimos 90 dias** (08/12/2026): o mais antigo é apagado automaticamente (índice TTL do
+  MongoDB em `compras_finalizadas.finalizada_em` e limpeza ao abrir a aba).
 - Aba **Histórico**: data, operador, produtos, total; abrindo, cada produto com quantidade, valor e para onde foi
   (cada mercadinho e estoque central) e os abastecimentos.
 - Os mercadinhos que receberam algo na compra ganham a marca de finalização (as ocorrências registradas depois entram

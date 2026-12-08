@@ -508,3 +508,14 @@ async def test_transferir_nao_encontrados_so_com_a_comprar_vazio(client, admin, 
 async def test_transferir_nao_encontrados_exige_permissao(client, criar_funcionario):
     _, h = await criar_funcionario("operador_mercadinho")
     assert (await client.post("/api/compras/nao-encontrados/transferir", headers=h)).status_code == 403
+
+
+async def test_historico_guarda_so_90_dias(client, admin, db):
+    from datetime import datetime, timedelta, timezone
+    agora = datetime.now(timezone.utc)
+    for cid, dias in [("velha", 91), ("limite", 89), ("nova", 1)]:
+        await db.compras_finalizadas.insert_one({"_id": cid, "operador_nome": "Admin Teste", "finalizada_em": agora - timedelta(days=dias),
+                                                 "itens": [], "abastecimentos": [], "total": 0, "is_test": True})
+    hist = (await client.get("/api/compras/historico", headers=admin)).json()
+    assert [c["id"] for c in hist] == ["nova", "limite"]
+    assert await db.compras_finalizadas.count_documents({"_id": "velha"}) == 0

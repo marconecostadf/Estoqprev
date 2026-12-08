@@ -389,6 +389,7 @@ test('aba Histórico mostra as compras finalizadas com as transferências', asyn
   renderizar('/compras', { logadoComo: U })
   await userEvent.click(await screen.findByRole('tab', { name: 'Histórico' }))
   const c = await screen.findByTestId('compra-finalizada')
+  expect(screen.getByText(/guarda as compras dos últimos 90 dias/)).toBeInTheDocument()
   expect(c).toHaveTextContent('Ana Teste · 1 produto · 1 abastecimento · R$ 184,00')
   expect(c).toHaveTextContent('TESTE Coca: 16 un a R$ 9,00')
   expect(c).toHaveTextContent('Mercadinho P: 8 · Mercadinho A: 6 · Estoque central: 2')

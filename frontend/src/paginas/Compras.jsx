@@ -318,8 +318,10 @@ function HistoricoCompras() {
   useEffect(() => { api('/compras/historico').then(setCompras).catch((e) => setErro(e.message)) }, [])
   if (erro) return <p className="vermelho-texto">{erro}</p>
   if (!compras) return <p className="sutil">Carregando…</p>
-  if (!compras.length) return <p className="sutil">Nenhuma compra finalizada ainda.</p>
+  if (!compras.length) return <p className="sutil">Nenhuma compra finalizada nos últimos 90 dias.</p>
   return (
+    <>
+    <p className="sutil">O histórico guarda as compras dos últimos 90 dias. As mais antigas são apagadas automaticamente.</p>
     <ul className="lista" aria-label="Histórico de compras">
       {compras.map((c) => (
         <li key={c.id} className="cartao" data-testid="compra-finalizada">
@@ -351,6 +353,7 @@ function HistoricoCompras() {
         </li>
       ))}
     </ul>
+    </>
   )
 }
 
