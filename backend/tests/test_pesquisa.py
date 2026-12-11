@@ -238,7 +238,26 @@ async def test_nao_houve_quebra_recusa_com_ocorrencia(client, admin, base):
     await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"), data_hora=f"{ONTEM()}T15:00", pegar=False)
     r = await acao(client, admin, p["id"], "sem-quebra", esperado=409)
     assert "houve quebra" in r["detail"]
-    await acao(client, admin, p["id"], "terminar")
+
+
+async def test_terminar_recusa_com_ocorrencia_em_andamento(client, admin, base):
+    """11/12/2026: não termina o dia enquanto houver ocorrência dele sem concluir; concluída ou excluída, termina."""
+    p = await pegar(client, admin)
+    foto = ("a.jpg", ASTRONAUTA, "image/jpeg")
+    o1 = (await nova_ocorrencia(client, admin, foto, data_hora=f"{ONTEM()}T15:00", pegar=False))["ocorrencia"]
+    o2 = (await nova_ocorrencia(client, admin, foto, data_hora=f"{ONTEM()}T16:00", pegar=False))["ocorrencia"]
+    r = await acao(client, admin, p["id"], "terminar", esperado=409)
+    assert "em andamento" in r["detail"] and "Conclua ou exclua" in r["detail"]
+    # conclui a primeira: a segunda ainda está em andamento
+    d = (await client.post(f"/api/ocorrencias/{o1['id']}/pessoa", headers=admin, json={})).json()
+    await client.put(f"/api/orcamentos/{d['orcamento']['id']}/itens", headers=admin, json={"itens": [{"produto_codigo": "2001", "quantidade": 1}]})
+    assert (await client.post(f"/api/ocorrencias/{o1['id']}/concluir", headers=admin)).status_code == 200
+    r = await acao(client, admin, p["id"], "terminar", esperado=409)
+    assert f"nº {o2['numero']}" in r["detail"]
+    # exclui a segunda: agora termina
+    assert (await client.delete(f"/api/ocorrencias/{o2['id']}", headers=admin)).status_code in (200, 204)
+    t = await acao(client, admin, p["id"], "terminar")
+    assert t["situacao"] == "terminado"
 
 
 async def test_pausa_pede_horario_da_gravacao(client, admin, base):

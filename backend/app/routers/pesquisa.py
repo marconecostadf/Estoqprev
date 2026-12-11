@@ -15,6 +15,7 @@ Regras do Marcone:
   - só o administrador libera um dia pego por outro ou reabre um dia terminado (com motivo);
   - tudo fica no histórico (eventos) para consulta.
 A Nova ocorrência só é aceita de quem está trabalhando no dia (não pausado), do mesmo mercadinho e com a data do dia.
+"Terminei o dia" é recusado enquanto houver ocorrência desse dia em andamento (aberta, sem concluir), 11/12/2026.
 """
 import re
 import uuid
@@ -306,7 +307,12 @@ async def inicio_expediente(pid: str, usuario: dict = Depends(pode)):
 
 @router.post("/{pid}/terminar")
 async def terminar(pid: str, usuario: dict = Depends(pode)):
+    """Terminei o dia. Não termina com ocorrência deste dia ainda em andamento (sem concluir), 11/12/2026."""
     p = await _do_operador(pid, usuario)
+    aberta = await get_db().ocorrencias.find_one({"pesquisa_id": pid, "situacao": "aberta"}, {"numero": 1})
+    if aberta:
+        n = f" nº {aberta['numero']}" if aberta.get("numero") else ""
+        raise HTTPException(409, f"Há uma ocorrência{n} em andamento neste dia. Conclua ou exclua a ocorrência antes de terminar o dia.")
     return await _mudar(p, usuario, ("em_andamento",), "terminado", "terminou",
                         "Para terminar, o dia tem que estar em andamento (volte da pausa antes).")
 
