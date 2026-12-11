@@ -68,6 +68,7 @@ function Enviar({ rodada, aoEnviar }) {
       <h3>Enviar planograma</h3>
       <p className="onde">No TouchPay: <strong>{ONDE.join(' › ')}</strong> (versão Excel)</p>
       <p className="sutil">Um arquivo por mercadinho. Ele atualiza a lista e o preço de venda do mercadinho na hora e conta para a rodada do estoque central.</p>
+      <p className="sutil">A base precisa estar vazia: antes do primeiro planograma da rodada, toque em <strong>Limpar base</strong>.</p>
       <label htmlFor="plan-merc">Mercadinho deste arquivo</label>
       <select id="plan-merc" value={mercadinhoId} onChange={(e) => { setMercadinhoId(e.target.value); setPrevia(null) }}>
         <option value="">Escolha…</option>
@@ -264,7 +265,8 @@ function Validades({ mercadinhos, aoMudar = () => {} }) {
       <h3>Datas de validade</h3>
       <p className="onde">No TouchPay: <strong>Estoque › Relatórios operacionais › Produtos a vencer</strong></p>
       <p className="sutil">Um arquivo só com todos os mercadinhos. O app separa pelo ponto de venda e troca a validade da lista
-        de cada mercadinho que veio no arquivo. A validade fica no registro de cada produto da lista e vale para todas as telas (Validade e transferências, painel e lista de compra). Pode enviar quando quiser.</p>
+        de cada mercadinho que veio no arquivo. A validade fica no registro de cada produto da lista e vale para todas as telas (Validade e transferências, painel e lista de compra).</p>
+      <p className="sutil"><strong>Envie depois do planograma, no mesmo dia:</strong> cada mercadinho do arquivo precisa ter recebido o planograma hoje.</p>
       <label htmlFor="val-arq">Arquivo de validade (.xlsx)</label>
       <input key={versao} id="val-arq" ref={campo} type="file" accept=".xlsx,.xls"
         onChange={(e) => { setArquivo(e.target.files[0] || null); setPrevia(null); setVinculos({}); setErro(''); setOk('') }} />
