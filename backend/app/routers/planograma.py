@@ -22,14 +22,22 @@ A chave de comparação é o código de barras (único).
    validade; produto do arquivo que não está na lista é ignorado (aparece na prévia). Não depende da rodada.
    A validade e a quantidade ficam no registro do produto na lista do mercadinho (base única, 04/12/2026):
    Validade e transferências, painel, conferência, acerto e lista de compra leem dali.
+
+Regras de 11/12/2026:
+- A importação do planograma só é aceita com a base limpa: se a lista de algum mercadinho já tem registros
+  que não vieram de um envio da rodada aberta, o app avisa para tocar em "Limpar base" antes.
+- As datas de validade só sobem depois do planograma do mesmo dia: cada mercadinho do arquivo precisa ter
+  recebido o planograma hoje (fuso do app), antes da validade.
 """
 import uuid
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from ..auditoria import registrar
+from ..config import settings
 from ..db import get_db, marca_teste
 from ..security import exige
 from .central import situacao_validade
@@ -125,6 +133,34 @@ async def _preparar(arquivo: UploadFile, mercadinho_id: str | None) -> tuple[dic
     return merc, produtos
 
 
+async def _base_suja(rodada: dict | None) -> list[str]:
+    """Mercadinhos com registros na lista que não vieram desta rodada (base não está vazia)."""
+    db = get_db()
+    enviados = list((rodada or {}).get("arquivos", {}))
+    ids = await db.produtos_mercadinho.distinct("mercadinho_id", {"mercadinho_id": {"$nin": enviados}})
+    if not ids:
+        return []
+    nomes = {m["_id"]: m["nome"] async for m in db.mercadinhos.find({"_id": {"$in": ids}}, {"nome": 1})}
+    return sorted(nomes.get(i, "mercadinho excluído") for i in ids)
+
+
+async def _exigir_base_limpa(rodada: dict | None) -> None:
+    sujos = await _base_suja(rodada)
+    if sujos:
+        raise HTTPException(409, f'A base não está vazia: já há lista gravada de {", ".join(sujos)}. '
+                                 f'Toque em "Limpar base" antes de importar o planograma.')
+
+
+def _data_local(momento):
+    if not momento:
+        return None
+    if isinstance(momento, str):
+        momento = datetime.fromisoformat(momento)
+    if momento.tzinfo is None:
+        momento = momento.replace(tzinfo=timezone.utc)
+    return momento.astimezone(ZoneInfo(settings.fuso)).date()
+
+
 async def _situacao_rodada(rodada: dict | None) -> dict:
     ativos = await _mercadinhos_ativos()
     enviados = (rodada or {}).get("arquivos", {})
@@ -149,6 +185,8 @@ async def previa(arquivo: UploadFile = File(...), mercadinho_id: str | None = Fo
     merc, produtos = await _preparar(arquivo, mercadinho_id)
     rodada = await _rodada_aberta()
     ja_enviou = bool(rodada and merc["_id"] in rodada.get("arquivos", {}))
+    if not ja_enviou:
+        await _exigir_base_limpa(rodada)
     return {"ok": True, "mercadinho": {"id": merc["_id"], "nome": merc["nome"]},
             "lista_mercadinho": await _comparar_mercadinho(merc["_id"], produtos),
             "central": {"ja_enviou_nesta_rodada": ja_enviou}}
@@ -305,6 +343,7 @@ async def confirmar(arquivo: UploadFile = File(...), mercadinho_id: str | None =
     if rodada and merc["_id"] in rodada.get("arquivos", {}):
         raise HTTPException(409, f'{merc["nome"]} já enviou o planograma nesta rodada do estoque central. '
                                  f'Só é permitido um arquivo por mercadinho em cada rodada.')
+    await _exigir_base_limpa(rodada)
     if not rodada:
         rodada = marca_teste({"_id": str(uuid.uuid4()), "situacao": ABERTA, "aberta_em": agora, "arquivos": {}})
         await db.rodadas_central.insert_one(rodada)
@@ -458,7 +497,20 @@ async def _preparar_validade(arquivo: UploadFile, vinculos: str | None) -> tuple
     grupos, erros = interpretar_touchpay("validades", await _ler(arquivo))
     if erros:
         return grupos, erros
-    return grupos, await _resolver_validade(grupos, mapa)
+    erros = await _resolver_validade(grupos, mapa)
+    return grupos, erros or await _exigir_planograma_hoje(grupos)
+
+
+async def _exigir_planograma_hoje(grupos: list[dict]) -> list[str]:
+    """11/12/2026: a validade só sobe depois da importação do planograma, no mesmo dia, de cada mercadinho do arquivo."""
+    hoje = datetime.now(ZoneInfo(settings.fuso)).date()
+    erros = []
+    for g in grupos:
+        merc = g.get("mercadinho")
+        if merc and _data_local(merc.get("ultimo_planograma_em")) != hoje:
+            erros.append(f'{merc["nome"]}: importe o planograma de hoje antes das datas de validade. '
+                         f'A validade só pode subir depois do planograma, no mesmo dia.')
+    return erros
 
 
 async def _resolver_validade(grupos: list[dict], escolhas: dict) -> list[str]:

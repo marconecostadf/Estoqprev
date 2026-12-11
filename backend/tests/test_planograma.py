@@ -1,5 +1,5 @@
 """Importação do Planograma geral: lista do mercadinho (sincroniza) e rodada do estoque central."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -46,27 +46,55 @@ async def test_codigo_repetido_e_preco_invalido(client, admin, mercs):
     assert "repetido" in erros and "Preço" in erros
 
 
+async def limpar(client, h):
+    r = await client.post("/api/planograma/limpar-base", headers=h, json={"confirmacao": "LIMPAR"})
+    assert r.status_code == 200, r.text
+
+
 async def test_lista_mercadinho_sincroniza(client, admin, mercs, db):
     a = mercs["TESTE A"]
     r = await enviar(client, admin, "confirmar", touchpay.planograma([COCA, AGUA]), a)
     assert r.status_code == 200, r.text
     assert r.json()["lista_mercadinho"] == {"produtos": 2, "entraram": 2, "sairam": 0}
-    # nova rodada: cancela a aberta para poder enviar de novo
-    assert (await client.post("/api/planograma/rodada/cancelar", headers=admin)).status_code == 200
+    # nova rodada: precisa limpar a base antes (11/12/2026)
+    await limpar(client, admin)
     r = await enviar(client, admin, "previa", touchpay.planograma([AGUA, MIOJO]), a)
     lm = r.json()["lista_mercadinho"]
-    assert [x["codigo"] for x in lm["entram"]] == [MIOJO[0]] and [x["codigo"] for x in lm["saem"]] == [COCA[0]]
+    assert {x["codigo"] for x in lm["entram"]} == {AGUA[0], MIOJO[0]} and lm["saem"] == []
     r = await enviar(client, admin, "confirmar", touchpay.planograma([AGUA, MIOJO]), a)
-    assert r.json()["lista_mercadinho"] == {"produtos": 2, "entraram": 1, "sairam": 1}
+    assert r.json()["lista_mercadinho"] == {"produtos": 2, "entraram": 2, "sairam": 0}
     lista = (await client.get(f"/api/planograma/mercadinho/{a}", headers=admin)).json()
     assert sorted(x["codigo"] for x in lista) == sorted([AGUA[0], MIOJO[0]])
     agua = next(x for x in lista if x["codigo"] == AGUA[0])
     # qtd estoque = "Quant. atual", qtd desejada = "Nível de par"; validade vem depois por outro Excel
     assert (agua["quantidade_estoque"], agua["quantidade_desejada"], agua["validade"]) == (10, 5, None)
-    coca = await db.produtos_mercadinho.find_one({"mercadinho_id": a, "produto_codigo": COCA[0]})
-    assert coca["ativo"] is False and coca["excluido_em"] and coca["is_test"] is True
+    assert (await db.produtos_mercadinho.find_one({"mercadinho_id": a, "produto_codigo": AGUA[0]}))["is_test"] is True
     # outro mercadinho não é afetado
     assert (await client.get(f"/api/planograma/mercadinho/{mercs['TESTE B']}", headers=admin)).json() == []
+
+
+async def test_base_nao_vazia_pede_limpar_base(client, admin, mercs, db):
+    """11/12/2026: só importa o planograma com a base vazia (fora os mercadinhos já enviados na rodada aberta)."""
+    a, b = mercs["TESTE A"], mercs["TESTE B"]
+    assert (await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), a)).status_code == 200
+    # na mesma rodada o outro mercadinho entra normalmente
+    assert (await enviar(client, admin, "previa", touchpay.planograma([AGUA]), b)).status_code == 200
+    assert (await enviar(client, admin, "confirmar", touchpay.planograma([AGUA]), b)).status_code == 200
+    # rodada concluída: a lista continua gravada e a próxima importação é recusada até limpar
+    assert (await client.post("/api/planograma/rodada/atualizar-central", headers=admin)).status_code == 200
+    for etapa in ("previa", "confirmar"):
+        r = await enviar(client, admin, etapa, touchpay.planograma([COCA]), a)
+        assert r.status_code == 409 and "Limpar base" in r.json()["detail"], r.text
+        assert "TESTE A" in r.json()["detail"] and "TESTE B" in r.json()["detail"]
+    assert await db.rodadas_central.count_documents({"situacao": "aberta"}) == 0
+    # cancelar a rodada também deixa a lista: pede para limpar
+    await limpar(client, admin)
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), a)
+    await client.post("/api/planograma/rodada/cancelar", headers=admin)
+    r = await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), b)
+    assert r.status_code == 409 and "TESTE A" in r.json()["detail"]
+    await limpar(client, admin)
+    assert (await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), b)).status_code == 200
 
 
 async def test_um_arquivo_por_mercadinho_na_rodada(client, admin, mercs):
@@ -114,6 +142,7 @@ async def test_mercadinho_inativo_nao_conta(client, admin, mercs):
 
 
 async def rodada(client, admin, mercs, a, b):
+    await limpar(client, admin)
     await enviar(client, admin, "confirmar", touchpay.planograma(a), mercs["TESTE A"])
     await enviar(client, admin, "confirmar", touchpay.planograma(b), mercs["TESTE B"])
     return (await client.post("/api/planograma/rodada/atualizar-central", headers=admin)).json()
@@ -235,10 +264,6 @@ async def test_validade_fica_no_registro_do_produto_e_alimenta_validade_e_transf
         "origem": {"tipo": "mercadinho", "registro_id": reg_a["_id"]}, "destino": {"tipo": "central"}, "quantidade": 2})
     assert r.status_code == 201, r.text
     assert (await db.produtos_mercadinho.find_one({"_id": reg_a["_id"]}))["quantidade_validade"] == 1
-    # novo planograma não apaga a validade de quem continua na lista
-    await client.post("/api/planograma/rodada/cancelar", headers=admin)
-    assert (await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), a)).status_code == 200
-    assert (await db.produtos_mercadinho.find_one({"_id": reg_a["_id"]}))["validade"] == "2020-01-10"
 
 
 async def test_preco_de_venda_do_mercadinho_vem_do_planograma(client, admin, mercs, db):
@@ -260,6 +285,35 @@ async def test_tela_importar_do_touchpay_saiu(client, admin, db):
     from app.seed import garantir_dados_iniciais
     await garantir_dados_iniciais()
     assert (await db.perfis.find_one({"_id": "antigo"}))["permissoes"] == ["planograma"]
+
+
+async def test_validade_so_depois_do_planograma_do_mesmo_dia(client, admin, mercs, db):
+    """11/12/2026: a validade só sobe depois do planograma, no mesmo dia, de cada mercadinho do arquivo."""
+    a, b = mercs["TESTE A"], mercs["TESTE B"]
+    arq = vencer((PONTO_A, COCA, datetime(2027, 1, 10)), (PONTO_B, COCA, datetime(2027, 2, 20)))
+    vinc = {"144480": a, "155555": b}
+    # nenhum planograma ainda
+    r = (await enviar_validade(client, admin, "previa", arq, vinc)).json()
+    assert r["ok"] is False and len(r["erros"]) == 2 and "planograma de hoje" in r["erros"][0]
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), a)
+    # só A recebeu o planograma hoje: B bloqueia o arquivo todo
+    r = (await enviar_validade(client, admin, "previa", arq, vinc)).json()
+    assert r["ok"] is False and r["erros"] == [r["erros"][0]] and r["erros"][0].startswith("TESTE B:")
+    r = await enviar_validade(client, admin, "confirmar", arq, vinc)
+    assert r.status_code == 422 and await db.produtos_mercadinho.count_documents({"validade": {"$ne": None}}) == 0
+    # planograma de ontem não vale
+    ontem = datetime.now(timezone.utc) - timedelta(days=1, hours=1)
+    await enviar(client, admin, "confirmar", touchpay.planograma([COCA]), b)
+    await db.mercadinhos.update_one({"_id": b}, {"$set": {"ultimo_planograma_em": ontem}})
+    r = (await enviar_validade(client, admin, "previa", arq, vinc)).json()
+    assert r["ok"] is False and r["erros"][0].startswith("TESTE B:")
+    # os dois com planograma hoje: passa
+    await db.mercadinhos.update_one({"_id": b}, {"$set": {"ultimo_planograma_em": datetime.now(timezone.utc)}})
+    assert (await enviar_validade(client, admin, "confirmar", arq, vinc)).status_code == 200
+    # arquivo só com o ponto A não depende de B
+    await db.mercadinhos.update_one({"_id": b}, {"$set": {"ultimo_planograma_em": ontem}})
+    r = await enviar_validade(client, admin, "confirmar", vencer((PONTO_A, COCA, datetime(2027, 3, 3))))
+    assert r.status_code == 200, r.text
 
 
 async def test_validade_arquivo_errado(client, admin, mercs):

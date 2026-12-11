@@ -253,3 +253,33 @@ test('validade: troca o mercadinho reconhecido por outro, confere de novo e grav
   expect(await within(q).findByRole('status')).toHaveTextContent('Validades atualizadas: Lago Sul (10 produtos).')
   expect(JSON.parse(chamadas.find((c) => c.caminho === '/planograma/validade/confirmar').corpo.vinculos)).toEqual({ 144480: 'm2' })
 })
+
+test('base não vazia: a conferência do planograma avisa para limpar a base', async () => {
+  backend({
+    'POST /planograma/previa': () => [409, { detail: 'A base não está vazia: já há lista gravada de Meridian. Toque em "Limpar base" antes de importar o planograma.' }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  const q = await screen.findByTestId('enviar-planograma')
+  expect(q).toHaveTextContent('A base precisa estar vazia: antes do primeiro planograma da rodada, toque em Limpar base.')
+  await screen.findByRole('option', { name: 'Lago Sul' })
+  await userEvent.selectOptions(within(q).getByLabelText('Mercadinho deste arquivo'), 'm2')
+  await userEvent.upload(within(q).getByLabelText('Arquivo (.xlsx)'), arquivo())
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir arquivo' }))
+  expect(await within(q).findByRole('alert')).toHaveTextContent('Toque em "Limpar base" antes de importar o planograma.')
+  expect(within(q).queryByTestId('previa-planograma')).not.toBeInTheDocument()
+})
+
+test('validade sem o planograma de hoje: mostra o erro e não deixa confirmar', async () => {
+  backend({
+    'POST /planograma/validade/previa': () => [200, { ok: false, erros: ['Meridian: importe o planograma de hoje antes das datas de validade. A validade só pode subir depois do planograma, no mesmo dia.'],
+      pontos: [{ codigo: '144480', nome: 'MERIDIAN', mercadinho_id: 'm1', mercadinho_nome: 'Meridian', produtos: 3 }] }],
+  })
+  renderizar('/planograma', { logadoComo: U })
+  await userEvent.click(await screen.findByLabelText('Lista do mercadinho'))
+  const q = await screen.findByTestId('validades-planograma')
+  expect(q).toHaveTextContent('Envie depois do planograma, no mesmo dia: cada mercadinho do arquivo precisa ter recebido o planograma hoje.')
+  await userEvent.upload(within(q).getByLabelText('Arquivo de validade (.xlsx)'), arquivo())
+  await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
+  expect(await within(q).findByRole('alert')).toHaveTextContent('Meridian: importe o planograma de hoje antes das datas de validade.')
+  expect(within(q).queryByRole('button', { name: 'Confirmar validades' })).not.toBeInTheDocument()
+})
