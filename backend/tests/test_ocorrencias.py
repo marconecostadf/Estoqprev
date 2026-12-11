@@ -53,7 +53,10 @@ async def pegar_dia(client, h, mercadinho, data_hora):
     if atual and (atual["mercadinho_id"], atual["dia"]) == (mercadinho, d.isoformat()):
         return
     if atual:
-        assert (await client.post(f"/api/pesquisa/{atual['id']}/terminar", headers=h)).status_code == 200
+        r = await client.post(f"/api/pesquisa/{atual['id']}/terminar", headers=h)
+        if r.status_code == 409 and "em andamento" in r.text:  # ocorrência do dia sem concluir: o admin cancela o dia
+            r = await client.post(f"/api/pesquisa/{atual['id']}/cancelar", headers=h, json={})
+        assert r.status_code == 200, r.text
     r = await client.post("/api/pesquisa/pegar", headers=h, json={"mercadinho_id": mercadinho, "dia": d.isoformat()})
     assert r.status_code == 201, r.text
 
