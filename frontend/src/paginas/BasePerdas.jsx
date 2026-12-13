@@ -15,14 +15,14 @@ const ABAS = [
 ]
 
 export default function BasePerdas() {
-  const [f, setF] = useState({ situacao: 'base', mercadinho_id: '', de: '', ate: '', busca: '' })
+  const [f, setF] = useState({ situacao: 'base', mercadinho_id: '', verificacao: '', de: '', ate: '', busca: '' })
   const [ver, setVer] = useState('ocorrencias')
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
 
   const carregar = useCallback(() => {
     const q = new URLSearchParams()
-    for (const k of ['situacao', 'mercadinho_id', 'de', 'ate']) if (f[k]) q.set(k, f[k])
+    for (const k of ['situacao', 'mercadinho_id', 'verificacao', 'de', 'ate']) if (f[k]) q.set(k, f[k])
     if (f.busca.trim()) q.set('busca', f.busca.trim())
     setErro('')
     api(`/perdas?${q}`).then(setD).catch((e) => setErro(e.message))
@@ -55,6 +55,15 @@ export default function BasePerdas() {
           <select id="bp-merc" value={f.mercadinho_id} onChange={campo('mercadinho_id')}>
             <option value="">Todos</option>
             {(d?.mercadinhos || []).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="bp-verif">Verificação</label>
+          <select id="bp-verif" value={f.verificacao} onChange={campo('verificacao')}>
+            <option value="">Todos</option>
+            <option value="verificado">Verificado</option>
+            <option value="a_verificar">A verificar</option>
+            <option value="parcial">Verificado em parte</option>
           </select>
         </div>
         <div><label htmlFor="bp-de">De</label><input id="bp-de" type="date" value={f.de} onChange={campo('de')} /></div>

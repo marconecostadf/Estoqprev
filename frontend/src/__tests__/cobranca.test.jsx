@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
 
@@ -166,6 +166,13 @@ test('base de perdas: abas com totais, lista por ocorrência e somado por produt
   await userEvent.click(screen.getByRole('tab', { name: /Recebidos/ }))
   expect(await screen.findByTestId('perdas-vazia')).toBeInTheDocument()
   expect(chamadas.some((c) => c.caminho.startsWith('/perdas?') && c.caminho.includes('situacao=saiu'))).toBe(true)
+  // filtro Verificação (13/12/2026): Todos por padrão (não manda nada), cada opção manda a sua
+  const verif = screen.getByLabelText('Verificação')
+  expect(verif).toHaveValue('')
+  expect([...verif.options].map((o) => o.textContent)).toEqual(['Todos', 'Verificado', 'A verificar', 'Verificado em parte'])
+  expect(chamadas.some((c) => c.caminho.includes('verificacao='))).toBe(false)
+  await userEvent.selectOptions(verif, 'parcial')
+  await waitFor(() => expect(chamadas.some((c) => c.caminho.includes('verificacao=parcial') && c.caminho.includes('situacao=saiu'))).toBe(true))
 })
 
 test('Pessoas: quem pagou tudo fica na aba Recebidos e o reincidente aparece marcado', async () => {
