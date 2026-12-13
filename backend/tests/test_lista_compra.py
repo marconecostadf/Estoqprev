@@ -272,19 +272,14 @@ async def test_resumo_da_geracao_incluidos_alterados_central_e_transferencia(cli
 
 
 async def test_excluir_lista_apaga_compra_e_separacoes_e_libera_o_central(client, admin, cenario, db):
-    """Botão Excluir lista (13/12/2026): some a lista de compra e os produtos a separar; o saldo do central fica livre;
-    o que já tem Peguei (comprado) continua para o Finalizar compra."""
+    """Botão Excluir lista (13/12/2026): some a lista de compra e os produtos a separar; o saldo do central fica livre."""
     estoque, central = cenario
     await central(10)
     await estoque("P", minimo=10, local=2)   # 8 do central
     await estoque("A", minimo=6, local=0)    # 2 do central + 4 para comprar
-    await estoque("B", minimo=3, local=0, codigo="2002")  # 3 para comprar
     res = await gerar(client, admin)
-    assert len(res["itens_compra"]) == 2 and sep_de(res, "P") == 8
-    comprado = next(i for i in res["itens_compra"] if i["produto_codigo"] == "2002")
-    r = await client.post(f"/api/compras/itens/{comprado['id']}/comprado", headers=admin,
-                          json={"valor_real_unitario": 5, "sem_validade": True})
-    assert r.status_code == 200, r.text
+    assert len(res["itens_compra"]) == 1 and sep_de(res, "P") == 8
+    assert res["evolucao"] == {"compra": 0, "separacao": 0}
 
     r = await client.delete("/api/lista-compra/atual", headers=admin)
     assert r.status_code == 200, r.text
@@ -292,10 +287,7 @@ async def test_excluir_lista_apaga_compra_e_separacoes_e_libera_o_central(client
     atual = (await client.get("/api/lista-compra/atual", headers=admin)).json()
     assert atual == {"geracao": None, "itens_compra": [], "separacoes": []}
     assert await db.separacoes.count_documents({"situacao": "reservada"}) == 0
-    # o comprado continua na lista do Comprar no mercado; o resto saiu
-    lista = (await client.get("/api/compras/lista", headers=admin)).json()
-    itens = lista["itens"] if isinstance(lista, dict) else lista
-    assert [i["produto_codigo"] for i in itens] == ["2002"]
+    assert await db.itens_compra.count_documents({"ativa": True}) == 0
     g = await db.geracoes_lista.find_one({})
     assert g["excluida_por_nome"] == "Admin Teste" and g["ativa"] is False
     assert await db.auditoria.count_documents({"acao": "lista_compra_excluida"}) == 1
@@ -304,6 +296,34 @@ async def test_excluir_lista_apaga_compra_e_separacoes_e_libera_o_central(client
     assert (await client.delete("/api/lista-compra/atual", headers=admin)).status_code == 404
     res = await gerar(client, admin)
     assert sep_de(res, "P") == 8 and sep_de(res, "A") == 2
+
+
+async def test_excluir_lista_barrado_se_a_compra_ja_andou(client, admin, cenario, db):
+    """Marcone (13/12/2026): ao tocar em Excluir lista não pode ter havido nenhuma evolução na compra."""
+    estoque, _ = cenario
+    await estoque("A", minimo=6, local=0)
+    res = await gerar(client, admin)
+    item = res["itens_compra"][0]
+    assert (await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)).status_code == 200  # Indo buscar
+    r = await client.delete("/api/lista-compra/atual", headers=admin)
+    assert r.status_code == 409 and "Comprar no mercado" in r.json()["detail"]
+    assert (await client.get("/api/lista-compra/atual", headers=admin)).json()["evolucao"] == {"compra": 1, "separacao": 0}
+    # voltou para A comprar: pode excluir de novo
+    assert (await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)).status_code == 200
+    assert (await client.delete("/api/lista-compra/atual", headers=admin)).status_code == 200
+
+
+async def test_excluir_lista_barrado_se_a_separacao_ja_andou(client, admin, cenario, db):
+    estoque, central = cenario
+    await central(10)
+    await estoque("P", minimo=10, local=2)
+    res = await gerar(client, admin)
+    sep = res["separacoes"][0]["itens"][0]
+    r = await client.post("/api/separacao/separar", headers=admin, json={"ids": [sep["id"]]})
+    assert r.status_code == 200, r.text
+    r = await client.delete("/api/lista-compra/atual", headers=admin)
+    assert r.status_code == 409 and "separados ou enviados" in r.json()["detail"]
+    assert await db.geracoes_lista.count_documents({"ativa": True}) == 1
 
 
 async def test_excluir_lista_exige_permissao(client, cenario):

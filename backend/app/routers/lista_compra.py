@@ -332,7 +332,8 @@ async def _montar(db, geracao: dict) -> dict:
         g = por_merc.setdefault(s["mercadinho_id"], {"mercadinho_id": s["mercadinho_id"], "mercadinho_nome": s["mercadinho_nome"],
                                                     "prioritario": s["prioritario"], "itens": []})
         g["itens"].append(s)
-    return {"geracao": saida(dict(geracao)), "itens_compra": itens, "separacoes": list(por_merc.values())}
+    return {"geracao": saida(dict(geracao)), "itens_compra": itens, "separacoes": list(por_merc.values()),
+            "evolucao": await evolucao(db, gid)}
 
 
 @router.get("/atual")
@@ -344,26 +345,39 @@ async def atual(_: dict = Depends(pode)):
     return await _montar(db, g)
 
 
-# Situações que somem com o "Excluir lista": o que ainda não foi comprado. O que já tem "Peguei" (comprado) fica
-# na lista até o operador tocar em Finalizar compra, porque já virou entrega ou entrada no central.
-NAO_COMPRADO = ("a_comprar", "indo_buscar", "nao_encontrado", "nao_comprar")
+async def evolucao(db, geracao_id: str) -> dict:
+    """O que da lista já andou: item do Comprar no mercado que saiu de "A comprar" (Indo buscar, Peguei, Não
+    encontrado, Não comprar, finalizado) e separação do central que já foi separada ou enviada."""
+    compra = await db.itens_compra.count_documents({"geracao_id": geracao_id, "situacao": {"$ne": "a_comprar"}})
+    separacao = await db.separacoes.count_documents({"geracao_id": geracao_id, "origem": {"$ne": "compra"},
+                                                     "situacao": {"$in": ["separada", *JA_ENVIADA]}})
+    return {"compra": compra, "separacao": separacao}
 
 
 @router.delete("/atual")
 async def excluir(usuario: dict = Depends(pode)):
-    """Botão "Excluir lista" (13/12/2026): apaga a lista de compra gerada (itens ainda não comprados) e os produtos a
-    separar do central (separações só reservadas, cujo saldo volta a ficar livre). O que já foi separado, enviado ou
-    comprado continua valendo."""
+    """Botão "Excluir lista" (13/12/2026): apaga a lista de compra gerada e os produtos a separar do central
+    (separações reservadas, cujo saldo volta a ficar livre), para gerar outra (ex.: pelo planograma).
+    Só vale enquanto a lista não teve nenhuma evolução no Comprar no mercado nem na Separação (Marcone, 13/12)."""
     db = get_db()
     g = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
     if not g:
         raise HTTPException(404, "Não há lista gerada para excluir.")
+    ev = await evolucao(db, g["_id"])
+    if ev["compra"] or ev["separacao"]:
+        partes = []
+        if ev["compra"]:
+            partes.append(f"{ev['compra']} item(ns) já andaram no Comprar no mercado")
+        if ev["separacao"]:
+            partes.append(f"{ev['separacao']} produto(s) já foram separados ou enviados")
+        raise HTTPException(409, "Não dá para excluir: a lista já começou a andar (" + " e ".join(partes) + "). "
+                                 "O Excluir lista só funciona antes de qualquer movimento na compra ou na separação.")
     agora = datetime.now(timezone.utc)
-    itens = [i async for i in db.itens_compra.find({"ativa": True, "situacao": {"$in": list(NAO_COMPRADO)}})]
+    itens = [i async for i in db.itens_compra.find({"geracao_id": g["_id"], "ativa": True})]
     if itens:
         await db.itens_compra.update_many({"_id": {"$in": [i["_id"] for i in itens]}}, {"$set": {
             "ativa": False, "excluido_em": agora, "excluido_por_nome": usuario["nome"]}})
-    reservas = await db.separacoes.update_many({"situacao": "reservada"}, {"$set": {
+    reservas = await db.separacoes.update_many({"geracao_id": g["_id"], "situacao": "reservada"}, {"$set": {
         "situacao": "cancelada", "cancelada_em": agora, "cancelada_por": "Excluir lista"}})
     await db.geracoes_lista.update_many({"ativa": True}, {"$set": {
         "ativa": False, "excluida_em": agora, "excluida_por_id": usuario["_id"], "excluida_por_nome": usuario["nome"]}})
