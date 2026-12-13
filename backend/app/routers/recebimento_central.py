@@ -30,6 +30,7 @@ ORIGENS = {
     "compra_excedente": "Compra (quantidade a mais)",
     "compra_central": "Compra da lista para o central",
     "abastecimento": "Abastecimento do estoque central",
+    "compra_fora_lista": "Compra fora da lista",
     "troca_pausa": "Troca com o mercadinho prioritário",
 }
 

@@ -117,3 +117,27 @@ Roteiro manual (celular, dois operadores):
 4. Operador 1: **Finalizar minha compra** → aparece a pergunta "Deseja encerrar? O outro operador está ciente?". Toque **Sim, encerrar**.
 5. Na lista: o comprado sumiu, o "indo buscar" do operador 1 voltou para "A comprar", o do operador 2 continua com ele.
 6. Aba **Histórico**: a compra do operador 1 com o produto, a quantidade de cada mercadinho e o valor.
+
+## Fora da lista e Finalizar compra de outro operador (13/12/2026)
+
+**Fora da lista** (botão no topo da tela, qualquer pessoa com a permissão Comprar no mercado):
+- Abre uma janela com pesquisa dinâmica no cadastro de produtos (procura a cada letra, por nome, código ou código de barras).
+- Escolhido o produto: quantidade comprada, valor de compra por unidade e destino. Pode marcar mais de um destino
+  (mercadinhos ativos e Estoque central).
+- Um destino: tudo vai para ele. Mais de um: digita a quantidade de cada um. A soma **não pode ser maior** que a
+  quantidade comprada e, **confirmado pelo Marcone**, também não pode ser menor: a tela mostra "Faltam N un para
+  distribuir" e só registra quando a conta fecha.
+- O item entra direto em **Comprados**, no nome do operador, com a etiqueta "Fora da lista". Mercadinho = entrega no
+  Recebimento dele; Estoque central = Recebimento estoque central (origem "Compra fora da lista"). Valor acima do
+  previsto vai para Acertar preço. Entra no Finalizar compra e no Histórico ("(fora da lista)").
+- **Voltar** desfaz a compra (entregas, recebimento do central, acerto de preço) e tira o item da lista. Não volta se o
+  mercadinho ou o central já conferiu.
+- API: `POST /api/compras/fora-da-lista {produto_codigo, quantidade, valor_unitario, destinos: [{destino, quantidade}]}`.
+
+**Finalizar compra de outro operador** (**só o administrador**, confirmado pelo Marcone):
+- Cartão "Compras de outros operadores sem finalizar" com cada operador que tem comprados ou abastecimentos sem
+  finalizar. Botão "Finalizar compra de Fulano" pede a **justificativa** (obrigatória, mínimo 5 letras).
+- A compra vai para o Histórico no nome do operador, com "Finalizada por X no lugar de Y. Justificativa: …". Auditoria:
+  `compra_finalizada_por_outro`. Mesmo efeito do Finalizar normal (itens saem da lista, o "indo buscar" dele volta para
+  A comprar, marca de finalização dos mercadinhos).
+- API: `GET /api/compras/compras-abertas`, `POST /api/compras/finalizar-outro {operador_id, justificativa}`.
