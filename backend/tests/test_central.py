@@ -193,6 +193,41 @@ async def test_ajuste_pela_quantidade_que_ficou_aceita_zero(client, admin, produ
     assert m["tipo"] == "ajuste_saida" and m["quantidade"] == 12 and m["motivo"] == "Quebra"
 
 
+async def test_ajuste_altera_so_o_preco_de_compra(client, admin, produtos, db):
+    """13/12/2026: no ajuste dá para trocar o preço de compra do lote, sem mexer na quantidade."""
+    lote = (await entrar(client, admin, qtd=10, validade=dia(60))).json()["lote"]
+    r = await client.post("/api/central/ajustes", headers=admin,
+                          json={"lote_id": lote["id"], "quantidade_final": 10, "custo_unitario": 12.5, "motivo": "Nota nova"})
+    assert r.status_code == 201, r.text
+    assert r.json()["lote"]["quantidade"] == 10 and r.json()["lote"]["custo_unitario"] == 12.5
+    m = r.json()["movimentacao"]
+    assert m["tipo"] == "custo_alterado" and m["quantidade"] == 0 and m["custo_unitario"] == 12.5
+    assert m["custo_anterior"] == lote["custo_unitario"] and m["motivo"] == "Nota nova"
+    assert m["destino"] == "Novo preço: R$ 12,50"
+    s = (await client.get("/api/central/saldo", headers=admin)).json()
+    assert s["produtos"][0]["valor_total"] == 125.0
+    h = (await client.get("/api/central/historico?tipo=custo_alterado", headers=admin)).json()
+    assert h["total"] == 1 and h["tipos"]["custo_alterado"] == "Preço de compra alterado"
+    # mesmo preço e mesma quantidade: nada a ajustar
+    r = await client.post("/api/central/ajustes", headers=admin,
+                          json={"lote_id": lote["id"], "quantidade_final": 10, "custo_unitario": 12.5})
+    assert r.status_code == 422
+    assert (await client.post("/api/central/ajustes", headers=admin,
+                              json={"lote_id": lote["id"], "quantidade_final": 10, "custo_unitario": 0})).status_code == 422
+
+
+async def test_ajuste_quantidade_e_preco_juntos(client, admin, produtos, db):
+    lote = (await entrar(client, admin, qtd=10, validade=dia(60))).json()["lote"]
+    r = await client.post("/api/central/ajustes", headers=admin,
+                          json={"lote_id": lote["id"], "quantidade_final": 8, "custo_unitario": 5})
+    assert r.status_code == 201
+    assert r.json()["lote"]["quantidade"] == 8 and r.json()["lote"]["custo_unitario"] == 5
+    m = r.json()["movimentacao"]
+    assert m["tipo"] == "ajuste_saida" and m["quantidade"] == 2 and m["valor_total"] == 10.0  # já no preço novo
+    tipos = [x["tipo"] async for x in db.movimentacoes_central.find({"lote_id": lote["id"]})]
+    assert "custo_alterado" in tipos and "ajuste_saida" in tipos
+
+
 async def test_lote_zerado_some_do_saldo_e_mesma_validade_volta_no_mesmo_lote(client, admin, produtos, db):
     lote = (await entrar(client, admin, qtd=2, validade=dia(60))).json()["lote"]
     await client.post("/api/central/ajustes", headers=admin, json={"lote_id": lote["id"], "quantidade": -2, "motivo": "Perda"})
