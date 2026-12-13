@@ -45,6 +45,8 @@ export default function ListaCompra() {
   const [dados, setDados] = useState(null)
   const [aba, setAba] = useState('comprar')
   const [confirmar, setConfirmar] = useState(false)
+  const [excluir, setExcluir] = useState(false)
+  const [excluindo, setExcluindo] = useState(false)
   const [modo, setModo] = useState('planograma')
   const [gerando, setGerando] = useState(false)
   const [erro, setErro] = useState('')
@@ -62,13 +64,24 @@ export default function ListaCompra() {
     } catch (e) { setErro(e.message) } finally { setGerando(false) }
   }
 
+  // Excluir lista (13/12/2026): apaga a lista de compra e os produtos a separar, para gerar outra (ex.: pelo planograma)
+  async function excluirLista() {
+    setErro(''); setOk(''); setExcluindo(true)
+    try {
+      const r = await api('/lista-compra/atual', { metodo: 'DELETE' })
+      setDados({ geracao: null, itens_compra: [], separacoes: [] })
+      setExcluir(false); setAba('comprar')
+      setOk(`Lista excluída: ${r.itens_compra_excluidos} produto(s) da compra e ${r.separacoes_canceladas} separação(ões) do central.`)
+    } catch (e) { setErro(e.message) } finally { setExcluindo(false) }
+  }
+
   const g = dados?.geracao
   return (
     <section>
       <div className="cabecalho">
         <h2>Lista de compra</h2>
       </div>
-      {!confirmar && (
+      {!confirmar && !excluir && (
         <div className="cartao nao-imprimir gerar-lista" role="group" aria-label="O que comprar">
           <h3>O que comprar</h3>
           <div className="escolha-modo">
@@ -80,7 +93,10 @@ export default function ListaCompra() {
               </label>
             ))}
           </div>
-          <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>
+          <div className="acoes">
+            <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>
+            {g && <button className="perigo" onClick={() => setExcluir(true)} disabled={gerando}>Excluir lista</button>}
+          </div>
         </div>
       )}
       {confirmar && (
@@ -89,6 +105,16 @@ export default function ListaCompra() {
           <div className="acoes">
             <button onClick={gerar}>Gerar nova lista</button>
             <button className="secundario" onClick={() => setConfirmar(false)}>Cancelar</button>
+          </div>
+        </div>
+      )}
+      {excluir && (
+        <div className="cartao aviso-confirmar" role="dialog" aria-label="Confirmar exclusão">
+          <p>Excluir a lista <strong>apaga a lista de compras e os produtos a serem separados</strong> do estoque central (as reservas são liberadas).
+            O que já foi comprado (Peguei), separado ou enviado continua valendo. Continuar?</p>
+          <div className="acoes">
+            <button className="perigo" onClick={excluirLista} disabled={excluindo}>{excluindo ? 'Excluindo…' : 'Excluir lista'}</button>
+            <button className="secundario" onClick={() => setExcluir(false)} disabled={excluindo}>Cancelar</button>
           </div>
         </div>
       )}

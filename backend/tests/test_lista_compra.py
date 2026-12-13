@@ -269,3 +269,43 @@ async def test_resumo_da_geracao_incluidos_alterados_central_e_transferencia(cli
     assert r["produtos_do_central"] == 1 and r["unidades_do_central"] == 3
     # só a do A (o B pede o produto); a do B não tem outro mercadinho pedindo; vencido não conta
     assert (r["transferir_validade_produtos"], r["transferir_validade_unidades"]) == (1, 4)
+
+
+async def test_excluir_lista_apaga_compra_e_separacoes_e_libera_o_central(client, admin, cenario, db):
+    """Botão Excluir lista (13/12/2026): some a lista de compra e os produtos a separar; o saldo do central fica livre;
+    o que já tem Peguei (comprado) continua para o Finalizar compra."""
+    estoque, central = cenario
+    await central(10)
+    await estoque("P", minimo=10, local=2)   # 8 do central
+    await estoque("A", minimo=6, local=0)    # 2 do central + 4 para comprar
+    await estoque("B", minimo=3, local=0, codigo="2002")  # 3 para comprar
+    res = await gerar(client, admin)
+    assert len(res["itens_compra"]) == 2 and sep_de(res, "P") == 8
+    comprado = next(i for i in res["itens_compra"] if i["produto_codigo"] == "2002")
+    r = await client.post(f"/api/compras/itens/{comprado['id']}/comprado", headers=admin,
+                          json={"valor_real_unitario": 5, "sem_validade": True})
+    assert r.status_code == 200, r.text
+
+    r = await client.delete("/api/lista-compra/atual", headers=admin)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"itens_compra_excluidos": 1, "separacoes_canceladas": 2}
+    atual = (await client.get("/api/lista-compra/atual", headers=admin)).json()
+    assert atual == {"geracao": None, "itens_compra": [], "separacoes": []}
+    assert await db.separacoes.count_documents({"situacao": "reservada"}) == 0
+    # o comprado continua na lista do Comprar no mercado; o resto saiu
+    lista = (await client.get("/api/compras/lista", headers=admin)).json()
+    itens = lista["itens"] if isinstance(lista, dict) else lista
+    assert [i["produto_codigo"] for i in itens] == ["2002"]
+    g = await db.geracoes_lista.find_one({})
+    assert g["excluida_por_nome"] == "Admin Teste" and g["ativa"] is False
+    assert await db.auditoria.count_documents({"acao": "lista_compra_excluida"}) == 1
+
+    # sem lista: 404; gerar de novo reserva o central inteiro outra vez
+    assert (await client.delete("/api/lista-compra/atual", headers=admin)).status_code == 404
+    res = await gerar(client, admin)
+    assert sep_de(res, "P") == 8 and sep_de(res, "A") == 2
+
+
+async def test_excluir_lista_exige_permissao(client, cenario):
+    r = await client.delete("/api/lista-compra/atual")
+    assert r.status_code == 401

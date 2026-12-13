@@ -13,6 +13,7 @@ export const ACOES = {
   funcionario_criado: 'Funcionário cadastrado',
   funcionario_alterado: 'Funcionário alterado',
   lista_compra_gerada: 'Lista de compra gerada',
+  lista_compra_excluida: 'Lista de compra excluída',
   separacao_separada: 'Item separado no central',
   separacao_desfeita: 'Separação desfeita',
   separacao_enviada: 'Item enviado ao mercadinho',
