@@ -67,3 +67,30 @@ async def test_quem_pagou_tudo_vai_para_recebidos_e_volta_como_reincidente(clien
     assert not next(p for p in ps if p["nome"] == "TESTE Devendo")["reincidente"]
     assert (await client.get("/api/pessoas?aba=recebidos", headers=admin)).json()["pessoas"] == []
     assert sem_orc
+
+
+async def test_base_perdas_filtra_por_verificacao(client, admin, base, db):  # noqa: F811
+    # 13/12/2026: filtro Verificação na Base de perdas (vazio = todos)
+    agora = datetime.now(timezone.utc)
+    oc1, orc1 = await ocorrencia_com_pessoa(client, admin)
+    await db.ocorrencias.update_one({"_id": oc1}, {"$set": {"data_hora": agora - timedelta(hours=3)}})
+    await itens(client, admin, orc1, [it(COCA, 1)])
+    assert (await client.post(f"/api/ocorrencias/{oc1}/concluir", headers=admin)).status_code == 200
+    oc2, orc2 = await ocorrencia_com_pessoa(client, admin)
+    await db.ocorrencias.update_one({"_id": oc2}, {"$set": {"data_hora": agora - timedelta(hours=2)}})
+    await itens(client, admin, orc2, [it(COCA, 2), it(PIPOCA, 1)])
+    assert (await client.post(f"/api/ocorrencias/{oc2}/concluir", headers=admin)).status_code == 200
+    lev = (await novo(client, admin))["acerto"]["id"]
+    await salvar(client, admin, lev, {COCA: 8})   # faltaram 2 Cocas: a 1 da oc1 e 1 das 2 da oc2
+    assert (await client.post(f"/api/acertos/{lev}/fechar", headers=admin)).status_code == 200
+
+    def chaves(d):
+        return sorted((l["ocorrencia_id"] == oc1, l["produto_codigo"], l["verificacao"]) for l in d["linhas"])
+
+    todos = (await client.get("/api/perdas", headers=admin)).json()
+    assert chaves(todos) == sorted([(True, COCA, "verificado"), (False, COCA, "parcial"), (False, PIPOCA, "a_verificar")])
+    for v, esperado in (("verificado", (True, COCA)), ("parcial", (False, COCA)), ("a_verificar", (False, PIPOCA))):
+        d = (await client.get("/api/perdas", headers=admin, params={"verificacao": v})).json()
+        assert [(a, b) for a, b, _ in chaves(d)] == [esperado], v
+        assert d["totais"]["base"]["unidades"] == {"verificado": 1, "parcial": 2, "a_verificar": 1}[v]
+    assert (await client.get("/api/perdas", headers=admin, params={"verificacao": "x"})).status_code == 422

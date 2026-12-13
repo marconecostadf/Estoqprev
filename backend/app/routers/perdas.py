@@ -34,6 +34,7 @@ def _limite(d: date, fim: bool = False) -> datetime:
 @router.get("")
 async def base_perdas(situacao: Literal["base", "saiu", "definitiva"] = "base", mercadinho_id: str | None = None,
                       de: date | None = None, ate: date | None = None, busca: str | None = None,
+                      verificacao: Literal["verificado", "a_verificar", "parcial"] | None = None,
                       _: dict = Depends(pode)):
     db = get_db()
     filtro: dict = {"situacao": "concluida"}
@@ -56,6 +57,9 @@ async def base_perdas(situacao: Literal["base", "saiu", "definitiva"] = "base", 
                 continue
             if termo and termo not in (i.get("produto_nome") or "").lower() and termo not in i["produto_codigo"]:
                 continue
+            # filtro Verificação (13/12/2026): vazio = todos, como antes
+            if verificacao and i.get("verificacao") != verificacao:
+                continue
             valor = round(i["quantidade"] * (i.get("preco_venda") or 0), 2)
             totais[sit]["unidades"] += i["quantidade"]
             totais[sit]["valor"] = round(totais[sit]["valor"] + valor, 2)
@@ -74,7 +78,7 @@ async def base_perdas(situacao: Literal["base", "saiu", "definitiva"] = "base", 
             p["quantidade"] += i["quantidade"]
             p["valor"] = round(p["valor"] + valor, 2)
     linhas.sort(key=lambda x: (x["data_hora"], x["produto_nome"] or ""), reverse=True)
-    return {"situacao": situacao, "linhas": linhas,
+    return {"situacao": situacao, "verificacao": verificacao, "linhas": linhas,
             "produtos": sorted(por_produto.values(), key=lambda p: (-p["valor"], p["produto_nome"] or "")),
             "totais": totais,
             "mercadinhos": [{"id": m["_id"], "nome": m["nome"]} async for m in db.mercadinhos.find({}).sort("nome", 1)]}
