@@ -142,15 +142,24 @@ function Saldo({ aviso, alertaInicial }) {
   async function salvarAjuste(e) {
     e.preventDefault()
     setErroAjuste('')
-    if (ajuste.quantidade === '') { setErroAjuste('Informe quantas unidades ficaram no lote (pode ser 0).'); return }
-    const n = parseInt(ajuste.quantidade, 10)
+    // 13/12/2026: o ajuste também troca o preço de compra do lote (pode ser só o preço)
+    const custoAtual = Math.round(ajuste.lote.custo_unitario * 100) / 100
+    const custo = ajuste.custo === '' ? custoAtual : numeroBR(ajuste.custo)
+    if (!Number.isFinite(custo) || custo <= 0) { setErroAjuste('Informe um preço de compra maior que zero.'); return }
+    const mudaCusto = Math.abs(custo - custoAtual) >= 0.005
+    if (ajuste.quantidade === '' && !mudaCusto) { setErroAjuste('Informe quantas unidades ficaram no lote (pode ser 0) ou um novo preço de compra.'); return }
+    const n = ajuste.quantidade === '' ? ajuste.lote.quantidade : parseInt(ajuste.quantidade, 10)
     const dif = n - ajuste.lote.quantidade
-    if (dif === 0) { setErroAjuste(`O lote já tem ${n} unidade(s). Informe uma quantidade diferente.`); return }
+    if (dif === 0 && !mudaCusto) { setErroAjuste(`O lote já tem ${n} unidade(s). Informe uma quantidade ou um preço de compra diferente.`); return }
     try {
-      const r = await api('/central/ajustes', { metodo: 'POST', corpo: { lote_id: ajuste.lote.id, quantidade_final: n, motivo: ajuste.motivo } })
-      // 13/12/2026: o que a separação não tem mais vai para a compra no mercado, para o mesmo mercadinho
+      const corpo = { lote_id: ajuste.lote.id, quantidade_final: n, motivo: ajuste.motivo }
+      if (mudaCusto) corpo.custo_unitario = custo
+      const r = await api('/central/ajustes', { metodo: 'POST', corpo })
       const sep = (r?.separacao_ajustada || []).map((m) => `${m.mercadinho_nome}: separação ${m.de} → ${m.para}, +${m.para_compra} a comprar`)
-      aviso(`Ajuste registrado: ${dif > 0 ? '+' : ''}${dif} unidade(s). O lote ficou com ${n}.${sep.length ? ` ${sep.join('; ')}.` : ''}`)
+      const partes = []
+      if (dif !== 0) partes.push(`${dif > 0 ? '+' : ''}${dif} unidade(s). O lote ficou com ${n}.`)
+      if (mudaCusto) partes.push(`Preço de compra: ${real(custoAtual)} → ${real(custo)}.`)
+      aviso(`Ajuste registrado: ${partes.join(' ')}${sep.length ? ` ${sep.join('; ')}.` : ''}`)
       setAjuste(null)
       carregar()
     } catch (e) { setErroAjuste(e.message) }
@@ -225,7 +234,7 @@ function Saldo({ aviso, alertaInicial }) {
                       <td>{l.quantidade}</td>
                       <td>{real(l.custo_unitario)}</td>
                       <td className="acoes-lote">
-                        <button className="secundario pequeno" onClick={(ev) => { setNovaVal(null); setErroAjuste(''); setAjuste({ lote: l, produto: p, quantidade: '', motivo: '', ancora: ev.currentTarget.getBoundingClientRect() }) }}>Ajustar</button>
+                        <button className="secundario pequeno" onClick={(ev) => { setNovaVal(null); setErroAjuste(''); setAjuste({ lote: l, produto: p, quantidade: '', custo: real(l.custo_unitario).replace(/[^\d,]/g, ''), motivo: '', ancora: ev.currentTarget.getBoundingClientRect() }) }}>Ajustar</button>
                         <button className="secundario pequeno" onClick={() => { setAjuste(null); setNovaVal({ lote: l, produto: p, validade: l.validades_posteriores?.[0] || '', semValidade: false, motivo: '', conferido: false }) }}>Alterar validade</button>
                         {l.situacao === 'vencido' && (
                           <>
@@ -287,7 +296,8 @@ function Saldo({ aviso, alertaInicial }) {
             <h3>Ajustar lote</h3>
             <Aviso erro={erroAjuste} />
             <p className="janela-alvo">{ajuste.produto.produto_nome} · validade {dataBR(ajuste.lote.validade)} · saldo {ajuste.lote.quantidade}</p>
-            <label>Quantidade que ficou no lote (0 zera o lote)<input autoFocus inputMode="numeric" value={ajuste.quantidade} onChange={(e) => setAjuste({ ...ajuste, quantidade: e.target.value.replace(/\D/g, '') })} /></label>
+            <label>Quantidade que ficou no lote (0 zera o lote)<input autoFocus inputMode="numeric" value={ajuste.quantidade} placeholder={`Vazio mantém ${ajuste.lote.quantidade}`} onChange={(e) => setAjuste({ ...ajuste, quantidade: e.target.value.replace(/\D/g, '') })} /></label>
+            <label>Preço de compra (un.)<input inputMode="decimal" value={ajuste.custo} onChange={(e) => setAjuste({ ...ajuste, custo: e.target.value.replace(/[^\d,.]/g, '') })} /></label>
             <label>Motivo<input value={ajuste.motivo} onChange={(e) => setAjuste({ ...ajuste, motivo: e.target.value })} placeholder="Opcional" /></label>
             <div className="acoes">
               <button type="submit">Salvar ajuste</button>
@@ -403,7 +413,11 @@ function Historico() {
 
   const paginas = Math.max(1, Math.ceil(dados.total / POR))
   const sinal = (m) => (m.tipo === 'ajuste_saida' ? '-' : '+')
-  const resumo = (m) => (m.tipo === 'validade_alterada' ? `${dataBR(m.validade_anterior)} → ${dataBR(m.validade)}` : `${sinal(m)}${m.quantidade} un · ${real(m.valor_total)}`)
+  const resumo = (m) => {
+    if (m.tipo === 'validade_alterada') return `${dataBR(m.validade_anterior)} → ${dataBR(m.validade)}`
+    if (m.tipo === 'custo_alterado') return `${real(m.custo_anterior)} → ${real(m.custo_unitario)}`
+    return `${sinal(m)}${m.quantidade} un · ${real(m.valor_total)}`
+  }
   return (
     <div>
       <form className="filtros" onSubmit={(e) => { e.preventDefault(); setPagina(1); carregar(1) }}>

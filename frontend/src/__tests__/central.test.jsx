@@ -65,12 +65,30 @@ test('ajuste de lote: informa quanto ficou no lote e aceita 0', async () => {
   // igual ao saldo (10) não vale
   await userEvent.type(campo, '10')
   await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
-  expect(await screen.findByText('O lote já tem 10 unidade(s). Informe uma quantidade diferente.')).toBeInTheDocument()
+  expect(await screen.findByText('O lote já tem 10 unidade(s). Informe uma quantidade ou um preço de compra diferente.')).toBeInTheDocument()
   await userEvent.clear(campo)
   await userEvent.type(campo, '0')
   await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Ajuste registrado: -10 unidade(s). O lote ficou com 0.')
   expect(chamadas.find((c) => c.caminho === '/central/ajustes').corpo).toEqual({ lote_id: 'l3', quantidade_final: 0, motivo: 'Quebra' })
+})
+
+test('ajuste de lote: troca só o preço de compra, sem mexer na quantidade', async () => {
+  const chamadas = backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  await userEvent.click(screen.getAllByRole('button', { name: 'Ajustar' })[2])
+  const form = screen.getByRole('form', { name: 'Ajuste de lote' })
+  const preco = within(form).getByLabelText('Preço de compra (un.)')
+  expect(preco).toHaveValue('9,00')
+  // sem quantidade e com o mesmo preço: nada a ajustar
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
+  expect(await screen.findByText('Informe quantas unidades ficaram no lote (pode ser 0) ou um novo preço de compra.')).toBeInTheDocument()
+  await userEvent.clear(preco)
+  await userEvent.type(preco, '10,50')
+  await userEvent.click(within(form).getByRole('button', { name: 'Salvar ajuste' }))
+  expect(await screen.findByRole('status')).toHaveTextContent(/Ajuste registrado: Preço de compra: R\$\s9,00 → R\$\s10,50\./)
+  expect(chamadas.find((c) => c.caminho === '/central/ajustes').corpo).toEqual({ lote_id: 'l3', quantidade_final: 10, custo_unitario: 10.5, motivo: '' })
 })
 
 test('nova entrada: busca o produto, sugere o custo e registra', async () => {

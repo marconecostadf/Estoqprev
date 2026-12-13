@@ -37,6 +37,7 @@ TIPOS = {
     "ajuste_entrada": "Ajuste para mais",
     "ajuste_saida": "Ajuste para menos",
     "validade_alterada": "Validade alterada",
+    "custo_alterado": "Preço de compra alterado",
     "entrada_compra": "Entrada de compra",
     "estorno_compra": "Estorno de compra",
     "saida_envio": "Envio para mercadinho",
@@ -92,6 +93,7 @@ class Ajuste(BaseModel):
     lote_id: str
     quantidade: int | None = None  # positivo aumenta, negativo diminui
     quantidade_final: int | None = Field(default=None, ge=0)  # 04/12/2026: quanto ficou no lote (0 zera)
+    custo_unitario: float | None = Field(default=None, gt=0)  # 13/12/2026: novo preço de compra do lote
     motivo: str | None = None
 
 
@@ -263,12 +265,34 @@ async def ajuste(dados: Ajuste, usuario: dict = Depends(pode)):
     lote = await db.lotes_central.find_one({"_id": dados.lote_id})
     if not lote:
         raise HTTPException(404, "Lote não encontrado.")
+    # 13/12/2026 (pedido do Marcone): o ajuste também troca o preço de compra do lote; pode ser só o preço
+    custo_novo = round(dados.custo_unitario, 4) if dados.custo_unitario is not None else None
+    muda_custo = custo_novo is not None and abs(custo_novo - lote["custo_unitario"]) >= 0.005
     if dados.quantidade_final is not None:  # a tela informa quanto ficou; o ajuste é a diferença
         dados.quantidade = dados.quantidade_final - lote["quantidade"]
-        if dados.quantidade == 0:
-            raise HTTPException(422, f"O lote já tem {lote['quantidade']} unidades. Informe uma quantidade diferente.")
+        if dados.quantidade == 0 and not muda_custo:
+            raise HTTPException(422, f"O lote já tem {lote['quantidade']} unidades. Informe uma quantidade "
+                                     "ou um preço de compra diferente.")
+    if not dados.quantidade and not muda_custo:
+        raise HTTPException(422, "Informe uma quantidade diferente de zero ou um novo preço de compra.")
+    produto = await db.produtos.find_one({"codigo": lote["produto_codigo"]}) or \
+        {"codigo": lote["produto_codigo"], "nome": lote.get("produto_nome")}
+    mov_custo = None
+    if muda_custo:
+        await db.lotes_central.update_one({"_id": lote["_id"]}, {"$set": {"custo_unitario": custo_novo,
+                                                                           "atualizado_em": datetime.now(timezone.utc)}})
+        mov_custo = await _movimentar(usuario, "custo_alterado", produto, lote, 0, custo_novo, motivo,
+                                      f"Preço anterior: {_real(lote['custo_unitario'])}", f"Novo preço: {_real(custo_novo)}")
+        await db.movimentacoes_central.update_one({"_id": mov_custo["_id"]},
+                                                  {"$set": {"custo_anterior": round(lote["custo_unitario"], 4)}})
+        mov_custo["custo_anterior"] = round(lote["custo_unitario"], 4)
+        await registrar("central_custo_alterado", usuario, "lote_central", lote["_id"],
+                        {"produto": lote["produto_codigo"], "antes": lote["custo_unitario"], "depois": custo_novo,
+                         "motivo": motivo})
+        lote["custo_unitario"] = custo_novo
     if not dados.quantidade:
-        raise HTTPException(422, "Informe uma quantidade diferente de zero.")
+        return {"lote": saida(await db.lotes_central.find_one({"_id": lote["_id"]})), "movimentacao": saida(mov_custo),
+                "custo_alterado": True, "separacao_ajustada": []}
     if lote["quantidade"] + dados.quantidade < 0:
         raise HTTPException(422, f"O lote tem só {lote['quantidade']} unidades; o ajuste deixaria o saldo negativo.")
     # o filtro garante que dois ajustes ao mesmo tempo não deixem o lote negativo
@@ -278,8 +302,6 @@ async def ajuste(dados: Ajuste, usuario: dict = Depends(pode)):
         {"$inc": {"quantidade": dados.quantidade}, "$set": {"atualizado_em": datetime.now(timezone.utc)}})
     if r.modified_count == 0:
         raise HTTPException(409, "O saldo do lote mudou. Atualize a tela e tente de novo.")
-    produto = await db.produtos.find_one({"codigo": lote["produto_codigo"]}) or \
-        {"codigo": lote["produto_codigo"], "nome": lote.get("produto_nome")}
     if dados.quantidade > 0:
         tipo, origem, destino = "ajuste_entrada", "Ajuste manual", LOCAL
     else:
@@ -292,7 +314,7 @@ async def ajuste(dados: Ajuste, usuario: dict = Depends(pode)):
     # o que faltou sai da separação e vai para a compra no mercado, para o mesmo mercadinho
     separacao = await acertar_reservas(db, lote["produto_codigo"], usuario) if dados.quantidade < 0 else []
     return {"lote": saida(await db.lotes_central.find_one({"_id": lote["_id"]})), "movimentacao": saida(mov),
-            "separacao_ajustada": separacao}
+            "custo_alterado": muda_custo, "separacao_ajustada": separacao}
 
 
 @router.get("/saldo")
@@ -471,3 +493,8 @@ async def alertas(_: dict = Depends(pode)):
         elif sit == "alerta":
             vencendo.append(item)
     return {"prazo_alerta_dias": prazo, "vencidos": vencidos, "vencendo": vencendo}
+
+
+def _real(v: float) -> str:
+    """Valor em reais no formato brasileiro (R$ 1.234,56), para o histórico do estoque central."""
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
