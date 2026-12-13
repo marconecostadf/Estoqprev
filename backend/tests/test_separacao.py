@@ -193,3 +193,49 @@ async def test_separa_primeiro_o_lote_que_vence_antes_e_completa_com_o_proximo(c
     assert r.json()["erros"] == []
     saldos = {l["_id"]: l["quantidade"] async for l in db.lotes_central.find({})}
     assert saldos == {"lote-1001": 1, "lote-b": 0, "lote-v": 9}
+
+
+# ---- 13/12/2026: ajuste para menos no central durante a separação ----------------------------------
+
+async def test_ajuste_para_menos_passa_a_falta_para_a_compra(client, admin, cenario, db):  # noqa: F811
+    """Central 10: P reserva 8 e A 2 (A compra 4). Contagem achou 7 -> falta 3: A perde 2, P perde 1, compra +3."""
+    seps = await preparar(client, admin, cenario)
+    item = await db.itens_compra.find_one({"produto_codigo": "1001", "ativa": True})
+    assert item["quantidade"] == 4
+    r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": "lote-1001", "quantidade_final": 7, "motivo": "Contagem"})
+    assert r.status_code == 201, r.text
+    assert {(m["mercadinho_nome"], m["de"], m["para"]) for m in r.json()["separacao_ajustada"]} == \
+        {("Mercadinho A", 2, 0), ("Mercadinho P", 8, 7)}
+    assert (await db.separacoes.find_one({"_id": seps["A"]["id"]}))["situacao"] == "cancelada"
+    assert (await db.separacoes.find_one({"_id": seps["P"]["id"]}))["quantidade"] == 7
+    item = await db.itens_compra.find_one({"_id": item["_id"]})
+    assert item["quantidade"] == 7
+    por = {d["mercadinho_id"]: d["quantidade"] for d in item["destinos"]}
+    assert por == {"A": 6, "P": 1}
+    assert await db.auditoria.find_one({"acao": "separacao_ajustada_central"})
+
+
+async def test_ajuste_que_cabe_no_saldo_livre_nao_mexe_na_compra(client, admin, cenario, db):  # noqa: F811
+    estoque, central = cenario
+    await central(12)
+    await estoque("P", minimo=8, local=0)
+    await gerar(client, admin)  # reserva 8, sobram 4 livres
+    r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": "lote-1001", "quantidade_final": 9, "motivo": "Contagem"})
+    assert r.status_code == 201 and r.json()["separacao_ajustada"] == []
+    assert (await db.separacoes.find_one({"mercadinho_id": "P"}))["quantidade"] == 8
+    assert not await db.itens_compra.find_one({"ativa": True, "produto_codigo": "1001"})
+
+
+async def test_ajuste_cria_item_de_compra_quando_nao_havia(client, admin, cenario, db):  # noqa: F811
+    estoque, central = cenario
+    await central(3)
+    await estoque("P", minimo=3, local=0)
+    await gerar(client, admin)
+    sep = await db.separacoes.find_one({"mercadinho_id": "P"})
+    await client.post("/api/separacao/separar", headers=admin, json={"ids": [sep["_id"]]})  # já separado também corta
+    r = await client.post("/api/central/ajustes", headers=admin, json={"lote_id": "lote-1001", "quantidade_final": 2, "motivo": "Contagem"})
+    assert r.status_code == 201, r.text
+    assert (await db.separacoes.find_one({"_id": sep["_id"]}))["quantidade"] == 2
+    item = await db.itens_compra.find_one({"ativa": True, "produto_codigo": "1001"})
+    assert item["quantidade"] == 1 and item["situacao"] == "a_comprar" and item["is_test"] is True
+    assert item["destinos"][0]["mercadinho_id"] == "P" and item["destinos"][0]["quantidade"] == 1

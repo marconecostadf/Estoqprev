@@ -45,10 +45,10 @@ export default function Separacao() {
   const daCategoria = (i) => !cats.size || cats.has(i.categoria || 'Sem categoria')
   const grupos = (dados?.mercadinhos || []).map((g) => ({ ...g, itens: g.itens.filter(daCategoria) })).filter((g) => g.itens.length)
   const itens = grupos.flatMap((g) => g.itens)
-  const alternarCategoria = (c) => {
-    setCats((atual) => { const n = new Set(atual); n.has(c) ? n.delete(c) : n.add(c); return n })
-    setMarcados(new Set())
-  }
+  // 13/12/2026: trocar o filtro NÃO desmarca; os checks feitos ficam até separar/enviar ou trocar de aba
+  const alternarCategoria = (c) => setCats((atual) => { const n = new Set(atual); n.has(c) ? n.delete(c) : n.add(c); return n })
+  const visiveis = new Set(itens.map((i) => i.id))
+  const foraDoFiltro = [...marcados].filter((id) => !visiveis.has(id)).length
   const alternar = (id) => setMarcados((m) => { const n = new Set(m); n.has(id) ? n.delete(id) : n.add(id); return n })
   const marcarGrupo = (g) => setMarcados((m) => {
     const n = new Set(m)
@@ -92,7 +92,7 @@ export default function Separacao() {
       {todasCategorias.length > 0 && (
         <fieldset className="filtro-categorias nao-imprimir" data-testid="filtro-categorias">
           <legend>Categorias</legend>
-          <label className="caixa"><input type="checkbox" checked={!cats.size} onChange={() => { setCats(new Set()); setMarcados(new Set()) }} /> Todas</label>
+          <label className="caixa"><input type="checkbox" checked={!cats.size} onChange={() => setCats(new Set())} /> Todas</label>
           {todasCategorias.map((c) => (
             <label key={c} className="caixa"><input type="checkbox" checked={cats.has(c)} onChange={() => alternarCategoria(c)} /> {c}</label>
           ))}
@@ -108,7 +108,7 @@ export default function Separacao() {
       )}
       {aba !== 'enviada' && itens.length > 0 && (
         <div className="acoes nao-imprimir barra-acao">
-          <span>{marcados.size} marcado(s)</span>
+          <span>{marcados.size} marcado(s){foraDoFiltro > 0 && <span className="sutil" data-testid="fora-filtro"> · {foraDoFiltro} em outras categorias</span>}</span>
           {aba === 'reservada' && <button disabled={!marcados.size || ocupado} onClick={() => executar('separar')}>Marcar como separado</button>}
           {aba === 'separada' && <button disabled={!marcados.size || ocupado} onClick={() => executar('enviar')}>Enviar (sai do central)</button>}
         </div>

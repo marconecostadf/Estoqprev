@@ -23,6 +23,7 @@ from ..auditoria import registrar
 from ..calculos import custo_de_compra, custo_medio, valor
 from ..config import settings
 from ..db import get_db, marca_teste
+from ..reservas_central import acertar_reservas
 from ..security import exige
 from ..util import saida
 from .parametros import ler_parametros
@@ -287,7 +288,11 @@ async def ajuste(dados: Ajuste, usuario: dict = Depends(pode)):
                             motivo, origem, destino)
     await registrar("central_ajuste", usuario, "lote_central", lote["_id"],
                     {"produto": lote["produto_codigo"], "quantidade": dados.quantidade, "motivo": motivo})
-    return {"lote": saida(await db.lotes_central.find_one({"_id": lote["_id"]})), "movimentacao": saida(mov)}
+    # 13/12/2026: se o ajuste para menos deixou o lote com menos do que está reservado na separação,
+    # o que faltou sai da separação e vai para a compra no mercado, para o mesmo mercadinho
+    separacao = await acertar_reservas(db, lote["produto_codigo"], usuario) if dados.quantidade < 0 else []
+    return {"lote": saida(await db.lotes_central.find_one({"_id": lote["_id"]})), "movimentacao": saida(mov),
+            "separacao_ajustada": separacao}
 
 
 @router.get("/saldo")
