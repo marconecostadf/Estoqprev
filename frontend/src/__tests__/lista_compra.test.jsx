@@ -138,3 +138,13 @@ test('sem lista gerada não mostra o Excluir lista', async () => {
   expect(await screen.findByText(/Nenhuma lista gerada ainda/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Excluir lista' })).not.toBeInTheDocument()
 })
+
+test('Excluir lista fica bloqueado quando a compra ou a separação já andou', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, { ...RESULTADO, evolucao: { compra: 1, separacao: 2 } }],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  expect(await screen.findByRole('button', { name: 'Excluir lista' })).toBeDisabled()
+  expect(screen.getByTestId('excluir-bloqueado')).toHaveTextContent('1 item(ns) já andaram no Comprar no mercado e 2 produto(s) já foram separados')
+})

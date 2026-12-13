@@ -76,6 +76,9 @@ export default function ListaCompra() {
   }
 
   const g = dados?.geracao
+  // só dá para excluir antes de qualquer movimento na compra ou na separação (13/12/2026)
+  const ev = dados?.evolucao || {}
+  const andou = (ev.compra || 0) + (ev.separacao || 0) > 0
   return (
     <section>
       <div className="cabecalho">
@@ -95,8 +98,14 @@ export default function ListaCompra() {
           </div>
           <div className="acoes">
             <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>
-            {g && <button className="perigo" onClick={() => setExcluir(true)} disabled={gerando}>Excluir lista</button>}
+            {g && <button className="perigo" onClick={() => setExcluir(true)} disabled={gerando || andou}>Excluir lista</button>}
           </div>
+          {g && andou && (
+            <p className="sutil" data-testid="excluir-bloqueado">Excluir lista só funciona antes de qualquer movimento: {[
+              ev.compra ? `${ev.compra} item(ns) já andaram no Comprar no mercado` : null,
+              ev.separacao ? `${ev.separacao} produto(s) já foram separados ou enviados` : null,
+            ].filter(Boolean).join(' e ')}.</p>
+          )}
         </div>
       )}
       {confirmar && (
@@ -111,7 +120,7 @@ export default function ListaCompra() {
       {excluir && (
         <div className="cartao aviso-confirmar" role="dialog" aria-label="Confirmar exclusão">
           <p>Excluir a lista <strong>apaga a lista de compras e os produtos a serem separados</strong> do estoque central (as reservas são liberadas).
-            O que já foi comprado (Peguei), separado ou enviado continua valendo. Continuar?</p>
+            Continuar?</p>
           <div className="acoes">
             <button className="perigo" onClick={excluirLista} disabled={excluindo}>{excluindo ? 'Excluindo…' : 'Excluir lista'}</button>
             <button className="secundario" onClick={() => setExcluir(false)} disabled={excluindo}>Cancelar</button>
