@@ -43,6 +43,7 @@ from ..validades_mercadinho import registros_validade
 from ..security import exige
 from ..verificacao import cruzar
 from ..util import saida
+from ..reservas_central import acertar_reservas
 from .central import LOCAL as LOCAL_CENTRAL, entrar_no_central, ordem_fefo, sair_por_validade
 from .parametros import ler_parametros
 
@@ -412,6 +413,7 @@ async def fechar(aid: str, usuario: dict = Depends(pode)):
                 if baixado:
                     aplicado = -baixado
                     menos += baixado
+                    await acertar_reservas(db, i["produto_codigo"], usuario)  # 13/12/2026: falta vai para a compra
             elif dif > 0:
                 produto = await db.produtos.find_one({"codigo": i["produto_codigo"]}) or \
                     {"codigo": i["produto_codigo"], "nome": i["produto_nome"]}

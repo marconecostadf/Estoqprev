@@ -147,8 +147,10 @@ function Saldo({ aviso, alertaInicial }) {
     const dif = n - ajuste.lote.quantidade
     if (dif === 0) { setErroAjuste(`O lote já tem ${n} unidade(s). Informe uma quantidade diferente.`); return }
     try {
-      await api('/central/ajustes', { metodo: 'POST', corpo: { lote_id: ajuste.lote.id, quantidade_final: n, motivo: ajuste.motivo } })
-      aviso(`Ajuste registrado: ${dif > 0 ? '+' : ''}${dif} unidade(s). O lote ficou com ${n}.`)
+      const r = await api('/central/ajustes', { metodo: 'POST', corpo: { lote_id: ajuste.lote.id, quantidade_final: n, motivo: ajuste.motivo } })
+      // 13/12/2026: o que a separação não tem mais vai para a compra no mercado, para o mesmo mercadinho
+      const sep = (r?.separacao_ajustada || []).map((m) => `${m.mercadinho_nome}: separação ${m.de} → ${m.para}, +${m.para_compra} a comprar`)
+      aviso(`Ajuste registrado: ${dif > 0 ? '+' : ''}${dif} unidade(s). O lote ficou com ${n}.${sep.length ? ` ${sep.join('; ')}.` : ''}`)
       setAjuste(null)
       carregar()
     } catch (e) { setErroAjuste(e.message) }

@@ -114,6 +114,10 @@ test('separação e recebimento mostram só o código de barras; caixinhas de ca
   expect(screen.getByText('2 marcado(s)')).toBeInTheDocument()
   await userEvent.click(within(filtro).getByLabelText('Todas'))
   expect(screen.getAllByTestId('item-separacao')).toHaveLength(3)
+  expect(screen.getByText('2 marcado(s)')).toBeInTheDocument() // trocar o filtro não limpa os checks
+  expect(screen.getByLabelText('Marcar TESTE Coca para Mercadinho P')).toBeChecked()
+  await userEvent.click(within(filtro).getByLabelText('Bebidas'))
+  expect(screen.getByTestId('fora-filtro')).toHaveTextContent('1 em outras categorias')
 })
 
 test('recebimento mostra só o código de barras', async () => {
