@@ -39,6 +39,7 @@ from ..categorias import base_categorias, canonica
 from ..quebras import corte, finalizacoes
 from ..calculos import custo_de_compra, venda_pelo_percentual
 from ..db import get_db, marca_teste
+from ..permissoes import PERFIL_ADMIN
 from ..security import exige, usuario_do_token
 from ..tempo_real import canais
 from ..util import dois_nomes, saida
@@ -87,6 +88,23 @@ class Abastecimento(BaseModel):
 class ItemCentral(BaseModel):
     produto_codigo: str
     quantidade: int = Field(gt=0)
+
+
+class DestinoFora(BaseModel):
+    destino: str  # "central" ou o id de um mercadinho
+    quantidade: int | None = Field(default=None, gt=0)  # com um destino só, vai tudo para ele
+
+
+class ForaDaLista(BaseModel):
+    produto_codigo: str
+    quantidade: int = Field(gt=0)
+    valor_unitario: float = Field(gt=0)
+    destinos: list[DestinoFora] = Field(min_length=1)
+
+
+class FinalizarOutro(BaseModel):
+    operador_id: str
+    justificativa: str = Field(min_length=1)
 
 
 def _quem(item: dict) -> str:
@@ -190,6 +208,62 @@ async def finalizar(dados: Finalizar | None = None, usuario: dict = Depends(pode
     if c["outros"] and not dados.outros_cientes:
         raise HTTPException(409, f"Outro operador também está comprando ({', '.join(c['outros'])}). "
                                  "Deseja encerrar? O outro operador está ciente?")
+    return await _finalizar(db, usuario, c, usuario)
+
+
+async def _compras_abertas(db, menos_id: str | None = None) -> dict:
+    """Operadores com compra não finalizada (comprados na lista ou abastecimentos do central)."""
+    abertas: dict[str, dict] = {}
+
+    def conta(oid, nome, campo):
+        if not oid or oid == menos_id:
+            return
+        a = abertas.setdefault(oid, {"operador_id": oid, "operador_nome": dois_nomes(nome) or "Operador",
+                                     "nome_completo": nome, "comprados": 0, "abastecimentos": 0})
+        a[campo] += 1
+    async for i in db.itens_compra.find({"ativa": True, "situacao": "comprado"}):
+        conta(i.get("comprado_por_id"), i.get("comprado_por_nome"), "comprados")
+    async for r in db.recebimentos_central.find({"origem": "abastecimento", "compra_finalizada_id": {"$exists": False}}):
+        conta(r.get("comprado_por_id"), r.get("comprado_por_nome"), "abastecimentos")
+    return abertas
+
+
+def _so_admin(usuario: dict) -> None:
+    if usuario.get("perfil_id") != PERFIL_ADMIN:
+        raise HTTPException(403, "Só o administrador pode finalizar a compra de outro operador.")
+
+
+@router.get("/compras-abertas")
+async def compras_abertas(usuario: dict = Depends(pode)):
+    """Compras de outros operadores que ainda não foram finalizadas (para o Finalizar compra de outro operador)."""
+    _so_admin(usuario)
+    abertas = await _compras_abertas(get_db(), usuario["_id"])
+    return sorted(({k: v for k, v in a.items() if k != "nome_completo"} for a in abertas.values()),
+                  key=lambda a: a["operador_nome"])
+
+
+@router.post("/finalizar-outro", status_code=201)
+async def finalizar_de_outro(dados: FinalizarOutro, usuario: dict = Depends(pode)):
+    """Finalizar a compra de outro operador que não finalizou (13/12/2026), com justificativa obrigatória.
+    No Histórico a compra fica no nome do operador, com quem finalizou e a justificativa."""
+    _so_admin(usuario)
+    db = get_db()
+    justificativa = dados.justificativa.strip()
+    if len(justificativa) < 5:
+        raise HTTPException(422, "Escreva a justificativa (pelo menos 5 letras).")
+    if dados.operador_id == usuario["_id"]:
+        raise HTTPException(422, "Para a sua própria compra use \"Finalizar minha compra\".")
+    aberta = (await _compras_abertas(db)).get(dados.operador_id)
+    if not aberta:
+        raise HTTPException(422, "Este operador não tem compra em aberto (pode já ter sido finalizada).")
+    operador = {"_id": dados.operador_id, "nome": aberta["nome_completo"] or aberta["operador_nome"]}
+    c = await _minha_compra(db, operador)
+    return await _finalizar(db, operador, c, usuario, justificativa)
+
+
+async def _finalizar(db, operador: dict, c: dict, quem: dict, justificativa: str | None = None) -> dict:
+    """Grava a compra do operador no Histórico. `quem` é quem tocou no botão (outro operador, com justificativa)."""
+    usuario = operador
     agora = datetime.now(timezone.utc)
     cid = str(uuid.uuid4())
     itens, mercs, total = [], {}, 0.0
@@ -205,7 +279,8 @@ async def finalizar(dados: Finalizar | None = None, usuario: dict = Depends(pode
                       "quantidade_pedida": i.get("quantidade"), "quantidade_comprada": i.get("quantidade_comprada"),
                       "valor_pago_unitario": i.get("valor_real_unitario"), "custo_unitario": custo,
                       "preco_previsto": i.get("preco_compra"), "comprado_em": i.get("comprado_em"),
-                      "entregas": entregas, "estoque_central": i.get("excedente_central") or 0})
+                      "entregas": entregas, "estoque_central": i.get("excedente_central") or 0,
+                      "fora_da_lista": bool(i.get("fora_da_lista"))})
     abast = [{"recebimento_id": r["_id"], "produto_codigo": r["produto_codigo"], "produto_nome": r.get("produto_nome"),
               "codigo_barras": r.get("codigo_barras"), "quantidade": r["quantidade"], "custo_unitario": r["custo_unitario"],
               "criado_em": r.get("criado_em")} for r in c["abastecimentos"]]
@@ -214,6 +289,9 @@ async def finalizar(dados: Finalizar | None = None, usuario: dict = Depends(pode
                        "itens": itens, "abastecimentos": abast, "total": round(total, 2),
                        "mercadinhos": [{"mercadinho_id": k, "mercadinho_nome": v} for k, v in sorted(mercs.items(), key=lambda x: x[1])],
                        "outros_operadores": c["outros"]})
+    if quem["_id"] != operador["_id"]:  # finalizada por outro operador
+        doc.update({"finalizada_por_id": quem["_id"], "finalizada_por_nome": quem["nome"], "justificativa": justificativa,
+                    "outros_operadores": [o for o in c["outros"] if o != dois_nomes(quem["nome"])]})
     await db.compras_finalizadas.insert_one(doc)
     # marca de finalização dos mercadinhos que receberam algo (as quebras do dia seguinte entram na próxima lista)
     for mid, nome in mercs.items():
@@ -231,8 +309,11 @@ async def finalizar(dados: Finalizar | None = None, usuario: dict = Depends(pode
     if abast:
         await db.recebimentos_central.update_many({"_id": {"$in": [a["recebimento_id"] for a in abast]}},
                                                   {"$set": {"compra_finalizada_id": cid}})
-    await registrar("compra_finalizada", usuario, "compra_finalizada", cid, {
-        "itens": len(itens), "abastecimentos": len(abast), "mercadinhos": list(mercs.values()), "outros_operadores": c["outros"]})
+    detalhe = {"itens": len(itens), "abastecimentos": len(abast), "mercadinhos": list(mercs.values()), "outros_operadores": c["outros"]}
+    if quem["_id"] != operador["_id"]:
+        detalhe.update({"operador": operador["nome"], "justificativa": justificativa})
+    await registrar("compra_finalizada" if quem["_id"] == operador["_id"] else "compra_finalizada_por_outro",
+                    quem, "compra_finalizada", cid, detalhe)
     return {**saida(doc), "quebras_desde": corte(agora), "voltaram_a_comprar": len(c["indo"])}
 
 
@@ -464,7 +545,20 @@ async def voltar(item_id: str, usuario: dict = Depends(pode)):
         raise HTTPException(422, "Não dá para voltar: o mercadinho já conferiu o recebimento desta compra.")
     if item.get("recebimento_central"):
         await desfazer_pendente(item_id)
-    elif item.get("lote_central_id") and item.get("excedente_central"):  # compras antigas: excedente entrou direto
+    if item.get("fora_da_lista"):  # compra fora da lista desfeita: o item sai da lista
+        r = await db.itens_compra.update_one({"_id": item_id, "situacao": "comprado", "ativa": True},
+                                             {"$set": {"ativa": False, "desfeita_em": datetime.now(timezone.utc)}})
+        if r.modified_count == 0:
+            raise HTTPException(409, "Este item acabou de ser atualizado. A lista foi atualizada.")
+        await db.acertos_preco.delete_many({"item_compra_id": item_id, "situacao": "pendente"})
+        if ids:
+            await db.separacoes.delete_many({"_id": {"$in": ids}, "situacao": "enviada"})
+        await registrar("compra_fora_lista_desfeita", usuario, "item_compra", item_id,
+                        {"produto": item["produto_codigo"], "quantidade": item.get("quantidade_comprada")})
+        novo = {**item, "ativa": False}
+        await _avisar(novo)
+        return saida(novo)
+    if not item.get("recebimento_central") and item.get("lote_central_id") and item.get("excedente_central"):  # compras antigas: excedente entrou direto
         lote = await db.lotes_central.find_one({"_id": item["lote_central_id"]})
         if not lote or lote["quantidade"] < item["excedente_central"]:
             raise HTTPException(422, "Não dá para voltar: o excedente desta compra já saiu do estoque central.")
@@ -526,6 +620,86 @@ async def comprar_para_o_central(dados: ItemCentral, usuario: dict = Depends(pod
     await db.itens_compra.insert_one(item)
     await registrar("compra_central_incluida", usuario, "item_compra", item["_id"],
                     {"produto": prod["codigo"], "quantidade": dados.quantidade})
+    await _avisar(item)
+    return saida(item)
+
+
+@router.post("/fora-da-lista", status_code=201)
+async def comprar_fora_da_lista(dados: ForaDaLista, usuario: dict = Depends(pode)):
+    """Botão "Fora da lista" (13/12/2026): compra de produto que não está na lista. O operador pesquisa o produto,
+    digita a quantidade e o valor pago e marca um ou mais destinos (mercadinhos e/ou estoque central). Com mais de um
+    destino, digita a quantidade de cada um: a soma tem de ser igual à quantidade comprada. O item entra direto em
+    Comprados, no nome do operador, e segue o fluxo normal (Recebimento, Acertar preço, Finalizar, Histórico)."""
+    db = get_db()
+    prod = await db.produtos.find_one({"codigo": dados.produto_codigo})
+    if not prod:
+        raise HTTPException(422, "Produto não encontrado no cadastro de produtos.")
+    vistos: set[str] = set()
+    for d in dados.destinos:
+        if d.destino in vistos:
+            raise HTTPException(422, "O mesmo destino foi marcado duas vezes.")
+        vistos.add(d.destino)
+    if len(dados.destinos) == 1:
+        partes = [(dados.destinos[0].destino, dados.quantidade)]
+    else:
+        if any(not d.quantidade for d in dados.destinos):
+            raise HTTPException(422, "Com mais de um destino, informe a quantidade de cada um.")
+        partes = [(d.destino, d.quantidade) for d in dados.destinos]
+        soma = sum(q for _, q in partes)
+        if soma > dados.quantidade:
+            raise HTTPException(422, f"A soma dos destinos ({soma} un) não pode ser maior que a quantidade comprada "
+                                     f"({dados.quantidade} un).")
+        if soma < dados.quantidade:
+            falta = dados.quantidade - soma
+            raise HTTPException(422, f"Faltam {falta} un para distribuir: a soma dos destinos ({soma} un) tem de ser "
+                                     f"igual à quantidade comprada ({dados.quantidade} un).")
+    destinos, central = [], 0
+    for destino, q in partes:
+        if destino == "central":
+            central = q
+            continue
+        m = await db.mercadinhos.find_one({"_id": destino, "ativo": True})
+        if not m:
+            raise HTTPException(422, "Mercadinho escolhido como destino não encontrado.")
+        destinos.append({"mercadinho_id": m["_id"], "mercadinho_nome": m["nome"],
+                         "prioritario": bool(m.get("prioritario")), "quantidade": q})
+    vendas = [p["preco_venda"] async for p in db.precos_mercadinho.find({"produto_codigo": prod["codigo"]})]
+    venda = max(vendas) if vendas else prod.get("preco_venda")
+    previsto, _ = custo_de_compra(prod.get("preco_compra"), venda, (await ler_parametros())["percentual_custo"])
+    g = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
+    agora = datetime.now(timezone.utc)
+    item = marca_teste({
+        "_id": str(uuid.uuid4()), "geracao_id": g["_id"] if g else None, "ativa": True, "situacao": "comprado",
+        "fora_da_lista": True, "destino": "central" if not destinos else None,
+        "produto_codigo": prod["codigo"], "produto_nome": prod["nome"], "codigo_barras": prod.get("codigo_barras"),
+        "categoria": prod.get("categoria"), "preco_compra": previsto, "preco_venda": venda,
+        "quantidade": dados.quantidade, "destinos": destinos, "criado_em": agora, "criado_por_nome": usuario["nome"],
+        "comprado_por_id": usuario["_id"], "comprado_por_nome": usuario["nome"], "comprado_em": agora,
+        "quantidade_comprada": dados.quantidade, "valor_real_unitario": dados.valor_unitario,
+        "custo_real_unitario": round(dados.valor_unitario, 4), "validade_compra": None,
+        "excedente_central": central, "excedente_mercadinho": 0, "excedente_mercadinho_nome": None,
+        "recebimento_central": True, "entregas_ids": [],
+    })
+    await db.itens_compra.insert_one(item)
+    for d in destinos:
+        doc = marca_teste({
+            "_id": str(uuid.uuid4()), "origem": "compra", "item_compra_id": item["_id"], "geracao_id": item["geracao_id"],
+            "situacao": "enviada", "mercadinho_id": d["mercadinho_id"], "mercadinho_nome": d["mercadinho_nome"],
+            "prioritario": d["prioritario"], "produto_codigo": prod["codigo"], "produto_nome": prod["nome"],
+            "codigo_barras": prod.get("codigo_barras"), "lote_id": None, "validade": None, "quantidade": d["quantidade"],
+            "custo_unitario": round(dados.valor_unitario, 4), "criado_em": agora, "enviado_em": agora,
+            "enviado_por_id": usuario["_id"], "enviado_por_nome": usuario["nome"], "fora_da_lista": True,
+        })
+        await db.separacoes.insert_one(doc)
+        item["entregas_ids"].append(doc["_id"])
+    if central:
+        await criar_pendente(usuario, prod, central, dados.valor_unitario, "compra_fora_lista", item["_id"])
+    await _acerto_de_preco(usuario, prod, previsto, dados.valor_unitario, dados.quantidade, "compra", item["_id"])
+    await db.itens_compra.update_one({"_id": item["_id"]}, {"$set": {"entregas_ids": item["entregas_ids"]}})
+    await registrar("compra_fora_da_lista", usuario, "item_compra", item["_id"], {
+        "produto": prod["codigo"], "quantidade": dados.quantidade, "valor_unitario": dados.valor_unitario,
+        "destinos": [{"mercadinho": d["mercadinho_nome"], "quantidade": d["quantidade"]} for d in destinos]
+        + ([{"mercadinho": "Estoque central", "quantidade": central}] if central else [])})
     await _avisar(item)
     return saida(item)
 

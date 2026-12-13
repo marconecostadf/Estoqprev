@@ -540,3 +540,11 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .orc-foto { display: flex; gap: .7rem; align-items: flex-start; margin-bottom: .8rem; flex-wrap: wrap; }
 .orc-foto > div:last-child { flex: 1; min-width: 180px; }
 .orc-foto .foto-pessoa.mini, .orc-foto .midia-vazia.mini { width: 96px; height: 96px; aspect-ratio: 1; object-fit: cover; }
+
+/* Comprar no mercado: Fora da lista e finalizar compra de outro operador (13/12/2026) */
+.fora-da-lista h3 { margin: 0; }
+.destinos-fora { border: 1px solid var(--borda); border-radius: 8px; padding: .5rem .75rem; margin: .6rem 0; }
+.destinos-fora .destino-fora { display: flex; align-items: center; gap: .6rem; min-height: 44px; flex-wrap: wrap; }
+.destinos-fora .qtd-destino { width: 5rem; text-align: center; margin-top: 0; }
+.finalizar-outros .justificar { margin-top: .4rem; }
+.finalizar-outros textarea { width: 100%; max-width: 480px; }

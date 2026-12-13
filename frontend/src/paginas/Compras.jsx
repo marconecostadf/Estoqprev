@@ -134,6 +134,7 @@ function Item({ item, executar, ocupado, mercadinho, categoriaDoItem, mercadinho
         {item.preco_venda ? <span className="sutil">Venda {real(item.preco_venda)}</span> : null}
       </div>
       <div className="destinos">
+        {item.fora_da_lista && <span className="etiqueta destaque" data-testid="etiqueta-fora-lista">Fora da lista</span>}
         {item.destino === 'central'
           ? <span className="etiqueta destaque">Direto para o estoque central</span>
           : destinosVisiveis.map((d) => (
@@ -261,6 +262,171 @@ function Abastecimento({ aoRegistrar, aoErrar }) {
   )
 }
 
+// Fora da lista (13/12/2026): compra de produto que não está na lista. Pesquisa dinâmica no cadastro de produtos,
+// quantidade, valor pago e um ou mais destinos. Com mais de um destino, digita a quantidade de cada um: a soma tem
+// de ser igual à quantidade comprada (maior é criticado; menor mostra quanto falta distribuir).
+export function ForaDaLista({ mercadinhosAtivos, aoRegistrar, aoFechar }) {
+  const [busca, setBusca] = useState('')
+  const [achados, setAchados] = useState([])
+  const [nada, setNada] = useState(false)
+  const [produto, setProduto] = useState(null)
+  const [qtd, setQtd] = useState('')
+  const [valor, setValor] = useState('')
+  const [marcados, setMarcados] = useState([]) // ids dos destinos na ordem em que foram marcados
+  const [partes, setPartes] = useState({})
+  const [erro, setErro] = useState('')
+  const [enviando, setEnviando] = useState(false)
+
+  // pesquisa dinâmica: procura a cada letra digitada
+  useEffect(() => {
+    const termo = busca.trim()
+    setNada(false)
+    if (!termo || produto) { setAchados([]); return undefined }
+    let valido = true
+    const t = setTimeout(async () => {
+      try {
+        const r = await api(`/compras/produtos?busca=${encodeURIComponent(termo)}`)
+        if (!valido) return
+        setAchados(r); setNada(r.length === 0)
+      } catch (e) { if (valido) setErro(e.message) }
+    }, 250)
+    return () => { valido = false; clearTimeout(t) }
+  }, [busca, produto])
+
+  const opcoes = [...(mercadinhosAtivos || []).map((m) => ({ id: m.id, nome: m.nome })), { id: 'central', nome: 'Estoque central' }]
+  const nomeDe = (id) => opcoes.find((o) => o.id === id)?.nome || id
+  const total = parseInt(qtd, 10) || 0
+  const varios = marcados.length > 1
+  const soma = marcados.reduce((n, id) => n + (parseInt(partes[id], 10) || 0), 0)
+  const falta = total - soma
+  let critica = ''
+  if (varios && total > 0) {
+    if (soma > total) critica = `A soma dos destinos (${soma} un) não pode ser maior que a quantidade comprada (${total} un).`
+    else if (marcados.some((id) => !(parseInt(partes[id], 10) > 0))) critica = 'Informe a quantidade de cada destino marcado.'
+    else if (falta > 0) critica = `Faltam ${falta} un para distribuir.`
+  }
+  const valorNum = parseFloat(String(valor).replace(',', '.'))
+  const pronto = produto && total > 0 && valorNum > 0 && marcados.length > 0 && !critica
+
+  function marcar(id) {
+    setMarcados((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]))
+  }
+
+  async function registrar(e) {
+    e.preventDefault()
+    if (!pronto) return
+    setErro(''); setEnviando(true)
+    try {
+      const r = await api('/compras/fora-da-lista', { metodo: 'POST', corpo: {
+        produto_codigo: produto.codigo, quantidade: total, valor_unitario: valorNum,
+        destinos: marcados.map((id) => (varios ? { destino: id, quantidade: parseInt(partes[id], 10) } : { destino: id })) } })
+      aoRegistrar(r, marcados.map((id) => `${nomeDe(id)}: ${varios ? parseInt(partes[id], 10) : total}`).join(' · '))
+    } catch (err) { setErro(err.message) } finally { setEnviando(false) }
+  }
+
+  return (
+    <section className="cartao fora-da-lista nao-imprimir" aria-label="Comprar fora da lista">
+      <div className="item">
+        <h3>Fora da lista</h3>
+        <button type="button" className="secundario" onClick={aoFechar}>Fechar</button>
+      </div>
+      <p className="sutil">Para comprar um produto que não está na lista. Pesquise o produto, informe a quantidade, o valor pago e para onde vai.</p>
+      <Aviso erro={erro} />
+      {!produto && (
+        <div className="com-janela" style={{ maxWidth: 420, width: '100%' }}>
+          <label htmlFor="fora-busca">Produto</label>
+          <CampoBusca id="fora-busca" autoFocus autoComplete="off" placeholder="Digite o nome, código ou código de barras" value={busca}
+            onChange={(e) => setBusca(e.target.value)} aoLimpar={() => { setBusca(''); setAchados([]) }} />
+          {achados.length > 0 && (
+            <ul className="janela-pesquisa" role="listbox" aria-label="Produtos encontrados">
+              {achados.map((p) => (
+                <li key={p.codigo} role="option" aria-selected="false">
+                  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setProduto(p); setAchados([]) }}>
+                    <strong>{p.nome}</strong>{p.codigo_barras ? <span className="sutil"> · {p.codigo_barras}</span> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {nada && <p className="sutil">Nenhum produto encontrado no cadastro.</p>}
+        </div>
+      )}
+      {produto && (
+        <form onSubmit={registrar}>
+          <p><strong data-testid="fora-produto">{produto.nome}</strong>{produto.codigo_barras && <span className="sutil"> · {produto.codigo_barras}</span>}
+            {' '}<button type="button" className="link" onClick={() => { setProduto(null); setBusca('') }}>trocar produto</button></p>
+          <div className="linha-campos">
+            <div>
+              <label htmlFor="fora-qtd">Quantidade comprada</label>
+              <input id="fora-qtd" type="text" inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value.replace(/\D/g, ''))} required />
+            </div>
+            <div>
+              <label htmlFor="fora-valor">Valor de compra por unidade (R$)</label>
+              <input id="fora-valor" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} required />
+            </div>
+          </div>
+          <fieldset className="destinos-fora">
+            <legend>Destino (pode marcar mais de um)</legend>
+            {opcoes.map((o) => (
+              <div key={o.id} className="destino-fora">
+                <label className="linha"><input type="checkbox" checked={marcados.includes(o.id)} onChange={() => marcar(o.id)} /> {o.nome}</label>
+                {varios && marcados.includes(o.id) && (
+                  <input aria-label={`Quantidade para ${o.nome}`} inputMode="numeric" className="qtd-destino" value={partes[o.id] || ''}
+                    onChange={(e) => setPartes((x) => ({ ...x, [o.id]: e.target.value.replace(/\D/g, '') }))} />
+                )}
+              </div>
+            ))}
+          </fieldset>
+          {marcados.length === 1 && total > 0 && <p className="sutil">As {total} un vão para {nomeDe(marcados[0])}.</p>}
+          {varios && total > 0 && <p className="sutil" data-testid="fora-soma">Distribuído {soma} de {total} un.</p>}
+          {critica && <p className="vermelho-texto" role="alert" data-testid="fora-critica">{critica}</p>}
+          {marcados.includes('central') && <p className="sutil">O que vai para o estoque central passa pelo Recebimento estoque central (confere e digita a validade).</p>}
+          <div className="acoes">
+            <button type="submit" disabled={!pronto || enviando}>Registrar compra</button>
+          </div>
+        </form>
+      )}
+    </section>
+  )
+}
+
+// Só o administrador (13/12/2026): finaliza a compra de outro operador que não finalizou, com justificativa.
+function FinalizarDeOutros({ abertas, aoFinalizar, ocupado }) {
+  const [escolhido, setEscolhido] = useState(null)
+  const [justificativa, setJustificativa] = useState('')
+  if (!abertas?.length) return null
+  return (
+    <div className="cartao finalizar-outros nao-imprimir" data-testid="finalizar-outros">
+      <p className="sutil"><strong>Compras de outros operadores sem finalizar</strong></p>
+      <ul className="lista-simples">
+        {abertas.map((a) => (
+          <li key={a.operador_id}>
+            <strong>{a.operador_nome}</strong>: {a.comprados} {a.comprados === 1 ? 'produto comprado' : 'produtos comprados'}
+            {a.abastecimentos > 0 && ` e ${a.abastecimentos} abastecimento${a.abastecimentos > 1 ? 's' : ''} do central`}
+            {escolhido !== a.operador_id && (
+              <> {' '}<button className="secundario" disabled={ocupado} onClick={() => { setEscolhido(a.operador_id); setJustificativa('') }}>Finalizar compra de {a.operador_nome}</button></>
+            )}
+            {escolhido === a.operador_id && (
+              <form className="justificar" role="dialog" aria-label="Justificar finalização" onSubmit={async (e) => {
+                e.preventDefault()
+                if (await aoFinalizar(a, justificativa.trim())) setEscolhido(null)
+              }}>
+                <label htmlFor={`just-${a.operador_id}`}>Justificativa (obrigatória)</label>
+                <textarea id={`just-${a.operador_id}`} rows={2} value={justificativa} onChange={(e) => setJustificativa(e.target.value)}
+                  placeholder="Ex.: o operador saiu sem finalizar" required />
+                <div className="acoes">
+                  <button type="submit" disabled={ocupado || justificativa.trim().length < 5}>Finalizar compra de {a.operador_nome}</button>
+                  <button type="button" className="secundario" onClick={() => setEscolhido(null)}>Cancelar</button>
+                </div>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 // mesma conta do backend: venda = compra / percentual de custo, arredondado ao centavo
 export function vendaPeloPercentual(compra, percentual) {
   if (!compra || !percentual) return null
@@ -327,14 +493,16 @@ function HistoricoCompras() {
         <li key={c.id} className="cartao" data-testid="compra-finalizada">
           <details>
             <summary>
-              <strong>{dataHora(c.finalizada_em)}</strong> · {c.operador_nome} · {c.itens.length} {c.itens.length === 1 ? 'produto' : 'produtos'}
+              <strong>{dataHora(c.finalizada_em)}</strong> · {c.operador_nome}
+              {c.finalizada_por_nome && <span className="etiqueta cinza"> finalizada por {c.finalizada_por_nome}</span>} · {c.itens.length} {c.itens.length === 1 ? 'produto' : 'produtos'}
               {c.abastecimentos?.length > 0 && ` · ${c.abastecimentos.length} abastecimento${c.abastecimentos.length > 1 ? 's' : ''}`} · {real(c.total)}
             </summary>
+            {c.justificativa && <p className="sutil" data-testid="justificativa">Finalizada por {c.finalizada_por_nome} no lugar de {c.operador_nome}. Justificativa: {c.justificativa}</p>}
             {c.itens.length > 0 && (
               <ul className="lista-simples">
                 {c.itens.map((i) => (
                   <li key={i.item_compra_id}>
-                    <strong>{i.produto_nome}</strong>: {i.quantidade_comprada} un a {real(i.custo_unitario)}
+                    <strong>{i.produto_nome}</strong>{i.fora_da_lista ? ' (fora da lista)' : ''}: {i.quantidade_comprada} un a {real(i.custo_unitario)}
                     <div className="sutil">{[...i.entregas.map((e) => `${e.mercadinho_nome}: ${e.quantidade}`),
                       ...(i.estoque_central ? [`Estoque central: ${i.estoque_central}`] : [])].join(' · ')}</div>
                   </li>
@@ -373,6 +541,10 @@ export default function Compras() {
   const [acertos, setAcertos] = useState([])
   const [confirmarTransferir, setConfirmarTransferir] = useState(false)
   const [bloqueioTransferir, setBloqueioTransferir] = useState('')
+  const [foraAberto, setForaAberto] = useState(false)
+  const [abertas, setAbertas] = useState([]) // compras de outros operadores sem finalizar (só administrador)
+  const { usuario } = useAuth() || {}
+  const ehAdmin = usuario?.perfil_id === 'administrador'
 
   const carregar = useCallback(() => api('/compras/lista').then((r) => {
     setGeracao(r.geracao); setItens(ordenar(r.itens)); setBaseCategorias(r.categorias || [])
@@ -384,6 +556,18 @@ export default function Compras() {
   useEffect(() => { api('/compras/mercadinhos').then(setMercadinhosAtivos).catch(() => {}) }, [])
   const carregarAcertos = useCallback(() => api('/compras/acertar-preco').then(setAcertos).catch(() => {}), [])
   useEffect(() => { carregarAcertos() }, [carregarAcertos])
+  const carregarAbertas = useCallback(() => (ehAdmin ? api('/compras/compras-abertas').then(setAbertas).catch(() => {}) : Promise.resolve()), [ehAdmin])
+  useEffect(() => { carregarAbertas() }, [carregarAbertas])
+
+  async function finalizarDeOutro(a, justificativa) {
+    setErro(''); setOk(''); setOcupado(true)
+    try {
+      const r = await api('/compras/finalizar-outro', { metodo: 'POST', corpo: { operador_id: a.operador_id, justificativa } })
+      setOk(`Compra de ${a.operador_nome} finalizada. ${r.itens.length} ${r.itens.length === 1 ? 'produto foi' : 'produtos foram'} para o Histórico, com a justificativa.`)
+      carregar(); carregarAbertas()
+      return true
+    } catch (e) { setErro(e.message); carregarAbertas(); return false } finally { setOcupado(false) }
+  }
 
   async function acertarPreco(a, precoCompra) {
     setErro(''); setOk(''); setOcupado(true)
@@ -449,7 +633,7 @@ export default function Compras() {
     try {
       const item = await api(caminho, { metodo, corpo })
       atualizarItem(item)
-      if (caminho.endsWith('/comprado') || caminho.endsWith('/avancar') || caminho.endsWith('/voltar')) { carregarAcertos(); carregarMinha() }
+      if (caminho.endsWith('/comprado') || caminho.endsWith('/avancar') || caminho.endsWith('/voltar')) { carregarAcertos(); carregarMinha(); carregarAbertas() }
       return true
     } catch (e) {
       setErro(e.message)
@@ -488,10 +672,18 @@ export default function Compras() {
         <h2>Comprar no mercado</h2>
         <div className="acoes nao-imprimir">
           <span className={`etiqueta ${aoVivo ? 'verde' : 'cinza'}`} data-testid="ao-vivo">{aoVivo ? 'Ao vivo' : 'Sem atualização ao vivo'}</span>
+          <button onClick={() => setForaAberto(true)} disabled={foraAberto}>Fora da lista</button>
           <button className="secundario" onClick={() => window.print()}>Imprimir</button>
         </div>
       </div>
       <Aviso erro={erro} ok={ok} />
+      {foraAberto && (
+        <ForaDaLista mercadinhosAtivos={mercadinhosAtivos} aoFechar={() => setForaAberto(false)}
+          aoRegistrar={(item, para) => {
+            setErro(''); setOk(`${item.produto_nome}: ${item.quantidade_comprada} un compradas fora da lista (${para}). Estão em Comprados, na sua compra.`)
+            atualizarItem(item); setForaAberto(false); carregarAcertos(); carregarMinha()
+          }} />
+      )}
       {geracao && <p className="sutil">Lista gerada em {dataHora(geracao.data)} por {geracao.funcionario_nome}.</p>}
       {lista && itens && itens.length === 0 && <p className="cartao">Nenhum item para comprar. Gere a lista na tela "Lista de compra".</p>}
       {itens && itens.length > 0 && (
@@ -533,6 +725,7 @@ export default function Compras() {
             )}
         </div>
       )}
+      {ehAdmin && <FinalizarDeOutros abertas={abertas} aoFinalizar={finalizarDeOutro} ocupado={ocupado} />}
       {itens && (
         <div className="abas nao-imprimir" role="tablist">
           {[['todos', `Todos (${daLista.length - contagem('nao_comprar')})`], ['a_comprar', `A comprar (${contagem('a_comprar')})`],
