@@ -129,3 +129,24 @@ async def test_ocorrencias_depois_do_ultimo_levantamento_entram_na_lista(client,
                      criado_em=datetime.now(timezone.utc) + timedelta(seconds=1))
     d = next(x for x in (await gerar(client, admin))["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
     assert (d["quantidade"], d["quebra_ocorrencia"]) == (6, 1)
+
+
+async def test_quebras_mais_pedido_nao_passam_da_quantidade_desejada(client, admin, cenario, db):  # noqa: F811
+    """13/12/2026: pedido do planograma + quebras das ocorrências fica limitado à quantidade desejada."""
+    estoque, _ = cenario
+    await estoque("P", minimo=10, local=4)   # desejada 10, planograma pede 6
+    agora = datetime.now(timezone.utc)
+    await levantamento(db, "P", agora - timedelta(hours=3), {})
+    await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 7, "levou")])   # 6 + 7 = 13 > 10
+    res = await gerar(client, admin)
+    d = res["itens_compra"][0]["destinos"][0]
+    assert (d["quantidade"], d["quebra"], d["quebra_ocorrencia"]) == (10, 4, 4)
+    assert res["geracao"]["resumo"]["unidades_quebra_ocorrencia"] == 4
+    # estoque zerado: o planograma já pede a desejada inteira, a quebra não acrescenta nada
+    await db.estoque_mercadinho.update_one({"_id": "P-1001"}, {"$set": {"estoque_local": 0, "quantidade_pedida": 10}})
+    d = (await gerar(client, admin))["itens_compra"][0]["destinos"][0]
+    assert (d["quantidade"], d["quebra"]) == (10, 0)
+    # abaixo da desejada a quebra entra inteira
+    await db.estoque_mercadinho.update_one({"_id": "P-1001"}, {"$set": {"estoque_local": 9, "quantidade_pedida": 1}})
+    d = (await gerar(client, admin))["itens_compra"][0]["destinos"][0]
+    assert (d["quantidade"], d["quebra"]) == (8, 7)
