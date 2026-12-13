@@ -2,6 +2,7 @@
 
 Regras (especificação + respostas do Marcone, 29/11/2026, "pode seguir" nas recomendações):
 - necessidade = "Quantidade" do picklist (desejada − atual; desde 04/12/2026 alimentado pelo planograma) − enviado ao mercadinho depois do picklist
+  (somadas as quebras das ocorrências, o total não passa da quantidade desejada, 13/12/2026)
   − separações ainda não enviadas para ele (para não reservar em dobro); arredondada para cima, só > 0;
 - disponível no central = saldo do lote do produto − reservas ativas; lote vencido não é enviado;
 - o central atende primeiro o prioritário, depois os demais pela maior necessidade;
@@ -159,8 +160,15 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         if modo == "critico" and not no_critico(e):
             continue
         q_ocorr = de_ocorrencias.get((m["_id"], e["produto_codigo"]), 0)
+        pedido_planograma = e.get("quantidade_pedida") or 0
+        pedida = pedido_planograma + q_ocorr
+        # 13/12/2026 (Marcone): pedido do planograma + quebras não passa da quantidade desejada (nível de par)
+        desejada = e.get("estoque_desejado")
+        if desejada is not None and pedida > desejada:
+            pedida = max(0, desejada)
+        # quebra que de fato entrou (o que passou da desejada fica de fora)
+        q_ocorr = max(0, min(q_ocorr, pedida - pedido_planograma))
         quebra = q_ocorr
-        pedida = (e.get("quantidade_pedida") or 0) + quebra
         if pedida <= 0:
             continue
         enviado = enviados.get((m["_id"], e["produto_codigo"]), 0)
