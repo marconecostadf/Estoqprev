@@ -8,6 +8,8 @@ Chegam aqui:
 - o que volta do mercadinho prioritário na troca da transferência com pausa (08/12/2026).
 Na confirmação a pessoa informa a quantidade que chegou e a VALIDADE (ou "sem validade"); só então entra no saldo
 (lote do produto: soma, validade mais antiga, custo médio). Diferença na quantidade fica registrada.
+Desconsiderar (13/12/2026): o registro sai da fila e NÃO mexe em nenhuma quantidade (fica guardado como
+"desconsiderado", com quem fez e quando, e na auditoria).
 """
 import uuid
 from datetime import date, datetime, timezone
@@ -108,4 +110,21 @@ async def confirmar(rec_id: str, dados: Confirmar, usuario: dict = Depends(pode)
     await registrar("recebimento_central", usuario, "recebimento_central", rec_id, {
         "produto": rec["produto_codigo"], "enviado": rec["quantidade"], "recebido": dados.quantidade_recebida,
         "validade": validade, "observacao": dados.observacao})
+    return saida(await db.recebimentos_central.find_one({"_id": rec_id}))
+
+
+@router.post("/{rec_id}/desconsiderar")
+async def desconsiderar(rec_id: str, usuario: dict = Depends(pode)):
+    """Tira o registro da fila sem entrar no saldo e sem alterar nenhuma quantidade."""
+    db = get_db()
+    rec = await db.recebimentos_central.find_one({"_id": rec_id})
+    if not rec:
+        raise HTTPException(404, "Recebimento não encontrado.")
+    r = await db.recebimentos_central.update_one({"_id": rec_id, "situacao": "pendente"}, {"$set": {
+        "situacao": "desconsiderado", "desconsiderado_por_id": usuario["_id"],
+        "desconsiderado_por_nome": usuario["nome"], "desconsiderado_em": datetime.now(timezone.utc)}})
+    if r.modified_count == 0:
+        raise HTTPException(409, "Este produto já foi conferido ou desconsiderado.")
+    await registrar("recebimento_central_desconsiderado", usuario, "recebimento_central", rec_id, {
+        "produto": rec["produto_codigo"], "quantidade": rec["quantidade"], "origem": rec.get("origem")})
     return saida(await db.recebimentos_central.find_one({"_id": rec_id}))

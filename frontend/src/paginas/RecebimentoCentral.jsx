@@ -6,7 +6,8 @@ import { dataHora, real } from '../formatos'
 
 // Recebimento estoque central: o que foi comprado para o central (quantidade a mais do Peguei, item direto para o
 // central e Abastecimento do estoque central) só entra no saldo depois de conferido aqui, com a validade.
-function Linha({ r, aoConfirmar }) {
+function Linha({ r, aoConfirmar, aoDesconsiderar }) {
+  const [perguntando, setPerguntando] = useState(false)
   const [qtd, setQtd] = useState(String(r.quantidade))
   const [validade, setValidade] = useState('')
   const [semValidade, setSemValidade] = useState(false)
@@ -42,7 +43,17 @@ function Linha({ r, aoConfirmar }) {
             <input id={`rc-obs-${r.id}`} value={obs} onChange={(e) => setObs(e.target.value)} />
           </>
         )}
-        <button type="submit">Confirmar recebimento</button>
+        <div className="acoes">
+          <button type="submit">Confirmar recebimento</button>
+          {!perguntando && <button type="button" className="secundario" onClick={() => setPerguntando(true)}>Desconsiderar</button>}
+        </div>
+        {perguntando && (
+          <div className="aviso" data-testid="confirmar-desconsiderar">
+            <p>Desconsiderar este registro? Ele sai da lista e nenhuma quantidade é alterada.</p>
+            <button type="button" className="perigo" onClick={() => aoDesconsiderar(r)}>Sim, desconsiderar</button>{' '}
+            <button type="button" className="secundario" onClick={() => setPerguntando(false)}>Não</button>
+          </div>
+        )}
       </form>
     </li>
   )
@@ -68,6 +79,15 @@ export default function RecebimentoCentral() {
     } catch (e) { setErro(e.message); if (e.status === 409) carregar() }
   }
 
+  async function desconsiderar(r) {
+    setErro(''); setOk('')
+    try {
+      await api(`/recebimento-central/${r.id}/desconsiderar`, { metodo: 'POST' })
+      setOk(`${r.produto_nome}: registro desconsiderado (nenhuma quantidade foi alterada).`)
+      await carregar()
+    } catch (e) { setErro(e.message); if (e.status === 409) carregar() }
+  }
+
   return (
     <section>
       <div className="cabecalho">
@@ -78,7 +98,7 @@ export default function RecebimentoCentral() {
       <Aviso erro={erro} ok={ok} />
       {itens && itens.length === 0 && <p className="cartao">Nada a receber agora.</p>}
       <ul className="lista">
-        {(itens || []).map((r) => <Linha key={r.id} r={r} aoConfirmar={confirmar} />)}
+        {(itens || []).map((r) => <Linha key={r.id} r={r} aoConfirmar={confirmar} aoDesconsiderar={desconsiderar} />)}
       </ul>
     </section>
   )

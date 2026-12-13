@@ -41,3 +41,24 @@ test('confere a quantidade, exige a validade e confirma', async () => {
     quantidade_recebida: 5, validade: '2027-01-30', sem_validade: false, observacao: '1 amassado' })
   expect(await screen.findByText('Nada a receber agora.')).toBeInTheDocument()
 })
+
+test('Desconsiderar pergunta antes e tira o registro sem confirmar recebimento', async () => {
+  let lista = [REC]
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /recebimento-central': () => [200, lista],
+    'POST /recebimento-central/r1/desconsiderar': () => { lista = []; return [200, { ...REC, situacao: 'desconsiderado' }] },
+  })
+  renderizar('/recebimento-central', { logadoComo: U })
+  const item = await screen.findByTestId('item-recebimento-central')
+  await userEvent.click(within(item).getByRole('button', { name: 'Desconsiderar' }))
+  expect(within(item).getByTestId('confirmar-desconsiderar')).toHaveTextContent('nenhuma quantidade é alterada')
+  await userEvent.click(within(item).getByRole('button', { name: 'Não' }))
+  expect(within(item).queryByTestId('confirmar-desconsiderar')).not.toBeInTheDocument()
+  expect(chamadas.some((c) => c.metodo === 'POST')).toBe(false)
+  await userEvent.click(within(item).getByRole('button', { name: 'Desconsiderar' }))
+  await userEvent.click(within(item).getByRole('button', { name: 'Sim, desconsiderar' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('TESTE Coca: registro desconsiderado')
+  expect(chamadas.filter((c) => c.metodo === 'POST').map((c) => c.url || c.caminho)).toHaveLength(1)
+  expect(await screen.findByText('Nada a receber agora.')).toBeInTheDocument()
+})

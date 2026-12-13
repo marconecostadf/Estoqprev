@@ -146,6 +146,27 @@ async def test_excedente_pede_destino_e_central_passa_pelo_recebimento(client, a
     assert r.status_code == 422 and "conferiu" in r.json()["detail"]
 
 
+async def test_desconsiderar_tira_da_fila_sem_mexer_no_saldo(client, admin, cenario, db):  # noqa: F811
+    item = await preparar(client, admin, cenario)
+    await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
+    await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin,
+                      json={"quantidade_comprada": 20, "valor_real_unitario": 8.0, "destino_excedente": "central"})
+    pend = (await client.get("/api/recebimento-central", headers=admin)).json()
+    assert len(pend) == 1
+    lotes_antes = [lt async for lt in db.lotes_central.find({})]
+    movs_antes = await db.movimentacoes_central.count_documents({})
+    r = await client.post(f"/api/recebimento-central/{pend[0]['id']}/desconsiderar", headers=admin)
+    assert r.status_code == 200, r.text
+    assert r.json()["situacao"] == "desconsiderado" and r.json()["desconsiderado_por_nome"] == "Admin Teste"
+    assert (await client.get("/api/recebimento-central", headers=admin)).json() == []
+    assert [lt async for lt in db.lotes_central.find({})] == lotes_antes  # nenhuma quantidade mudou
+    assert await db.movimentacoes_central.count_documents({}) == movs_antes
+    url = f"/api/recebimento-central/{pend[0]['id']}"
+    assert (await client.post(url + "/desconsiderar", headers=admin)).status_code == 409
+    assert (await client.post(url + "/confirmar", headers=admin, json={"quantidade_recebida": 6, "sem_validade": True})).status_code == 409
+    assert (await client.post("/api/recebimento-central/nao-existe/desconsiderar", headers=admin)).status_code == 404
+
+
 async def test_excedente_para_um_mercadinho_vira_entrega(client, admin, cenario, db):  # noqa: F811
     item = await preparar(client, admin, cenario)  # P 8, A 6
     r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin,
