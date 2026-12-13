@@ -72,3 +72,15 @@ Atualize o EstoqPrev com a branch `claude/project-thread-06rs28` do repositório
 ```bash
 python -m scripts.apagar_dados_teste --sim
 ```
+
+## Fotos de rosto mais nítidas (13/12/2026)
+
+A foto da pessoa criada pela ocorrência é o recorte do rosto. Antes ele saía da imagem já reduzida (1.600 px) e nunca
+era ampliado, por isso em foto de câmera ficava cheio de pixels. Agora:
+
+- o recorte sai da imagem **original** (a reduzida serve só para achar o rosto);
+- recorte menor que 360 px é ampliado sem IA, sem inventar traços: tira o ruído/blocos do JPEG, amplia com Lanczos
+  e dá uma nitidez leve; recorte maior que 480 px é reduzido; JPEG com qualidade 92 (`rostos._melhorar`);
+- `python -m scripts.refazer_fotos_rostos` refaz, uma vez, os recortes já gravados a partir das fotos/vídeos da
+  ocorrência que ainda existem, e troca a foto da pessoa só quando ela ainda é a cópia exata do recorte antigo
+  (foto trocada à mão fica). Ocorrência refeita recebe `fotos_refeitas_em` e não é refeita de novo.
