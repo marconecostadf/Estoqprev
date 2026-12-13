@@ -98,11 +98,11 @@ async def ocorrencia(db, merc, data_hora, itens, criado_em=None, situacao_orc="p
 
 async def test_ocorrencias_depois_do_ultimo_levantamento_entram_na_lista(client, admin, cenario, db):  # noqa: F811
     estoque, _ = cenario
-    await estoque("P", minimo=10, local=5)   # planograma pede 5
+    await estoque("P", minimo=10, local=10)   # planograma não pede nada (13/12: vale o maior entre pedido e quebras)
     agora = datetime.now(timezone.utc)
     # sem levantamento concluído no mercadinho: ocorrência não conta (não há marco)
     await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 2, "levou")], oid="oc-sem-marco")
-    assert (await gerar(client, admin))["itens_compra"][0]["quantidade"] == 5
+    assert (await gerar(client, admin))["itens_compra"] == []
     # último levantamento 06/12 18:30 (aqui: 3 h atrás); o mais antigo não é o marco
     await levantamento(db, "P", agora - timedelta(days=5), {}, aid="lev-velho")
     await levantamento(db, "P", agora - timedelta(hours=3), {}, aid="lev-ultimo")
@@ -117,36 +117,36 @@ async def test_ocorrencias_depois_do_ultimo_levantamento_entram_na_lista(client,
     await ocorrencia(db, "A", agora - timedelta(hours=1), [("1001", 9, "levou")])
     res = await gerar(client, admin)
     d = next(x for x in res["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
-    assert (d["quantidade"], d["quebra"], d["quebra_ocorrencia"]) == (7, 2, 2)
+    assert (d["quantidade"], d["quebra"], d["quebra_ocorrencia"]) == (2, 2, 2)
     assert res["geracao"]["resumo"]["unidades_quebra_ocorrencia"] == 2
     # compra do P finalizada: as ocorrências registradas antes dela já foram para aquela lista
     await marca_fim(db, "P")
     res = await gerar(client, admin)
-    d = next(x for x in res["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
-    assert (d["quantidade"], d["quebra_ocorrencia"]) == (5, 0)
+    assert all(x["mercadinho_id"] != "P" for i in res["itens_compra"] for x in i["destinos"])
     # registrada depois da finalização (mesmo com data anterior, achada nas câmeras depois): entra
     await ocorrencia(db, "P", agora - timedelta(minutes=90), [("1001", 1, "levou")],
                      criado_em=datetime.now(timezone.utc) + timedelta(seconds=1))
     d = next(x for x in (await gerar(client, admin))["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
-    assert (d["quantidade"], d["quebra_ocorrencia"]) == (6, 1)
+    assert (d["quantidade"], d["quebra_ocorrencia"]) == (1, 1)
 
 
 async def test_quebras_mais_pedido_nao_passam_da_quantidade_desejada(client, admin, cenario, db):  # noqa: F811
-    """13/12/2026: pedido do planograma + quebras das ocorrências fica limitado à quantidade desejada."""
+    """13/12/2026 (Marcone): as quebras mostram que o estoque do planograma está a mais. Estoque considerado = menor
+    entre o do planograma e (desejada − quebras); quantidade = maior entre pedido e quebras, até a desejada."""
     estoque, _ = cenario
-    await estoque("P", minimo=10, local=4)   # desejada 10, planograma pede 6
+    await estoque("P", minimo=10, local=5)   # desejada 10, planograma pede 5
     agora = datetime.now(timezone.utc)
     await levantamento(db, "P", agora - timedelta(hours=3), {})
-    await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 7, "levou")])   # 6 + 7 = 13 > 10
+    await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 7, "levou")])   # estoque real 3 -> 7
     res = await gerar(client, admin)
     d = res["itens_compra"][0]["destinos"][0]
-    assert (d["quantidade"], d["quebra"], d["quebra_ocorrencia"]) == (10, 4, 4)
-    assert res["geracao"]["resumo"]["unidades_quebra_ocorrencia"] == 4
-    # estoque zerado: o planograma já pede a desejada inteira, a quebra não acrescenta nada
-    await db.estoque_mercadinho.update_one({"_id": "P-1001"}, {"$set": {"estoque_local": 0, "quantidade_pedida": 10}})
+    assert (d["quantidade"], d["quebra"], d["quebra_ocorrencia"]) == (7, 2, 2)
+    assert res["geracao"]["resumo"]["unidades_quebra_ocorrencia"] == 2
+    # pedido maior que as quebras: vale o pedido
+    await db.estoque_mercadinho.update_one({"_id": "P-1001"}, {"$set": {"estoque_local": 1, "quantidade_pedida": 9}})
     d = (await gerar(client, admin))["itens_compra"][0]["destinos"][0]
-    assert (d["quantidade"], d["quebra"]) == (10, 0)
-    # abaixo da desejada a quebra entra inteira
-    await db.estoque_mercadinho.update_one({"_id": "P-1001"}, {"$set": {"estoque_local": 9, "quantidade_pedida": 1}})
+    assert (d["quantidade"], d["quebra"]) == (9, 0)
+    # quebras acima da desejada: para na desejada
+    await ocorrencia(db, "P", agora - timedelta(minutes=30), [("1001", 6, "levou")])   # 13 quebras
     d = (await gerar(client, admin))["itens_compra"][0]["destinos"][0]
-    assert (d["quantidade"], d["quebra"]) == (8, 7)
+    assert (d["quantidade"], d["quebra"]) == (10, 1)
