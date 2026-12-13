@@ -29,6 +29,8 @@ LADO_MINIMO = 20            # rosto menor que 20 px não dá assinatura confiáv
 MESMA_PESSOA_NA_OCORRENCIA = 0.45  # junta rostos da mesma ocorrência (fotos e quadros) num só
 QUADROS_VIDEO = 12          # quadros espalhados pelo vídeo
 LADO_MAXIMO_IMAGEM = 1600   # imagens maiores são reduzidas antes de procurar rostos
+RECORTE_LADO_MINIMO = 360   # recorte menor que isso é ampliado (fica nítido na tela de até 420 px)
+RECORTE_LADO_MAXIMO = 480   # recorte maior é reduzido (arquivo leve)
 
 _trava = threading.Lock()
 _detector = None
@@ -69,6 +71,11 @@ def semelhanca(cosseno: float) -> int:
     return 100
 
 
+def parecido(vetores_a: list, vetores_b: list) -> float:
+    """Maior cosseno entre duas listas de assinaturas (0 se alguma estiver vazia)."""
+    return max((_cosseno(a, b) for a in vetores_a for b in vetores_b), default=0.0)
+
+
 def _cosseno(a, b) -> float:
     import numpy as np
     a, b = np.asarray(a, dtype="float32"), np.asarray(b, dtype="float32")
@@ -84,32 +91,46 @@ def comparar(vetor, outros: list) -> int:
 # ---------- extração (roda numa thread: o OpenCV é síncrono) ----------
 
 def _reduzir(img):
+    """Imagem menor para procurar rostos e o fator usado (1 = sem redução)."""
     import cv2
     h, w = img.shape[:2]
     lado = max(h, w)
     if lado > LADO_MAXIMO_IMAGEM:
         f = LADO_MAXIMO_IMAGEM / lado
-        img = cv2.resize(img, (int(w * f), int(h * f)))
-    return img
+        return cv2.resize(img, (int(w * f), int(h * f)), interpolation=cv2.INTER_AREA), f
+    return img, 1.0
+
+
+def _melhorar(rec):
+    """Amplia o rosto pequeno sem inventar traços (13/12/2026): tira o ruído e os blocos do JPEG da câmera,
+    amplia com Lanczos até RECORTE_LADO_MINIMO e dá uma nitidez leve. Recorte grande só é reduzido."""
+    import cv2
+    lado = max(rec.shape[:2])
+    if lado > RECORTE_LADO_MAXIMO:
+        f = RECORTE_LADO_MAXIMO / lado
+        return cv2.resize(rec, (max(1, int(rec.shape[1] * f)), max(1, int(rec.shape[0] * f))), interpolation=cv2.INTER_AREA)
+    if lado >= RECORTE_LADO_MINIMO:
+        return rec
+    rec = cv2.fastNlMeansDenoisingColored(rec, None, 4, 4, 5, 15)
+    f = RECORTE_LADO_MINIMO / lado
+    rec = cv2.resize(rec, (max(1, round(rec.shape[1] * f)), max(1, round(rec.shape[0] * f))), interpolation=cv2.INTER_LANCZOS4)
+    borrada = cv2.GaussianBlur(rec, (0, 0), 1.2)
+    return cv2.addWeighted(rec, 1.6, borrada, -0.6, 0)
 
 
 def _recorte_jpeg(img, caixa) -> bytes:
-    """Rosto com uma margem, até 240 px, para mostrar na tela."""
+    """Rosto com uma margem, tirado da imagem ORIGINAL (não da reduzida) e melhorado para a tela."""
     import cv2
     h, w = img.shape[:2]
-    x, y, cw, ch = (int(v) for v in caixa)
+    x, y, cw, ch = (int(round(v)) for v in caixa)
     m = int(max(cw, ch) * 0.35)
     x0, y0, x1, y1 = max(0, x - m), max(0, y - m), min(w, x + cw + m), min(h, y + ch + m)
-    rec = img[y0:y1, x0:x1]
-    lado = max(rec.shape[:2])
-    if lado > 240:
-        f = 240 / lado
-        rec = cv2.resize(rec, (max(1, int(rec.shape[1] * f)), max(1, int(rec.shape[0] * f))))
-    return cv2.imencode(".jpg", rec, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
+    rec = _melhorar(img[y0:y1, x0:x1])
+    return cv2.imencode(".jpg", rec, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes()
 
 
-def _rostos_da_imagem(img) -> list[dict]:
-    img = _reduzir(img)
+def _rostos_da_imagem(original) -> list[dict]:
+    img, fator = _reduzir(original)
     h, w = img.shape[:2]
     with _trava:
         det, rec = _carregar()
@@ -124,7 +145,7 @@ def _rostos_da_imagem(img) -> list[dict]:
                 continue
             vetor = rec.feature(rec.alignCrop(img, f)).flatten()
             achados.append({"vetor": [round(float(v), 6) for v in vetor], "confianca": float(f[-1]),
-                            "area": caixa[2] * caixa[3], "img": img, "caixa": caixa})
+                            "area": caixa[2] * caixa[3], "img": original, "caixa": [v / fator for v in caixa]})
     return achados
 
 
