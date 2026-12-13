@@ -238,6 +238,8 @@ async def test_compra_feita_desconta_da_proxima_lista(client, admin, cenario):  
     item = await preparar(client, admin, cenario)
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
     await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
+    # 13/12/2026: com compra em andamento não gera lista nova; finaliza primeiro
+    assert (await client.post("/api/compras/finalizar", headers=admin, json={})).status_code == 201
     res = await gerar(client, admin)
     assert [i for i in res["itens_compra"] if i["situacao"] == "a_comprar"] == []
 

@@ -29,7 +29,7 @@ from ..niveis_central import necessidade_central
 from ..pausas import liquido, separacoes_das_pausas
 from ..validades_mercadinho import registros_validade
 from ..security import exige
-from ..util import saida
+from ..util import dois_nomes, saida
 from .central import ordem_fefo, prazos_transferencia, situacao_validade
 from .parametros import ler_parametros
 
@@ -112,6 +112,10 @@ def no_critico(e: dict) -> bool:
 @router.post("/gerar", status_code=201)
 async def gerar(dados: Geracao | None = None, usuario: dict = Depends(pode)):
     db = get_db()
+    andamento = await compra_em_andamento(db)
+    if andamento["itens"]:
+        raise HTTPException(409, "Não dá para gerar lista nova: a compra está em andamento ("
+                                 + texto_andamento(andamento) + "). Finalize a compra antes de gerar outra lista.")
     geracao_id = str(uuid.uuid4())
     await _lock(db, geracao_id)
     try:
@@ -333,7 +337,7 @@ async def _montar(db, geracao: dict) -> dict:
                                                     "prioritario": s["prioritario"], "itens": []})
         g["itens"].append(s)
     return {"geracao": saida(dict(geracao)), "itens_compra": itens, "separacoes": list(por_merc.values()),
-            "evolucao": await evolucao(db, gid)}
+            "evolucao": await evolucao(db, gid), "compra_em_andamento": await compra_em_andamento(db)}
 
 
 @router.get("/atual")
@@ -343,6 +347,24 @@ async def atual(_: dict = Depends(pode)):
     if not g:
         return {"geracao": None, "itens_compra": [], "separacoes": []}
     return await _montar(db, g)
+
+
+async def compra_em_andamento(db) -> dict:
+    """Marcone (13/12/2026): depois que a compra começa, o Gerar lista fica desativado. Compra em andamento =
+    item ativo do Comprar no mercado em "Indo buscar" ou "Peguei" (comprado) ainda não finalizado. Quando todos os
+    operadores finalizam a compra, esses itens saem da lista e o Gerar lista volta a funcionar."""
+    itens, operadores = 0, set()
+    async for i in db.itens_compra.find({"ativa": True, "situacao": {"$in": ["indo_buscar", "comprado"]}},
+                                        {"situacao": 1, "comprado_por_nome": 1, "indo_buscar_por_nome": 1}):
+        itens += 1
+        k = "comprado" if i["situacao"] == "comprado" else "indo_buscar"
+        operadores.add(dois_nomes(i.get(f"{k}_por_nome")) or "operador")
+    return {"itens": itens, "operadores": sorted(operadores)}
+
+
+def texto_andamento(a: dict) -> str:
+    quem = ", ".join(a["operadores"])
+    return f"{a['itens']} item(ns) em Indo buscar ou Peguei" + (f", com {quem}" if quem else "")
 
 
 async def evolucao(db, geracao_id: str) -> dict:
