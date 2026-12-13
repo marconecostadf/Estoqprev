@@ -79,6 +79,9 @@ export default function ListaCompra() {
   // só dá para excluir antes de qualquer movimento na compra ou na separação (13/12/2026)
   const ev = dados?.evolucao || {}
   const andou = (ev.compra || 0) + (ev.separacao || 0) > 0
+  // depois que a compra começa (Indo buscar / Peguei), Gerar lista fica desativado até finalizar a compra (13/12/2026)
+  const andamento = dados?.compra_em_andamento || { itens: 0, operadores: [] }
+  const comprando = andamento.itens > 0
   return (
     <section>
       <div className="cabecalho">
@@ -97,9 +100,14 @@ export default function ListaCompra() {
             ))}
           </div>
           <div className="acoes">
-            <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>
+            <button onClick={() => (g ? setConfirmar(true) : gerar())} disabled={gerando || comprando}>{gerando ? 'Gerando…' : 'Gerar lista'}</button>
             {g && <button className="perigo" onClick={() => setExcluir(true)} disabled={gerando || andou}>Excluir lista</button>}
           </div>
+          {comprando && (
+            <p className="sutil" data-testid="gerar-bloqueado">Gerar lista fica desativado enquanto a compra está em andamento:{' '}
+              {andamento.itens} item(ns) em Indo buscar ou Peguei{andamento.operadores.length ? ` (${andamento.operadores.join(', ')})` : ''}.
+              Finalize a compra no Comprar no mercado para gerar outra lista.</p>
+          )}
           {g && andou && (
             <p className="sutil" data-testid="excluir-bloqueado">Excluir lista só funciona antes de qualquer movimento: {[
               ev.compra ? `${ev.compra} item(ns) já andaram no Comprar no mercado` : null,

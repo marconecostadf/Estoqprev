@@ -148,3 +148,13 @@ test('Excluir lista fica bloqueado quando a compra ou a separação já andou', 
   expect(await screen.findByRole('button', { name: 'Excluir lista' })).toBeDisabled()
   expect(screen.getByTestId('excluir-bloqueado')).toHaveTextContent('1 item(ns) já andaram no Comprar no mercado e 2 produto(s) já foram separados')
 })
+
+test('Gerar lista fica desativado enquanto a compra está em andamento', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, { ...RESULTADO, compra_em_andamento: { itens: 2, operadores: ['João Silva'] } }],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  expect(await screen.findByRole('button', { name: 'Gerar lista' })).toBeDisabled()
+  expect(screen.getByTestId('gerar-bloqueado')).toHaveTextContent('2 item(ns) em Indo buscar ou Peguei (João Silva)')
+})

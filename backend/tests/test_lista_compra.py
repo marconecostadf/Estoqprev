@@ -329,3 +329,34 @@ async def test_excluir_lista_barrado_se_a_separacao_ja_andou(client, admin, cena
 async def test_excluir_lista_exige_permissao(client, cenario):
     r = await client.delete("/api/lista-compra/atual")
     assert r.status_code == 401
+
+
+async def test_gerar_lista_bloqueado_com_compra_em_andamento(client, admin, cenario, db):
+    """Marcone (13/12/2026): depois que a compra começa (Indo buscar/Peguei), o Gerar lista fica desativado até finalizar."""
+    estoque, _ = cenario
+    await estoque("A", minimo=6, local=0)
+    res = await gerar(client, admin)
+    assert res["compra_em_andamento"] == {"itens": 0, "operadores": []}
+    item = res["itens_compra"][0]
+    assert (await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)).status_code == 200  # Indo buscar
+    r = await client.post("/api/lista-compra/gerar", headers=admin, json={"modo": "planograma"})
+    assert r.status_code == 409 and "compra está em andamento" in r.json()["detail"]
+    atual = (await client.get("/api/lista-compra/atual", headers=admin)).json()
+    assert atual["compra_em_andamento"] == {"itens": 1, "operadores": ["Admin Teste"]}
+    assert await db.geracoes_lista.count_documents({}) == 1
+    # Peguei: continua bloqueado; depois de finalizar a compra, libera
+    assert (await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)).status_code == 200
+    assert (await client.post("/api/lista-compra/gerar", headers=admin, json={})).status_code == 409
+    r = await client.post("/api/compras/finalizar", headers=admin, json={})
+    assert r.status_code == 201, r.text
+    r = await client.post("/api/lista-compra/gerar", headers=admin, json={})
+    assert r.status_code == 201, r.text
+
+
+async def test_gerar_lista_liberado_se_voltou_para_a_comprar(client, admin, cenario):
+    estoque, _ = cenario
+    await estoque("A", minimo=6, local=0)
+    item = (await gerar(client, admin))["itens_compra"][0]
+    await client.post(f"/api/compras/itens/{item['id']}/avancar", headers=admin)
+    assert (await client.post(f"/api/compras/itens/{item['id']}/voltar", headers=admin)).status_code == 200
+    assert (await client.post("/api/lista-compra/gerar", headers=admin, json={})).status_code == 201
