@@ -408,6 +408,8 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 /* não houve quebra (05/12/2026): botão e etiqueta azuis */
 button.azul { background: #2563eb; color: #fff; }
 button.azul:hover { background: #1d4ed8; }
+button.perigo { background: #b91c1c; color: #fff; }
+button.perigo:hover { background: #991b1b; }
 .etiqueta.azul { background: #dbeafe; color: #1e40af; }
 .detalhe-dia .eventos { margin: .5rem 0; padding-left: 1.2rem; display: grid; gap: .2rem; }
 .confirmar-pegar { border-left: 6px solid #22c55e; }

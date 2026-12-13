@@ -106,3 +106,35 @@ test('mostra no fim o resumo da geração', async () => {
   expect(within(resumo).getByTestId('resumo-transferir')).toHaveTextContent('3 produto(s) · 14 un')
   expect(within(resumo).getByRole('link', { name: 'Validade e transferências' })).toHaveAttribute('href', '/validade')
 })
+
+test('Excluir lista: só aparece com lista gerada, pede confirmação e apaga compra e separação', async () => {
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, RESULTADO],
+    'DELETE /lista-compra/atual': () => [200, { itens_compra_excluidos: 1, separacoes_canceladas: 2 }],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Excluir lista' }))
+  const dialogo = screen.getByRole('dialog', { name: 'Confirmar exclusão' })
+  expect(dialogo).toHaveTextContent('apaga a lista de compras e os produtos a serem separados')
+  await userEvent.click(within(dialogo).getByRole('button', { name: 'Cancelar' }))
+  expect(chamadas.some((c) => c.metodo === 'DELETE')).toBe(false)
+  expect(screen.getByTestId('item-compra')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir lista' }))
+  await userEvent.click(within(screen.getByRole('dialog', { name: 'Confirmar exclusão' })).getByRole('button', { name: 'Excluir lista' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Lista excluída: 1 produto(s) da compra e 2 separação(ões)')
+  expect(screen.queryByTestId('item-compra')).not.toBeInTheDocument()
+  expect(screen.getByText(/Nenhuma lista gerada ainda/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Excluir lista' })).not.toBeInTheDocument()
+  expect(chamadas.filter((c) => c.metodo === 'DELETE')).toHaveLength(1)
+})
+
+test('sem lista gerada não mostra o Excluir lista', async () => {
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, { geracao: null, itens_compra: [], separacoes: [] }],
+  })
+  renderizar('/lista-compra', { logadoComo: U })
+  expect(await screen.findByText(/Nenhuma lista gerada ainda/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Excluir lista' })).not.toBeInTheDocument()
+})

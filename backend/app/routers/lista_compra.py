@@ -344,6 +344,37 @@ async def atual(_: dict = Depends(pode)):
     return await _montar(db, g)
 
 
+# Situações que somem com o "Excluir lista": o que ainda não foi comprado. O que já tem "Peguei" (comprado) fica
+# na lista até o operador tocar em Finalizar compra, porque já virou entrega ou entrada no central.
+NAO_COMPRADO = ("a_comprar", "indo_buscar", "nao_encontrado", "nao_comprar")
+
+
+@router.delete("/atual")
+async def excluir(usuario: dict = Depends(pode)):
+    """Botão "Excluir lista" (13/12/2026): apaga a lista de compra gerada (itens ainda não comprados) e os produtos a
+    separar do central (separações só reservadas, cujo saldo volta a ficar livre). O que já foi separado, enviado ou
+    comprado continua valendo."""
+    db = get_db()
+    g = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])
+    if not g:
+        raise HTTPException(404, "Não há lista gerada para excluir.")
+    agora = datetime.now(timezone.utc)
+    itens = [i async for i in db.itens_compra.find({"ativa": True, "situacao": {"$in": list(NAO_COMPRADO)}})]
+    if itens:
+        await db.itens_compra.update_many({"_id": {"$in": [i["_id"] for i in itens]}}, {"$set": {
+            "ativa": False, "excluido_em": agora, "excluido_por_nome": usuario["nome"]}})
+    reservas = await db.separacoes.update_many({"situacao": "reservada"}, {"$set": {
+        "situacao": "cancelada", "cancelada_em": agora, "cancelada_por": "Excluir lista"}})
+    await db.geracoes_lista.update_many({"ativa": True}, {"$set": {
+        "ativa": False, "excluida_em": agora, "excluida_por_id": usuario["_id"], "excluida_por_nome": usuario["nome"]}})
+    from .compras import _avisar  # quem estiver com o Comprar no mercado aberto vê os itens sumirem na hora
+    for i in itens:
+        await _avisar({**i, "ativa": False})
+    res = {"itens_compra_excluidos": len(itens), "separacoes_canceladas": reservas.modified_count}
+    await registrar("lista_compra_excluida", usuario, "geracao_lista", g["_id"], res)
+    return res
+
+
 @router.get("/geracoes")
 async def geracoes(_: dict = Depends(pode)):
     cur = get_db().geracoes_lista.find({}, {"vencidos_retidos": 0}).sort("data", -1).limit(30)
