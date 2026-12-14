@@ -6,6 +6,7 @@ import Aviso from '../componentes/Aviso'
 import Verificacao from '../componentes/Verificacao'
 import JanelaAncorada from '../componentes/JanelaAncorada'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
+import FotoAmpliada from '../componentes/FotoAmpliada'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import SoltarArquivo from '../componentes/SoltarArquivo'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
@@ -397,13 +398,19 @@ function Passo3({ d, setD, acao, concluir }) {
   )
 }
 
+/** Fotos e vídeos gravados na ocorrência. Tocar numa foto abre ampliada, com zoom (pedido 14/12/2026). */
 function Galeria({ o }) {
+  const [aberta, setAberta] = useState(null)
   if (o.midias_apagadas_em) return <p className="sutil">Fotos e vídeos apagados pelo prazo.</p>
+  const caminho = (m) => `/ocorrencias/${o.id}/midias/${m.id}`
+  const fotos = o.midias.filter((m) => m.tipo === 'foto').map((m) => ({ caminho: caminho(m), nome: m.nome }))
   return (
     <div className="galeria">
       {o.midias.map((m) => (
-        <MidiaProtegida key={m.id} caminho={`/ocorrencias/${o.id}/midias/${m.id}`} tipo={m.tipo} alt={m.nome} />
+        <MidiaProtegida key={m.id} caminho={caminho(m)} tipo={m.tipo} alt={m.nome}
+          aoAmpliar={m.tipo === 'foto' ? () => setAberta(fotos.findIndex((f) => f.caminho === caminho(m))) : undefined} />
       ))}
+      {aberta != null && <FotoAmpliada fotos={fotos} indice={aberta} aoTrocar={setAberta} aoFechar={() => setAberta(null)} />}
     </div>
   )
 }

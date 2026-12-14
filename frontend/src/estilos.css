@@ -548,3 +548,19 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .destinos-fora .qtd-destino { width: 5rem; text-align: center; margin-top: 0; }
 .finalizar-outros .justificar { margin-top: .4rem; }
 .finalizar-outros textarea { width: 100%; max-width: 480px; }
+/* Foto da ocorrência ampliada, com zoom (14/12/2026) */
+.foto-ampliar { position: relative; display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.foto-ampliar:hover { background: none; }
+.foto-ampliar-lupa { position: absolute; right: .4rem; bottom: .4rem; background: rgba(0,0,0,.6); color: #fff; border-radius: 999px; padding: .15rem .4rem; font-size: .85rem; }
+.foto-ampliada { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.94); display: flex; flex-direction: column; }
+.foto-ampliada-barra { display: flex; align-items: center; gap: .4rem; padding: .5rem .75rem; color: #fff; }
+.foto-ampliada-barra button { min-width: 44px; min-height: 44px; background: rgba(255,255,255,.15); color: #fff; border: 0; font-size: 1.2rem; }
+.foto-ampliada-barra button:disabled { opacity: .35; }
+.foto-ampliada-nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; }
+.foto-ampliada-zoom { min-width: 3.2rem; text-align: center; font-variant-numeric: tabular-nums; }
+.foto-ampliada-area { flex: 1; overflow: hidden; display: grid; place-items: center; touch-action: none; user-select: none; }
+.foto-ampliada-area img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; }
+.foto-ampliada-seta { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 64px; font-size: 2rem; background: rgba(255,255,255,.15); color: #fff; border: 0; }
+.foto-ampliada-seta:disabled { opacity: .25; }
+.foto-ampliada-seta.esq { left: .5rem; }
+.foto-ampliada-seta.dir { right: .5rem; }
