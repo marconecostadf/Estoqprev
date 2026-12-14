@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import Aviso from './Aviso'
 import { real } from '../formatos'
@@ -64,10 +64,15 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
   const [motivo, setMotivo] = useState('')
   const [salvando, setSalvando] = useState(false)
   const [editados, setEditados] = useState(null) // rascunho (orçamento já fechado)
+  // 14/12/2026: em montagem, o + / − / Excluir mudam a tela na hora; a gravação vai por trás, uma de cada vez,
+  // sempre com a lista mais recente (vários toques rápidos viram uma gravação só no fim).
+  const [otimista, setOtimista] = useState(null)
+  const fila = useRef(null)
+  const gravando = useRef(false)
   useEffect(() => { api(`/orcamentos/${o.id}/produtos`).then(setProdutos).catch((e) => setErro(e.message)) }, [o.id])
 
   const daConferencia = o.itens.filter((i) => i.origem === 'conferencia')
-  const manuais = editados || o.itens.filter((i) => i.origem !== 'conferencia')
+  const manuais = editados || otimista || o.itens.filter((i) => i.origem !== 'conferencia')
   const retirados = manuais.filter((i) => !pago(i))
   const pagos = manuais.filter(pago)
   const filtrados = useMemo(() => {
@@ -82,12 +87,29 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
   const unidades = [...daConferencia, ...retirados].reduce((t, i) => t + i.quantidade, 0)
   const mudou = !!editados
 
-  async function gravar(lista) {
+  async function enviar() {
+    gravando.current = true
+    let ultimaResposta = null
+    while (fila.current) {
+      const lista = fila.current
+      fila.current = null
+      try {
+        ultimaResposta = await api(`/orcamentos/${o.id}/itens`, { metodo: 'PUT', corpo: { itens: lista.map((i) => ({ produto_codigo: i.produto_codigo, quantidade: i.quantidade, tipo: i.tipo || 'retirado' })) } })
+      } catch (e) {
+        setErro(e.message)
+        fila.current = null // volta para o que está gravado
+      }
+    }
+    gravando.current = false
+    if (ultimaResposta) aoMudar(ultimaResposta)
+    setOtimista(null)
+  }
+  function gravar(lista) {
     setErro('')
     if (rascunho) { setEditados(lista); return }
-    try {
-      aoMudar(await api(`/orcamentos/${o.id}/itens`, { metodo: 'PUT', corpo: { itens: lista.map((i) => ({ produto_codigo: i.produto_codigo, quantidade: i.quantidade, tipo: i.tipo || 'retirado' })) } }))
-    } catch (e) { setErro(e.message) }
+    setOtimista(lista)
+    fila.current = lista
+    if (!gravando.current) enviar()
   }
   function somar(codigo, delta, tipo = 'retirado') {
     const atual = manuais.find((i) => i.produto_codigo === codigo && (i.tipo || 'retirado') === tipo)
@@ -178,10 +200,10 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
           <>
             <p className="sutil">Ao fechar, a dívida vai para a Cobrança.</p>
             {!confirmar ? (
-              <button type="button" disabled={!retirados.length && !daConferencia.length} onClick={() => setConfirmar(true)}>{rotuloFechar}</button>
+              <button type="button" disabled={(!retirados.length && !daConferencia.length) || !!otimista} onClick={() => setConfirmar(true)}>{rotuloFechar}</button>
             ) : (
               <div className="acoes">
-                <button type="button" onClick={fechar}>{rotuloConfirmar}</button>
+                <button type="button" disabled={!!otimista} onClick={fechar}>{rotuloConfirmar}</button>
                 <button type="button" className="secundario" onClick={() => setConfirmar(false)}>Voltar</button>
               </div>
             )}

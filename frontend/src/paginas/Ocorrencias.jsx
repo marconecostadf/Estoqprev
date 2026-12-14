@@ -392,7 +392,7 @@ function Passo3({ d, setD, acao, concluir }) {
         <button type="button" className="secundario pequeno" onClick={() => acao(`/ocorrencias/${d.ocorrencia.id}/voltar`)}>← Trocar pessoa</button>
       </div>
       <DadosPessoa d={d} setD={setD} />
-      <MontarOrcamento orcamento={d.orcamento} aoMudar={(orc) => setD({ ...d, orcamento: orc })} aoFechar={concluir}
+      <MontarOrcamento orcamento={d.orcamento} aoMudar={(orc) => setD((x) => ({ ...x, orcamento: orc }))} aoFechar={concluir}
         rotuloFechar="Concluir ocorrência" rotuloConfirmar="Confirmar: vai para a Cobrança" />
     </div>
   )
