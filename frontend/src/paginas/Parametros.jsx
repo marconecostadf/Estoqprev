@@ -26,7 +26,7 @@ export default function Parametros() {
     try {
       const salvo = await api('/parametros', {
         metodo: 'PUT',
-        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia), semelhanca_minima: Number(form.semelhanca_minima ?? 75), dias_apagar_nao_identificado: Number(form.dias_apagar_nao_identificado ?? 180) },
+        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia), semelhanca_minima: Number(form.semelhanca_minima ?? 75), dias_apagar_nao_identificado: Number(form.dias_apagar_nao_identificado ?? 180), usar_vencidos_central: form.usar_vencidos_central ?? true },
       })
       setForm(salvo)
       setOk('Parâmetros salvos.')
@@ -48,6 +48,10 @@ export default function Parametros() {
             <option value={30}>30 dias</option>
             <option value={40}>40 dias</option>
           </select>
+        </label>
+        <label className="linha">
+          <input type="checkbox" checked={form.usar_vencidos_central ?? true} onChange={(e) => setForm({ ...form, usar_vencidos_central: e.target.checked })} />
+          Usar produtos vencidos do estoque central na lista de compra (aparecem como VENCIDO na separação)
         </label>
         <label>Avisar quando um mercadinho ficar sem importar planilha por mais de (dias)
           <input type="number" min={1} max={60} value={form.dias_alerta_importacao ?? 2} onChange={(e) => setForm({ ...form, dias_alerta_importacao: e.target.value })} />

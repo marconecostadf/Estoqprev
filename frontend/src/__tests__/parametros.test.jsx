@@ -44,7 +44,7 @@ test('alterar e salvar parâmetros envia os valores e confirma', async () => {
   await userEvent.selectOptions(screen.getByLabelText('Prazo de alerta de validade'), '40')
   await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Parâmetros salvos.')
-  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90, semelhanca_minima: 75, dias_apagar_nao_identificado: 180 })
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90, semelhanca_minima: 75, dias_apagar_nao_identificado: 180, usar_vencidos_central: true })
 })
 
 test('percentual inválido mostra o erro do servidor', async () => {
@@ -55,4 +55,15 @@ test('percentual inválido mostra o erro do servidor', async () => {
   await userEvent.type(pct, '150')
   await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('no máximo 100'))
+})
+
+test('opção de usar vencidos do central vem marcada e pode ser desmarcada', async () => {
+  const chamadas = backend()
+  renderizar('/parametros', { logadoComo: ADMIN })
+  const caixa = await screen.findByLabelText(/Usar produtos vencidos do estoque central/)
+  expect(caixa).toBeChecked()
+  await userEvent.click(caixa)
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
+  await screen.findByRole('status')
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo.usar_vencidos_central).toBe(false)
 })
