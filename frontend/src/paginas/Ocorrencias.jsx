@@ -774,7 +774,7 @@ export default function Ocorrencias() {
       <div className="cabecalho">
         <h2>Pesquisa nas câmeras e ocorrências</h2>
       </div>
-      <p className="sutil">Pegue um dia de um mercadinho na agenda, assista às gravações desse dia e registre cada furto visto: fotos, vídeos, quem foi e o orçamento do que levou. O sistema sugere quem é pelo rosto, e você confirma.</p>
+      <p className="sutil">Pegue um dia de um mercadinho na agenda, assista às gravações desse dia e registre cada evento visto: fotos, vídeos, quem foi e o orçamento do que levou. O sistema sugere quem é pelo rosto, e você confirma.</p>
       <AgendaPesquisa aoNovaOcorrencia={() => setParams({ nova: '1' })} />
       <h3>Ocorrências registradas</h3>
       <Aviso erro={erro} />

@@ -495,7 +495,7 @@ test('14/12: "Ver" na lista de ocorrências da pessoa abre a ocorrência e o Vol
     ...arquivosGET,
     'GET /auth/eu': () => [200, U],
     'GET /pessoas': () => [200, { pessoas: [{ ...PES, saldo_pendente: 11 }], mercadinhos: MERCS }],
-    'GET /pessoas/p12': () => [200, { pessoa: PES, orcamentos: [], envios_sindico: [], sindico: { nome: null, telefone: null }, ocorrencias: [{ id: 'oc1', numero: 7, data_hora: OC.data_hora, fotos: 1, videos: 0 }] }],
+    'GET /pessoas/p12': () => [200, { pessoa: PES, orcamentos: [], envios_sindico: [], sindico: { nome: null, telefone: null }, ocorrencias: [{ id: 'oc1', numero: 7, data_hora: OC.data_hora, fotos: 1, videos: 0, valor: 23.5 }] }],
     'GET /pessoas/p12/orcamento': () => [200, null],
     'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
     'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: OC }],
@@ -503,6 +503,7 @@ test('14/12: "Ver" na lista de ocorrências da pessoa abre a ocorrência e o Vol
   renderizar('/pessoas', { logadoComo: U })
   await userEvent.click(await screen.findByTestId('pessoa'))
   const linha = await screen.findByTestId('ocorrencia-pessoa')
+  expect(within(linha).getByTestId('valor-ocorrencia')).toHaveTextContent('R$ 23,50')
   await userEvent.click(within(linha).getByRole('link', { name: 'Ver' }))
   expect(await screen.findByRole('heading', { name: 'Ocorrência #7' })).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: '← Voltar para a pessoa' }))

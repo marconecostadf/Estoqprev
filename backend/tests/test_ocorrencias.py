@@ -124,6 +124,7 @@ async def test_fluxo_completo_pessoa_nova_e_depois_reincidente(client, admin, ba
     await client.put(f"/api/pessoas/{p1}", headers=admin, json={"nome": "Carlos"})
     det = (await client.get(f"/api/pessoas/{p1}", headers=admin)).json()
     assert det["pessoa"]["rotulo"] == "Carlos" and len(det["ocorrencias"]) == 1
+    assert det["ocorrencias"][0]["valor"] == 11.0  # 14/12: valor da ocorrência ao lado da data
     assert (await db.ocorrencias.find_one({"_id": o["id"]}))["pessoa_rotulo"] == "Carlos"
     assert await db.auditoria.find_one({"acao": "ocorrencia_pessoa_confirmada"})
 
