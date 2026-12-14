@@ -542,10 +542,13 @@ async def definir_itens(oid: str, dados: ItensOrcamento, usuario: dict = Depends
         juntos[(i.produto_codigo, i.tipo)] = juntos.get((i.produto_codigo, i.tipo), 0) + i.quantidade
     novos = []
     for (cod, tipo), q in juntos.items():
-        pv, nome = await preco_venda(o["mercadinho_id"], cod)
         antigo = next((i for i in o["itens"] if i["produto_codigo"] == cod and (i.get("tipo") or "retirado") == tipo), None)
-        if pendente and antigo:  # já fechado: o preço do item fica o mesmo de quando foi lançado
+        if antigo and antigo.get("preco_venda") is not None:
+            # 14/12/2026: produto que já está no orçamento não é pesquisado de novo a cada toque no + (deixava o botão
+            # lento); o preço e o nome ficam os de quando ele foi lançado. Só o produto novo é pesquisado.
             pv, nome = antigo.get("preco_venda"), antigo.get("produto_nome")
+        else:
+            pv, nome = await preco_venda(o["mercadinho_id"], cod)
         if not nome:
             raise HTTPException(422, f"Produto {cod} não encontrado.")
         if pv is None:

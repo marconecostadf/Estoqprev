@@ -442,3 +442,37 @@ test('foto gravada na ocorrência abre ampliada, com zoom, troca de foto e fecha
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+test('produtos: o + muda a quantidade na hora, sem esperar o servidor, e grava só a quantidade final', async () => {
+  let orc = { ...ORC, itens: [{ produto_codigo: '1001', produto_nome: 'Coca', quantidade: 1, preco_venda: 6, preco_cobrado: 6.6, origem: 'manual', tipo: 'retirado' }] }
+  const aberta = () => ({ ...BASE, ocorrencia: { ...OC, pessoa_id: 'p13', orcamento_id: 'o1' }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: orc })
+  let soltar = []
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, aberta()],
+    'GET /orcamentos/o1/produtos': () => [200, PROD2],
+    'PUT /orcamentos/o1/itens': (c) => { orc = { ...orc, itens: comNomes(c.itens) }; return [200, orc] },
+    ...arquivosGET,
+  })
+  const rapido = global.fetch
+  global.fetch = vi.fn((url, opts = {}) => (opts.method === 'PUT' ? new Promise((r) => soltar.push(() => r(rapido(url, opts)))) : rapido(url, opts)))
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  const mais = await screen.findByRole('button', { name: 'Mais um Coca' })
+  await userEvent.click(mais)
+  await userEvent.click(mais)
+  await userEvent.click(mais)
+  const item = within(screen.getByTestId('caixa-orcamento')).getByTestId('item-orcamento')
+  expect(item).toHaveTextContent('4') // já mudou, o servidor ainda não respondeu
+  expect(screen.getByRole('button', { name: 'Concluir ocorrência' })).toBeDisabled() // espera gravar
+  const puts = () => global.fetch.mock.calls.filter(([, o]) => o?.method === 'PUT')
+  expect(puts()).toHaveLength(1) // os toques seguintes esperam a primeira gravação
+  soltar.shift()()
+  await screen.findByRole('button', { name: 'Concluir ocorrência' })
+  await vi.waitFor(() => expect(puts()).toHaveLength(2))
+  expect(JSON.parse(puts()[1][1].body).itens).toEqual([{ produto_codigo: '1001', quantidade: 4, tipo: 'retirado' }])
+  soltar.shift()()
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Concluir ocorrência' })).toBeEnabled())
+  expect(within(screen.getByTestId('caixa-orcamento')).getByTestId('item-orcamento')).toHaveTextContent('4')
+  expect(chamadas.filter((c) => c.metodo === 'PUT')).toHaveLength(2)
+})

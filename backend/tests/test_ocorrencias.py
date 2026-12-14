@@ -304,3 +304,26 @@ async def test_trocar_data_e_hora(client, admin, base, db, criar_funcionario):
     assert (await client.put(url, headers=h, json={"data_hora": "2026-11-29T21:00"})).status_code == 403
     await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
     assert (await client.put(url, headers=h, json={"data_hora": "2026-11-29T21:00"})).status_code == 200
+
+
+async def test_mais_no_produto_ja_lancado_nao_pesquisa_de_novo(client, admin, base, db, monkeypatch):
+    """14/12/2026: o + de um produto que já está no orçamento não pesquisa o produto de novo (deixava o botão lento)."""
+    from app.routers import pessoas as rp
+    d = await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"))
+    d = (await client.post(f"/api/ocorrencias/{d['ocorrencia']['id']}/pessoa", headers=admin, json={})).json()
+    orc = d["orcamento"]["id"]
+    pesquisas = []
+    original = rp.preco_venda
+
+    async def contar(mid, cod):
+        pesquisas.append(cod)
+        return await original(mid, cod)
+    monkeypatch.setattr(rp, "preco_venda", contar)
+    r = await client.put(f"/api/orcamentos/{orc}/itens", headers=admin, json={"itens": [{"produto_codigo": "2001", "quantidade": 1}]})
+    assert r.status_code == 200 and pesquisas == ["2001"]
+    for q in (2, 3, 4):
+        r = await client.put(f"/api/orcamentos/{orc}/itens", headers=admin, json={"itens": [{"produto_codigo": "2001", "quantidade": q}]})
+        assert r.status_code == 200
+    assert pesquisas == ["2001"]  # o + não pesquisou de novo
+    o = r.json()
+    assert o["itens"][0]["quantidade"] == 4 and o["itens"][0]["produto_nome"] and o["total"] == 22.0  # 4 x 5,00 + 10%
