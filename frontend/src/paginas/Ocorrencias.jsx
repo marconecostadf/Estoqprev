@@ -233,6 +233,12 @@ function Passo1({ meuDia, aoCriar, aoSair }) {
   )
 }
 
+/** Percentual de semelhança ao lado da foto salva da pessoa (pedido 14/12/2026). Verde a partir do mínimo dos Parâmetros. */
+function Parecida({ valor, minima }) {
+  if (valor == null) return null
+  return <span className={`etiqueta ${valor >= (minima || 75) ? 'verde' : 'cinza'}`} data-testid="parecida">{valor}% parecida</span>
+}
+
 function CartaoSugestao({ s, aoConfirmar, aoRecusar }) {
   return (
     <div className="sugestao" data-testid="sugestao">
@@ -303,6 +309,7 @@ function Passo2({ d, acao }) {
           {d.pessoas_do_mercadinho.map((p) => (
             <div key={p.id} className="comparar-item" data-testid="pessoa-lista">
               {p.tem_foto ? <Midia pessoaId={p.id} /> : <div className="midia-vazia">Sem foto</div>}
+              <Parecida valor={p.semelhancas?.[rostoId]} minima={d.semelhanca_minima} />
               <strong>{p.rotulo}</strong>
               <span className="sutil">{p.saldo_pendente > 0 ? `deve ${real(p.saldo_pendente)}` : 'sem pendência'}</span>
               <button type="button" className="pequeno" onClick={() => escolher(p.id)}>É esta</button>
@@ -385,6 +392,7 @@ function Passo3({ d, setD, acao, concluir }) {
     <div className="cartao">
       <div className="pessoa-escolhida">
         {d.pessoa?.tem_foto ? <Midia pessoaId={d.pessoa.id} className="mini" /> : null}
+        <Parecida valor={d.ocorrencia.semelhanca_confirmada} minima={d.semelhanca_minima} />
         <div>
           <strong>{d.pessoa?.rotulo}</strong>
           <div className="sutil">{d.ocorrencia.mercadinho_nome} · {dataHora(d.ocorrencia.data_hora)}</div>
@@ -609,6 +617,7 @@ function Concluida({ d, setD, novaOcorrencia }) {
       {d.pessoa && (
         <div className="pessoa-escolhida">
           {d.pessoa.tem_foto ? <Midia pessoaId={d.pessoa.id} versao={versaoFoto} className="mini" /> : null}
+          <Parecida valor={o.semelhanca_confirmada} minima={d.semelhanca_minima} />
           <div>
             <Link to={`/pessoas?id=${d.pessoa.id}`}><strong>{d.pessoa.rotulo}</strong></Link>
             <DadosPessoa d={d} setD={setD} />

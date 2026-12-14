@@ -135,10 +135,15 @@ async def test_pessoa_diferente_nao_e_sugerida_e_nao_e_recusa(client, admin, bas
     d = await nova_ocorrencia(client, admin, ("c.jpg", CAMERA, "image/jpeg"))
     assert list(d["sugestoes"].values()) == [[]]  # rosto diferente: nenhuma sugestão
     assert len(d["pessoas_do_mercadinho"]) == 1  # mas dá para escolher na lista, a olho
+    rid = d["ocorrencia"]["rostos"][0]["id"]
+    assert d["pessoas_do_mercadinho"][0]["semelhancas"][rid] < 75  # 14/12: % ao lado da foto salva, mesmo abaixo do mínimo
     # "Não é": some das sugestões e da lista desta ocorrência
     d = await nova_ocorrencia(client, admin, ("b.jpg", outra_foto_da_astronauta(), "image/jpeg"))
     oid = d["ocorrencia"]["id"]
     pid = list(d["sugestoes"].values())[0][0]["id"]
+    rid = d["ocorrencia"]["rostos"][0]["id"]
+    na_lista = next(p for p in d["pessoas_do_mercadinho"] if p["id"] == pid)
+    assert na_lista["semelhancas"][rid] == list(d["sugestoes"].values())[0][0]["semelhanca"]  # mesmo % da sugestão
     d = (await client.post(f"/api/ocorrencias/{oid}/recusar", headers=admin, json={"pessoa_id": pid})).json()
     assert list(d["sugestoes"].values()) == [[]] and all(p["id"] != pid for p in d["pessoas_do_mercadinho"])
 
