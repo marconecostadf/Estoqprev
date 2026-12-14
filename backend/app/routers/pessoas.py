@@ -271,8 +271,18 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None,
     quitados = await pessoas_quitadas()
     filtro["_id"] = {"$in": list(quitados)} if aba == "recebidos" else {"$nin": list(quitados)}
     pessoas = []
-    async for p in db.pessoas.find(filtro).sort("criado_em", -1).limit(200):
+    docs = [p async for p in db.pessoas.find(filtro).sort("criado_em", -1).limit(200)]
+    # 14/12/2026: o card mostra "Enviado ao síndico" com a data do último envio (reenvio conta), se já houve envio
+    enviados: dict = {}
+    async for e in db.envios_sindico.find({"pessoa_id": {"$in": [p["_id"] for p in docs]}},
+                                         {"pessoa_id": 1, "data": 1, "reenvios.data": 1}):
+        datas = [x for x in [e.get("data"), *(r.get("data") for r in e.get("reenvios") or [])] if x]
+        if datas:
+            atual = enviados.get(e["pessoa_id"])
+            enviados[e["pessoa_id"]] = max([*datas, atual]) if atual else max(datas)
+    for p in docs:
         d = _pessoa_saida(p)
+        d["enviado_sindico_em"] = enviados.get(p["_id"])
         d["saldo_pendente"] = await saldo_pendente(p["_id"])
         d["ocorrencias"] = await db.ocorrencias.count_documents({"pessoa_id": p["_id"]})
         d["reincidente"] = d["ocorrencias"] >= 2

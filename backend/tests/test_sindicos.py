@@ -163,3 +163,17 @@ async def test_excluir_registro_do_envio(client, admin, base, criar_funcionario,
     await client.post(f"/api/sindicos/envios/{d['envio']['id']}/baixa", headers=admin, json={"resultado": "nao_reconheceu"})
     assert (await enviar(client, admin, p["id"]))["reenvio"] is False
     assert (await client.delete(f"/api/sindicos/envios/{d['envio']['id']}", headers=admin)).status_code == 200
+
+
+async def test_card_da_pessoa_mostra_enviado_ao_sindico(client, admin, base, db):
+    """14/12/2026: o card em Pessoas e orçamento mostra "Enviado ao síndico" com a data do último envio."""
+    p = await nova_pessoa(client, admin)
+    outra = await nova_pessoa(client, admin)
+    e1 = (await enviar(client, admin, p["id"]))["envio"]
+    ps = {x["id"]: x for x in (await client.get("/api/pessoas", headers=admin)).json()["pessoas"]}
+    assert ps[p["id"]]["enviado_sindico_em"][:19] == e1["data"][:19]
+    assert ps[outra["id"]]["enviado_sindico_em"] is None
+    d2 = await enviar(client, admin, p["id"])  # reenvio: vale a data mais recente
+    ps = {x["id"]: x for x in (await client.get("/api/pessoas", headers=admin)).json()["pessoas"]}
+    ultimo = d2["envio"]["reenvios"][-1]["data"]
+    assert ps[p["id"]]["enviado_sindico_em"][:19] == ultimo[:19]
