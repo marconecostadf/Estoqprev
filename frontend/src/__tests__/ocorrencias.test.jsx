@@ -442,3 +442,49 @@ test('foto gravada na ocorrência abre ampliada, com zoom, troca de foto e fecha
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+test('14/12: "Ver" na lista de ocorrências da pessoa abre a ocorrência e o Voltar volta para a pessoa', async () => {
+  const PES = { id: 'p12', rotulo: 'Pessoa #12', nome: null, mercadinho_nome: 'Meridian', tem_foto: true, criado_em: '2026-12-01T17:20:00Z', criado_por_nome: 'Admin' }
+  simularApi({
+    ...arquivosGET,
+    'GET /auth/eu': () => [200, U],
+    'GET /pessoas': () => [200, { pessoas: [{ ...PES, saldo_pendente: 11 }], mercadinhos: MERCS }],
+    'GET /pessoas/p12': () => [200, { pessoa: PES, orcamentos: [], envios_sindico: [], sindico: { nome: null, telefone: null }, ocorrencias: [{ id: 'oc1', numero: 7, data_hora: OC.data_hora, fotos: 1, videos: 0 }] }],
+    'GET /pessoas/p12/orcamento': () => [200, null],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: OC }],
+  })
+  renderizar('/pessoas', { logadoComo: U })
+  await userEvent.click(await screen.findByTestId('pessoa'))
+  const linha = await screen.findByTestId('ocorrencia-pessoa')
+  await userEvent.click(within(linha).getByRole('link', { name: 'Ver' }))
+  expect(await screen.findByRole('heading', { name: 'Ocorrência #7' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '← Voltar para a pessoa' }))
+  expect(await screen.findByTestId('ocorrencia-pessoa')).toHaveTextContent('#7')
+  expect(screen.getByRole('heading', { name: 'Pessoa #12' })).toBeInTheDocument()
+  // e o Voltar da pessoa volta para a lista de pessoas
+  await userEvent.click(screen.getByRole('button', { name: '← Voltar para a lista' }))
+  expect(await screen.findByTestId('pessoa')).toBeInTheDocument()
+})
+
+test('14/12: abrir uma ocorrência da lista e voltar mantém os filtros da lista', async () => {
+  simularApi({
+    ...arquivosGET,
+    'GET /auth/eu': () => [200, U],
+    'GET /pesquisa/agenda': () => [200, { mes: '2026-12', hoje: '2026-12-04', mercadinhos: MERCS, dias: {}, meu_dia: null, admin: false }],
+    'GET /ocorrencias': () => [200, { ocorrencias: [
+      { id: 'oc1', numero: 7, data_hora: OC.data_hora, situacao: 'aberta', mercadinho_nome: 'Meridian', fotos: 1, videos: 0 },
+      { id: 'oc2', numero: 8, data_hora: OC.data_hora, situacao: 'concluida', mercadinho_nome: 'Meridian', fotos: 1, videos: 0 },
+    ], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: OC }],
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  await screen.findAllByTestId('ocorrencia')
+  await userEvent.click(screen.getByRole('button', { name: 'Em andamento' }))
+  expect(screen.getAllByTestId('ocorrencia')).toHaveLength(1)
+  await userEvent.click(screen.getByTestId('ocorrencia'))
+  await userEvent.click(await screen.findByRole('button', { name: '← Agenda e ocorrências' }))
+  expect(await screen.findByTestId('ocorrencia')).toHaveTextContent('#7')
+  expect(screen.getAllByTestId('ocorrencia')).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'Em andamento' })).toHaveAttribute('aria-pressed', 'true')
+})
