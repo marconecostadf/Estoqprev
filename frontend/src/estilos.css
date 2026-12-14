@@ -264,9 +264,11 @@ a.botao { display: inline-flex; align-items: center; min-height: 44px; padding: 
 a.botao.whatsapp { background: #16a34a; color: #fff; }
 .verde-texto { color: #166534; }
 .vermelho-texto { color: #991b1b; }
+.so-cel { display: none; } /* só no celular (o PC arrasta) */
 @media (max-width: 900px) {
   .orcamento, .pessoa-topo { grid-template-columns: 1fr; }
   .so-pc { display: none; }
+  .so-cel { display: revert; }
   .pendencia-topo { grid-template-columns: 72px 1fr; }
   .mini-foto { width: 72px; }
   .pendencia-valor { grid-column: 1 / -1; text-align: left; }
@@ -375,7 +377,6 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .caixa-marcar { display: flex; gap: .5rem; align-items: center; font-weight: 600; }
 .caixa-marcar input { width: auto; }
 .dados-pessoa { margin: .3rem 0 .6rem; display: grid; gap: .3rem; }
-.escolher-pago select { flex: 1; min-width: 0; }
 
 /* Pesquisa nas câmeras: agenda com os mercadinhos dentro de cada dia (03/12/2026) */
 .pesquisa { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
