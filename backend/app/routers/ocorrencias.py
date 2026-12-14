@@ -120,9 +120,15 @@ async def _detalhe(o: dict) -> dict:
     if o["situacao"] == "aberta" and not o.get("pessoa_id"):
         d["sugestoes"] = await _sugestoes(o)
         recusadas = set(o.get("recusadas", []))
+        # % de semelhança de cada pessoa da lista com cada rosto da ocorrência, para mostrar ao lado da foto salva
+        assinaturas = await assinaturas_do_mercadinho(o["mercadinho_id"]) if o.get("rostos") and rostos.disponivel() else {}
         async for p in db.pessoas.find({"mercadinho_id": o["mercadinho_id"]}).sort("criado_em", -1).limit(60):
             if p["_id"] not in recusadas:
-                d["pessoas_do_mercadinho"].append({**_pessoa_saida(p), "saldo_pendente": await saldo_pendente(p["_id"])})
+                vetores = assinaturas.get(p["_id"])
+                semelhancas = {r["id"]: max((rostos.comparar(v, vetores) for v in r.get("vetores", [])), default=0)
+                               for r in o["rostos"]} if vetores else {}
+                d["pessoas_do_mercadinho"].append({**_pessoa_saida(p), "saldo_pendente": await saldo_pendente(p["_id"]),
+                                                   "semelhancas": semelhancas})
     if o.get("pessoa_id"):
         p = await db.pessoas.find_one({"_id": o["pessoa_id"]})
         d["pessoa"] = _pessoa_saida(p) if p else None
