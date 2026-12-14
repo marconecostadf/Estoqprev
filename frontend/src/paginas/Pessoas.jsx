@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import Aviso from '../componentes/Aviso'
@@ -200,7 +200,7 @@ function Detalhe({ id, voltar }) {
                 <span>#{o.numero} · {dataHora(o.data_hora)}
                   <div className="sutil">{o.midias_apagadas ? 'fotos e vídeos apagados pelo prazo' : `${o.fotos} foto${o.fotos === 1 ? '' : 's'}${o.videos ? ` · ${o.videos} vídeo${o.videos === 1 ? '' : 's'}` : ''}`}</div>
                 </span>
-                {pode('ocorrencias') && <Link to={`/ocorrencias?id=${o.id}`}>Ver</Link>}
+                {pode('ocorrencias') && <Link to={`/ocorrencias?id=${o.id}`} state={{ voltar: true, rotulo: 'Voltar para a pessoa' }}>Ver</Link>}
               </li>
             ))}
           </ul>
@@ -238,9 +238,17 @@ export default function Pessoas() {
   const { pode } = useAuth()
   const [dados, setDados] = useState(null)
   const [filtro, setFiltro] = useState({ mercadinho_id: '', busca: '', aba: 'devendo' })
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const [novo, setNovo] = useState(params.get('nova') === '1')
-  const [aberta, setAberta] = useState(params.get('id'))
+  // 14/12/2026: a pessoa aberta fica no endereço, para o Voltar da ocorrência (e o do celular) voltar nela
+  const aberta = params.get('id')
+  const location = useLocation()
+  const navigate = useNavigate()
+  function setAberta(pid) {
+    if (pid) setParams({ id: pid }, { state: { daLista: true } })
+    else if (location.state?.daLista) navigate(-1)
+    else setParams({}, { replace: true })
+  }
   const [erro, setErro] = useState('')
 
   const carregar = useCallback(() => {

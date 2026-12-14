@@ -14,9 +14,23 @@ const ABAS = [
   { chave: 'saiu', nome: 'Recebidos', dica: 'A dívida foi paga na totalidade e os produtos saíram da base.' },
 ]
 
+function lembrado(chave, padrao) {
+  try {
+    const v = sessionStorage.getItem(`basePerdas.${chave}`)
+    if (!v) return padrao
+    const x = JSON.parse(v)
+    return typeof padrao === 'object' ? { ...padrao, ...x } : x
+  } catch { return padrao }
+}
+function guardar(chave, valor) {
+  try { sessionStorage.setItem(`basePerdas.${chave}`, JSON.stringify(valor)) } catch { /* sem sessão */ }
+}
+
 export default function BasePerdas() {
-  const [f, setF] = useState({ situacao: 'base', mercadinho_id: '', verificacao: '', de: '', ate: '', busca: '' })
-  const [ver, setVer] = useState('ocorrencias')
+  // 14/12/2026: filtros guardados na sessão, para voltar da ocorrência no mesmo ponto
+  const [f, setF] = useState(() => lembrado('filtro', { situacao: 'base', mercadinho_id: '', verificacao: '', de: '', ate: '', busca: '' }))
+  const [ver, setVer] = useState(() => lembrado('ver', 'ocorrencias'))
+  useEffect(() => { guardar('filtro', f); guardar('ver', ver) }, [f, ver])
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
 
@@ -93,7 +107,7 @@ export default function BasePerdas() {
           <tbody>
             {d.linhas.map((l, k) => (
               <tr key={k}>
-                <td><Link to={`/ocorrencias?id=${l.ocorrencia_id}`}>#{l.numero}</Link> <span className="sutil">{dataHora(l.data_hora)}</span></td>
+                <td><Link to={`/ocorrencias?id=${l.ocorrencia_id}`} state={{ voltar: true, rotulo: 'Voltar para a Base de perdas' }}>#{l.numero}</Link> <span className="sutil">{dataHora(l.data_hora)}</span></td>
                 <td>{l.mercadinho_nome}</td>
                 <td>{l.pessoa_rotulo}</td>
                 <td>{l.produto_nome} <Verificacao situacao={l.verificacao} verificado={l.verificado} quantidade={l.quantidade} /></td>
