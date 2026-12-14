@@ -303,6 +303,7 @@ export default function Pessoas() {
               {filtro.aba === 'recebidos'
                 ? <span className="etiqueta verde">Pago{p.recebido_em ? ` em ${dataHora(p.recebido_em)}` : ''}</span>
                 : p.saldo_pendente > 0 ? <span className="etiqueta vermelho">Deve {real(p.saldo_pendente)}</span> : <span className="etiqueta cinza">Sem pendência</span>}
+              {p.enviado_sindico_em && <span className="etiqueta azul" title="Foto enviada ao síndico">Enviado ao síndico em {dataHora(p.enviado_sindico_em)}</span>}
               {p.reincidente && <span className="etiqueta amarelo">Reincidente · {p.ocorrencias} ocorrências</span>}
             </button>
           </li>
