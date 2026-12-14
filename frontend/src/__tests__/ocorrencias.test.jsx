@@ -411,3 +411,34 @@ test('concluída: tocar no produto abre janela para marcar como pago (total ou p
   expect(within(doc).getByText('Já pago').closest('tr')).toHaveTextContent('R$ 11,00')
   expect(doc).toHaveTextContent('Falta pagarR$ 12,10')
 })
+
+test('foto gravada na ocorrência abre ampliada, com zoom, troca de foto e fecha', async () => {
+  const conc = { ...BASE, ocorrencia: { ...OC, situacao: 'concluida', pessoa_id: 'p13', total: 5.5,
+    midias: [{ id: 'm1', tipo: 'foto', nome: 'a.jpg' }, { id: 'v1', tipo: 'video', nome: 'v.mp4' }, { id: 'm2', tipo: 'foto', nome: 'b.jpg' }] },
+    pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: null }
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, conc],
+    'GET /ocorrencias/oc1/midias/m1': () => [200, {}],
+    'GET /ocorrencias/oc1/midias/m2': () => [200, {}],
+    'GET /ocorrencias/oc1/midias/v1': () => [200, {}],
+    ...arquivosGET,
+  })
+  renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: 'Ampliar b.jpg' }))
+  expect(screen.queryByRole('button', { name: 'Ampliar v.mp4' })).toBeNull() // vídeo não amplia
+  const janela = screen.getByRole('dialog', { name: 'Foto ampliada: b.jpg' })
+  expect(within(janela).getByText(/2 de 2/)).toBeInTheDocument()
+  expect(within(janela).getByTestId('zoom')).toHaveTextContent('100%')
+  expect(within(janela).getByRole('button', { name: 'Diminuir zoom' })).toBeDisabled()
+  await userEvent.click(within(janela).getByRole('button', { name: 'Aumentar zoom' }))
+  expect(within(janela).getByTestId('zoom')).toHaveTextContent('150%')
+  expect(await within(janela).findByAltText('b.jpg')).toHaveStyle({ transform: 'scale(1.5) translate(0px, 0px)' })
+  await userEvent.click(within(janela).getByRole('button', { name: 'Tamanho original' }))
+  expect(within(janela).getByTestId('zoom')).toHaveTextContent('100%')
+  await userEvent.click(within(janela).getByRole('button', { name: 'Foto anterior' }))
+  expect(screen.getByRole('dialog', { name: 'Foto ampliada: a.jpg' })).toHaveTextContent('1 de 2')
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
