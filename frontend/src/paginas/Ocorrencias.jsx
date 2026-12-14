@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import AgendaPesquisa from '../componentes/AgendaPesquisa'
 import Aviso from '../componentes/Aviso'
@@ -623,7 +623,7 @@ function Concluida({ d, setD, novaOcorrencia }) {
   )
 }
 
-function Assistente({ id, meuDia, aoTrocarId, aoSair }) {
+function Assistente({ id, meuDia, aoTrocarId, aoSair, rotuloVoltar = 'Agenda e ocorrências' }) {
   const { usuario } = useAuth()
   const uid = usuario?.id
   const [d, setD] = useState(null)
@@ -668,7 +668,7 @@ function Assistente({ id, meuDia, aoTrocarId, aoSair }) {
     <>
       <div className="cabecalho">
         <h2>{o ? `Ocorrência #${o.numero}` : 'Nova ocorrência'}</h2>
-        <button type="button" className="secundario" onClick={aoSair}>← Agenda e ocorrências</button>
+        <button type="button" className="secundario" onClick={aoSair}>← {rotuloVoltar}</button>
       </div>
       {passo <= 3 && <Passos atual={passo} />}
       {passo > 1 && passo <= 3 && (
@@ -710,9 +710,11 @@ function Pagamento({ o }) {
 export default function Ocorrencias() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const { usuario } = useAuth()
   const uid = usuario?.id
   const [dados, setDados] = useState(null)
+  const rolagem = useRef(0) // onde a lista estava quando a ocorrência foi aberta
   const [meuDia, setMeuDia] = useState(undefined)
   const [merc, setMerc] = useState('')
   const [sit, setSit] = useState('')
@@ -736,13 +738,34 @@ export default function Ocorrencias() {
     if (nova && !id) { setMeuDia(undefined); api('/pesquisa/meu-dia').then(setMeuDia).catch((e) => setErro(e.message)) }
   }, [nova, id])
 
+  // 14/12/2026: o Voltar da ocorrência volta para a tela de onde ela foi aberta
+  // (a pessoa, a Base de perdas ou a lista, no mesmo ponto e com os mesmos filtros)
+  const voltar = location.state?.voltar
+  useEffect(() => {
+    if (id || nova || !dados || !rolagem.current) return
+    const y = rolagem.current
+    rolagem.current = 0
+    try { window.scrollTo(0, y) } catch { /* jsdom */ }
+  }, [id, nova, dados])
+  function sair() {
+    rascunho.esquecerOnde(uid)
+    if (voltar) { navigate(-1); return }
+    setDados(null)
+    navigate('/ocorrencias', { replace: true })
+  }
+  function abrir(oid) {
+    try { rolagem.current = window.scrollY || 0 } catch { /* jsdom */ }
+    setParams({ id: oid }, { state: { voltar: true } })
+  }
+
   if (id || nova) {
     if (!dados || (nova && !id && meuDia === undefined)) return <section><Aviso erro={erro} /></section>
     return (
       <section>
         <Assistente id={id} meuDia={meuDia}
           aoTrocarId={(novoId) => setParams(novoId ? { id: novoId } : { nova: '1' }, { replace: !!novoId })}
-          aoSair={() => { rascunho.esquecerOnde(uid); setDados(null); navigate('/ocorrencias') }} />
+          rotuloVoltar={location.state?.rotulo}
+          aoSair={sair} />
       </section>
     )
   }
@@ -774,7 +797,7 @@ export default function Ocorrencias() {
       <ul className="lista">
         {(dados?.ocorrencias || []).filter((o) => !sit || o.situacao === sit).map((o) => (
           <li key={o.id}>
-            <button className="cartao ocorrencia-linha" onClick={() => setParams({ id: o.id })} data-testid="ocorrencia">
+            <button className="cartao ocorrencia-linha" onClick={() => abrir(o.id)} data-testid="ocorrencia">
               <span>
                 <strong>#{o.numero}</strong> · {dataHora(o.data_hora)} · {o.mercadinho_nome}
                 <div className="sutil">{o.pessoa_rotulo || 'Pessoa ainda não escolhida'} · {o.fotos} foto{o.fotos === 1 ? '' : 's'}{o.videos ? ` · ${o.videos} vídeo${o.videos === 1 ? '' : 's'}` : ''}{o.total != null ? ` · ${real(o.total)}` : ''}</div>

@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { ADMIN, renderizar, simularApi } from './apoio'
@@ -183,7 +183,7 @@ test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada
 const PROD2 = [{ produto_codigo: '1001', produto_nome: 'Coca', preco_venda: 6, preco_cobrado: 6.6 }, { ...PRODUTOS[0], preco_cobrado: 5.5 }]
 const comNomes = (itens) => itens.map((i) => ({ ...i, origem: 'manual', produto_nome: PROD2.find((p) => p.produto_codigo === i.produto_codigo).produto_nome, preco_venda: PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda, preco_cobrado: i.tipo === 'pago' ? PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda : PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_cobrado }))
 
-test('passo 3: preço já com o acréscimo; o produto pago no caixa é escolhido na lista e desconta pelo preço normal', async () => {
+test('passo 3: preço já com o acréscimo; o produto pago no caixa é arrastado para a caixa e desconta pelo preço normal', async () => {
   let orc = ORC
   const aberta = () => ({ ...BASE, ocorrencia: { ...OC, pessoa_id: 'p13', orcamento_id: 'o1' }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: orc })
   const chamadas = simularApi({
@@ -199,10 +199,16 @@ test('passo 3: preço já com o acréscimo; o produto pago no caixa é escolhido
   expect(await screen.findByText('R$ 6,60')).toBeInTheDocument() // Coca 6,00 + 10% na lista de produtos
   await userEvent.click(await screen.findByRole('button', { name: 'Adicionar Coca' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Mais um Coca' }))
-  expect(screen.queryByRole('button', { name: /Pagou no caixa/ })).not.toBeInTheDocument() // não há atalho na lista
-  expect(screen.getByRole('button', { name: 'Lançar pago' })).toBeDisabled()
-  await userEvent.selectOptions(screen.getByLabelText('Produto pago no caixa'), '2001')
-  await userEvent.click(screen.getByRole('button', { name: 'Lançar pago' }))
+  const caixaPago = screen.getByTestId('caixa-pago')
+  expect(within(caixaPago).queryByRole('combobox')).not.toBeInTheDocument() // 14/12: sem campo de escolha dentro da caixa
+  expect(within(caixaPago).queryByRole('textbox')).not.toBeInTheDocument()
+  const pipoca = screen.getAllByTestId('produto-orcamento').find((li) => li.textContent.includes('Pipoca Bacon'))
+  const dados = {}
+  const dataTransfer = { setData: (t, v) => { dados[t] = v }, getData: (t) => dados[t], effectAllowed: '' }
+  fireEvent.dragStart(pipoca, { dataTransfer })
+  fireEvent.dragOver(caixaPago, { dataTransfer })
+  fireEvent.drop(caixaPago, { dataTransfer })
+  await waitFor(() => expect(within(screen.getByTestId('caixa-pago')).getByTestId('item-pago')).toBeInTheDocument())
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([
     { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
   expect(within(screen.getByTestId('caixa-pago')).getByTestId('item-pago')).toHaveTextContent('Pipoca Bacon')
@@ -211,6 +217,12 @@ test('passo 3: preço já com o acréscimo; o produto pago no caixa é escolhido
   expect(resumo).toHaveTextContent('Pagou no caixa−R$ 5,00')
   expect(resumo).toHaveTextContent('Total a cobrarR$ 8,20')
   expect(screen.getByTestId('caixa-orcamento').closest('.orcamento')).not.toHaveTextContent(/acréscimo/i)
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
+  // celular (não arrasta): botão "Pagou" no produto da lista
+  await userEvent.click(screen.getByRole('button', { name: 'Pagou no caixa Pipoca Bacon' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([
+    { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
   await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
 })
@@ -475,4 +487,50 @@ test('produtos: o + muda a quantidade na hora, sem esperar o servidor, e grava s
   await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Concluir ocorrência' })).toBeEnabled())
   expect(within(screen.getByTestId('caixa-orcamento')).getByTestId('item-orcamento')).toHaveTextContent('4')
   expect(chamadas.filter((c) => c.metodo === 'PUT')).toHaveLength(2)
+})
+
+test('14/12: "Ver" na lista de ocorrências da pessoa abre a ocorrência e o Voltar volta para a pessoa', async () => {
+  const PES = { id: 'p12', rotulo: 'Pessoa #12', nome: null, mercadinho_nome: 'Meridian', tem_foto: true, criado_em: '2026-12-01T17:20:00Z', criado_por_nome: 'Admin' }
+  simularApi({
+    ...arquivosGET,
+    'GET /auth/eu': () => [200, U],
+    'GET /pessoas': () => [200, { pessoas: [{ ...PES, saldo_pendente: 11 }], mercadinhos: MERCS }],
+    'GET /pessoas/p12': () => [200, { pessoa: PES, orcamentos: [], envios_sindico: [], sindico: { nome: null, telefone: null }, ocorrencias: [{ id: 'oc1', numero: 7, data_hora: OC.data_hora, fotos: 1, videos: 0 }] }],
+    'GET /pessoas/p12/orcamento': () => [200, null],
+    'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: OC }],
+  })
+  renderizar('/pessoas', { logadoComo: U })
+  await userEvent.click(await screen.findByTestId('pessoa'))
+  const linha = await screen.findByTestId('ocorrencia-pessoa')
+  await userEvent.click(within(linha).getByRole('link', { name: 'Ver' }))
+  expect(await screen.findByRole('heading', { name: 'Ocorrência #7' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '← Voltar para a pessoa' }))
+  expect(await screen.findByTestId('ocorrencia-pessoa')).toHaveTextContent('#7')
+  expect(screen.getByRole('heading', { name: 'Pessoa #12' })).toBeInTheDocument()
+  // e o Voltar da pessoa volta para a lista de pessoas
+  await userEvent.click(screen.getByRole('button', { name: '← Voltar para a lista' }))
+  expect(await screen.findByTestId('pessoa')).toBeInTheDocument()
+})
+
+test('14/12: abrir uma ocorrência da lista e voltar mantém os filtros da lista', async () => {
+  simularApi({
+    ...arquivosGET,
+    'GET /auth/eu': () => [200, U],
+    'GET /pesquisa/agenda': () => [200, { mes: '2026-12', hoje: '2026-12-04', mercadinhos: MERCS, dias: {}, meu_dia: null, admin: false }],
+    'GET /ocorrencias': () => [200, { ocorrencias: [
+      { id: 'oc1', numero: 7, data_hora: OC.data_hora, situacao: 'aberta', mercadinho_nome: 'Meridian', fotos: 1, videos: 0 },
+      { id: 'oc2', numero: 8, data_hora: OC.data_hora, situacao: 'concluida', mercadinho_nome: 'Meridian', fotos: 1, videos: 0 },
+    ], mercadinhos: MERCS, reconhecimento: true }],
+    'GET /ocorrencias/oc1': () => [200, { ...BASE, ocorrencia: OC }],
+  })
+  renderizar('/ocorrencias', { logadoComo: U })
+  await screen.findAllByTestId('ocorrencia')
+  await userEvent.click(screen.getByRole('button', { name: 'Em andamento' }))
+  expect(screen.getAllByTestId('ocorrencia')).toHaveLength(1)
+  await userEvent.click(screen.getByTestId('ocorrencia'))
+  await userEvent.click(await screen.findByRole('button', { name: '← Agenda e ocorrências' }))
+  expect(await screen.findByTestId('ocorrencia')).toHaveTextContent('#7')
+  expect(screen.getAllByTestId('ocorrencia')).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'Em andamento' })).toHaveAttribute('aria-pressed', 'true')
 })
