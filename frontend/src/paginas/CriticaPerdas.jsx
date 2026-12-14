@@ -3,7 +3,7 @@ import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { dataHora, real } from '../formatos'
 
-const MOTIVOS = { quebra: 'Quebra', furto: 'Furto', furto_pendente: 'Furto/pendente', recuperado: 'Recuperado', perda: 'Perda', sobra: 'Sobra', troca: 'Troca' }
+const MOTIVOS = { quebra: 'Quebra', furto: 'Evento', furto_pendente: 'Evento/pendente', recuperado: 'Recuperado', perda: 'Perda', sobra: 'Sobra', troca: 'Troca' }
 const sinal = (n) => (n > 0 ? `+${n}` : String(n))
 
 export default function CriticaPerdas() {

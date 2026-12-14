@@ -11,7 +11,7 @@ import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { dataHora, real } from '../formatos'
 import CampoBusca from '../componentes/CampoBusca'
 
-const SITUACAO = { aberto: 'Em montagem', pendente: 'Furto/pendente', pago: 'Recuperado', cancelado: 'Cancelado' }
+const SITUACAO = { aberto: 'Em montagem', pendente: 'Evento/pendente', pago: 'Recuperado', cancelado: 'Cancelado' }
 
 function Comparar({ mercadinhoId, foto, previa, aoEscolher }) {
   const [res, setRes] = useState(null)
@@ -197,7 +197,7 @@ function Detalhe({ id, voltar }) {
           <ul className="lista">
             {d.ocorrencias.map((o) => (
               <li key={o.id} className="item sep" data-testid="ocorrencia-pessoa">
-                <span>#{o.numero} · {dataHora(o.data_hora)}
+                <span>#{o.numero} · {dataHora(o.data_hora)}{o.valor != null && <> · <strong data-testid="valor-ocorrencia">{real(o.valor)}</strong></>}
                   <div className="sutil">{o.midias_apagadas ? 'fotos e vídeos apagados pelo prazo' : `${o.fotos} foto${o.fotos === 1 ? '' : 's'}${o.videos ? ` · ${o.videos} vídeo${o.videos === 1 ? '' : 's'}` : ''}`}</div>
                 </span>
                 {pode('ocorrencias') && <Link to={`/ocorrencias?id=${o.id}`} state={{ voltar: true, rotulo: 'Voltar para a pessoa' }}>Ver</Link>}

@@ -43,7 +43,7 @@ pode = exige("pessoas")
 pode_ver = exige_alguma("pessoas", "cobranca", "ocorrencias")
 pode_orcar = exige_alguma("pessoas", "ocorrencias")
 
-SITUACOES = {"aberto": "Em montagem", "pendente": "Furto/pendente", "pago": "Recuperado", "cancelado": "Cancelado"}
+SITUACOES = {"aberto": "Em montagem", "pendente": "Evento/pendente", "pago": "Recuperado", "cancelado": "Cancelado"}
 
 
 def brl(v: float) -> str:
@@ -344,7 +344,9 @@ async def detalhe(pid: str, _: dict = Depends(pode_ver)):
     orcs = [saida(o) async for o in db.orcamentos.find({"pessoa_id": pid}).sort("criado_em", -1)]
     envios = [saida(e) async for e in db.envios_sindico.find({"pessoa_id": pid}).sort("data", -1)]
     m = await db.mercadinhos.find_one({"_id": p["mercadinho_id"]}) or {}
+    total_orc = {o["id"]: o.get("total") for o in orcs}
     ocorrencias = [{"id": o["_id"], "numero": o.get("numero"), "data_hora": o.get("data_hora"), "situacao": o.get("situacao"),
+                    "valor": total_orc.get(o.get("orcamento_id"), o.get("total")),
                     "fotos": sum(1 for x in o.get("midias", []) if x["tipo"] == "foto"),
                     "videos": sum(1 for x in o.get("midias", []) if x["tipo"] == "video"),
                     "midias_apagadas": bool(o.get("midias_apagadas_em"))}

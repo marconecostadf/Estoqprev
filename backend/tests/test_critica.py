@@ -22,7 +22,7 @@ async def test_conferencia_fisica_saiu_e_as_antigas_seguem_na_critica(client, ad
     crit = (await client.get("/api/critica", headers=admin)).json()
     assert {l["motivo"]: l["quantidade"] for l in crit["linhas"]} == {"furto": -2, "furto_pendente": -2, "recuperado": -1, "sobra": 1}
     assert crit["resumo"]["unidades_perdidas"] == 4 and crit["totais"]["sobra"]["unidades"] == 1
-    assert [l["motivo_nome"] for l in crit["linhas"] if l["motivo"] == "furto_pendente"] == ["Furto/pendente"]
+    assert [l["motivo_nome"] for l in crit["linhas"] if l["motivo"] == "furto_pendente"] == ["Evento/pendente"]
     so_central = (await client.get("/api/critica?local=central", headers=admin)).json()
     assert [l["produto_codigo"] for l in so_central["linhas"]] == ["2002"]
 

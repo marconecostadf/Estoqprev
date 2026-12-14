@@ -19,7 +19,7 @@ from ..util import saida
 router = APIRouter(prefix="/critica", tags=["crítica de perdas"])
 pode = exige("critica_perdas")
 # 05/12/2026: a Conferência física saiu do app; as conferências já feitas continuam aparecendo aqui.
-MOTIVOS = {"quebra": "Quebra", "furto": "Furto", "perda": "Perda", "sobra": "Sobra", "furto_pendente": "Furto/pendente",
+MOTIVOS = {"quebra": "Quebra", "furto": "Evento", "perda": "Perda", "sobra": "Sobra", "furto_pendente": "Evento/pendente",
            "recuperado": "Recuperado"}
 
 
