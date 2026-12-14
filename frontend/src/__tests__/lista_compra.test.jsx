@@ -5,7 +5,7 @@ import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'lista_compra'] }
 const RESULTADO = {
   geracao: { id: 'g1', data: '2026-11-29T23:00:00Z', funcionario_nome: 'Admin Teste',
-    resumo: { itens_para_comprar: 1, unidades_para_comprar: 4, unidades_do_central: 10, vencidos_retidos: 0 } },
+    resumo: { itens_para_comprar: 1, unidades_para_comprar: 4, unidades_do_central: 10, vencidos_produtos: 0 } },
   itens_compra: [{ id: 'i1', produto_codigo: '1001', produto_nome: 'TESTE Coca', codigo_barras: '789001', preco_compra: 9, preco_venda: 15.99,
     quantidade: 4, destinos: [{ mercadinho_id: 'A', mercadinho_nome: 'Mercadinho A', quantidade: 4 }] }],
   separacoes: [
@@ -147,4 +147,16 @@ test('Excluir lista fica bloqueado quando a compra ou a separação já andou', 
   renderizar('/lista-compra', { logadoComo: U })
   expect(await screen.findByRole('button', { name: 'Excluir lista' })).toBeDisabled()
   expect(screen.getByTestId('excluir-bloqueado')).toHaveTextContent('1 item(ns) já andaram no Comprar no mercado e 2 produto(s) já foram separados')
+})
+
+test('vencido do central entra na lista com aviso de VENCIDO', async () => {
+  const r = { ...RESULTADO,
+    geracao: { ...RESULTADO.geracao, resumo: { ...RESULTADO.geracao.resumo, vencidos_produtos: 1, vencidos_unidades: 2 } },
+    separacoes: [RESULTADO.separacoes[0], { ...RESULTADO.separacoes[1], itens: [{ ...RESULTADO.separacoes[1].itens[0],
+      validade: '2026-11-27', situacao_validade: 'vencido', dias_para_vencer: -2 }] }] }
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /lista-compra/atual': () => [200, r] })
+  renderizar('/lista-compra', { logadoComo: U })
+  expect(await screen.findByTestId('vencidos-lista')).toHaveTextContent('1 produto(s) vencido(s) do central entraram na lista (2 un)')
+  await userEvent.click(screen.getByRole('tab', { name: /Separa/ }))
+  expect(await screen.findByTestId('vencido-sep')).toHaveTextContent('PRODUTO VENCIDO')
 })

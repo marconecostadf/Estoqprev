@@ -47,7 +47,7 @@ test('envio com erro mostra o motivo; aba em trânsito mostra o saldo pelo custo
   simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /separacao': (_, c) => [200, { mercadinhos: c.includes('separada') ? [sep] : [{ ...P, itens: [ENVIADA] }], contagem: CONT }],
-    'POST /separacao/enviar': () => [200, { feitos: [], erros: [{ id: 's1', erro: 'TESTE Coca: o lote do central está vencido e não pode ser enviado.' }] }],
+    'POST /separacao/enviar': () => [200, { feitos: [], erros: [{ id: 's1', erro: 'TESTE Coca: saldo insuficiente no lote do central.' }] }],
     'GET /separacao/transito': () => [200, { total: { unidades: 8, valor: 64, do_central: 8, de_compras: 0 }, mercadinhos: [{ ...P, itens: [ENVIADA] }] }],
   })
   renderizar('/separacao', { logadoComo: U })
@@ -55,7 +55,7 @@ test('envio com erro mostra o motivo; aba em trânsito mostra o saldo pelo custo
   expect(await screen.findByText(/Separado por Caio Teste/)).toBeInTheDocument()
   await userEvent.click(screen.getByLabelText('Marcar TESTE Coca para Mercadinho P'))
   await userEvent.click(screen.getByRole('button', { name: 'Enviar (sai do central)' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('vencido e não pode ser enviado')
+  expect(await screen.findByRole('alert')).toHaveTextContent('saldo insuficiente')
   await userEvent.click(screen.getByRole('tab', { name: /Em trânsito/ }))
   const t = await screen.findByTestId('transito')
   expect(t).toHaveTextContent('8un em trânsito')
@@ -136,4 +136,18 @@ test('pausa no central aparece como envio obrigatório com Levar e Trazer', asyn
   renderizar('/separacao', { logadoComo: U })
   expect(await screen.findByTestId('pausa-sep')).toHaveTextContent(
     'Pausa no central: envio obrigatório · Levar 10 un · Trazer 6 un de volta para o central (troca)')
+})
+
+test('produto vencido do central aparece com aviso de VENCIDO na separação', async () => {
+  const V = { ...A, itens: [{ ...A.itens[0], validade: '2026-12-10', situacao_validade: 'vencido', dias_para_vencer: -3 }] }
+  simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /separacao': () => [200, { mercadinhos: [P, V], contagem: CONT }],
+  })
+  renderizar('/separacao', { logadoComo: U })
+  const avisos = await screen.findAllByTestId('vencido-sep')
+  expect(avisos).toHaveLength(1)
+  expect(avisos[0]).toHaveTextContent('PRODUTO VENCIDO')
+  const grupos = screen.getAllByTestId('grupo-separacao')
+  expect(grupos[1]).toHaveTextContent('Validade: 10/12/2026 (venceu há 3 dias) Vencido')
 })

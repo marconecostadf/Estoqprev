@@ -14,7 +14,8 @@ export default function Validade({ s }) {
   return (
     <span className={`validade-sep ${s.situacao_validade}`}>
       Validade: <strong>{s.validade ? dataBR(s.validade) : 'sem validade'}</strong>
-      {dias != null && dias >= 0 && ` (${dias} dia${dias === 1 ? '' : 's'})`}{' '}
+      {dias != null && dias >= 0 && ` (${dias} dia${dias === 1 ? '' : 's'})`}
+      {dias != null && dias < 0 && ` (venceu há ${-dias} dia${dias === -1 ? '' : 's'})`}{' '}
       <span className={`etiqueta ${classe}`}>{rotulo}</span>
     </span>
   )

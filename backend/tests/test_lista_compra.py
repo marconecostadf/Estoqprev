@@ -160,13 +160,16 @@ async def test_lote_vencendo_e_enviado_com_validade_em_destaque(client, admin, c
     assert item["quantidade"] == 5 and item["situacao_validade"] == "alerta" and item["dias_para_vencer"] == 5
 
 
-async def test_lote_vencido_nao_e_enviado(client, admin, cenario):
+async def test_lote_vencido_entra_na_lista_marcado_como_vencido(client, admin, cenario):
+    """13/12/2026: vencido do central compõe a lista (sai pela separação) e é marcado como vencido."""
     estoque, central = cenario
     await central(5, validade=dia(-1))
     await estoque("P", minimo=5, local=0)
     res = await gerar(client, admin)
-    assert res["separacoes"] == [] and compra_de(res, "P") == 5
-    assert res["geracao"]["resumo"]["vencidos_retidos"] == 1
+    item = res["separacoes"][0]["itens"][0]
+    assert item["quantidade"] == 5 and item["situacao_validade"] == "vencido" and item["dias_para_vencer"] == -1
+    assert compra_de(res, "P") == 0
+    assert res["geracao"]["resumo"]["vencidos_produtos"] == 1 and res["geracao"]["resumo"]["vencidos_unidades"] == 5
 
 
 async def test_ignora_inativos_e_quem_esta_acima_do_minimo(client, admin, cenario, db):
@@ -329,3 +332,15 @@ async def test_excluir_lista_barrado_se_a_separacao_ja_andou(client, admin, cena
 async def test_excluir_lista_exige_permissao(client, cenario):
     r = await client.delete("/api/lista-compra/atual")
     assert r.status_code == 401
+
+
+async def test_parametro_desligado_vencido_fica_retido(client, admin, cenario):
+    """13/12/2026: com "Usar produtos vencidos do estoque central" desmarcado, o vencido não entra."""
+    estoque, central = cenario
+    r = await client.put("/api/parametros", headers=admin, json={"usar_vencidos_central": False})
+    assert r.status_code == 200 and r.json()["usar_vencidos_central"] is False
+    await central(5, validade=dia(-1))
+    await estoque("P", minimo=5, local=0)
+    res = await gerar(client, admin)
+    assert res["separacoes"] == [] and compra_de(res, "P") == 5
+    assert res["geracao"]["resumo"]["vencidos_retidos"] == 1 and res["geracao"]["resumo"]["vencidos_produtos"] == 0

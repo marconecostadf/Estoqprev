@@ -20,6 +20,7 @@ PARAMETROS_PADRAO = {
     "endereco_cameras": "",
     "semelhanca_minima": 75,
     "dias_apagar_nao_identificado": 180,
+    "usar_vencidos_central": True,  # 13/12/2026: vencido do central entra na lista de compra (marcado na separação)
 }
 
 

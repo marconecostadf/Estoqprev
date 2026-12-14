@@ -122,15 +122,16 @@ async def test_compra_entra_em_transito_e_e_recebida(client, admin, cenario, db)
     assert r.status_code == 422  # já recebido: não desfaz a compra
 
 
-async def test_lote_vencido_nao_e_enviado(client, admin, cenario, db):  # noqa: F811
+async def test_lote_vencido_e_enviado_com_aviso(client, admin, cenario, db):  # noqa: F811
+    """13/12/2026: o vencido do central pode ir para o mercadinho; a separação mostra que está vencido."""
     seps = await preparar(client, admin, cenario)
     pid = seps["P"]["id"]
     await client.post("/api/separacao/separar", headers=admin, json={"ids": [pid]})
     await db.lotes_central.update_one({"_id": "lote-1001"}, {"$set": {"validade": dia(-1)}})
     r = await client.post("/api/separacao/enviar", headers=admin, json={"ids": [pid]})
-    assert "vencido" in r.json()["erros"][0]["erro"]
-    assert (await db.separacoes.find_one({"_id": pid}))["situacao"] == "separada"
-    assert (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 10
+    assert r.json()["erros"] == []
+    assert (await db.separacoes.find_one({"_id": pid}))["situacao"] == "enviada"
+    assert (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 2
 
 
 async def test_envio_sem_saldo_volta_para_separada(client, admin, cenario, db):  # noqa: F811
@@ -175,7 +176,7 @@ async def test_itens_trazem_a_categoria_do_cadastro(client, admin, cenario, db):
 
 
 async def test_separa_primeiro_o_lote_que_vence_antes_e_completa_com_o_proximo(client, admin, cenario, db):  # noqa: F811
-    """07/12/2026: um lote por validade; a lista reserva pelo que vence primeiro e pula o vencido."""
+    """07/12/2026: um lote por validade; a lista reserva pelo que vence primeiro (13/12: vencido entra primeiro)."""
     estoque, central = cenario
     await central(3, validade=dia(40), custo=8.0)  # lote-1001
     await db.lotes_central.insert_many([
@@ -186,13 +187,13 @@ async def test_separa_primeiro_o_lote_que_vence_antes_e_completa_com_o_proximo(c
     await estoque("P", minimo=6, local=0)
     await gerar(client, admin)
     itens = (await client.get("/api/separacao?situacao=reservada", headers=admin)).json()["mercadinhos"][0]["itens"]
-    assert sorted((i["lote_id"], i["quantidade"]) for i in itens) == [("lote-1001", 2), ("lote-b", 4)]
-    assert {i["lote_id"]: i["lote_numero"] for i in itens} == {"lote-1001": 1, "lote-b": 2}
+    assert sorted((i["lote_id"], i["quantidade"]) for i in itens) == [("lote-v", 6)]
+    assert itens[0]["lote_numero"] == 3 and itens[0]["situacao_validade"] == "vencido"
     r = await client.post("/api/separacao/separar", headers=admin, json={"ids": [i["id"] for i in itens]})
     r = await client.post("/api/separacao/enviar", headers=admin, json={"ids": [i["id"] for i in itens]})
     assert r.json()["erros"] == []
     saldos = {l["_id"]: l["quantidade"] async for l in db.lotes_central.find({})}
-    assert saldos == {"lote-1001": 1, "lote-b": 0, "lote-v": 9}
+    assert saldos == {"lote-1001": 3, "lote-b": 4, "lote-v": 3}
 
 
 # ---- 13/12/2026: ajuste para menos no central durante a separação ----------------------------------
@@ -239,3 +240,14 @@ async def test_ajuste_cria_item_de_compra_quando_nao_havia(client, admin, cenari
     item = await db.itens_compra.find_one({"ativa": True, "produto_codigo": "1001"})
     assert item["quantidade"] == 1 and item["situacao"] == "a_comprar" and item["is_test"] is True
     assert item["destinos"][0]["mercadinho_id"] == "P" and item["destinos"][0]["quantidade"] == 1
+
+
+async def test_parametro_desligado_bloqueia_envio_de_vencido(client, admin, cenario, db):  # noqa: F811
+    seps = await preparar(client, admin, cenario)
+    pid = seps["P"]["id"]
+    await client.post("/api/separacao/separar", headers=admin, json={"ids": [pid]})
+    await client.put("/api/parametros", headers=admin, json={"usar_vencidos_central": False})
+    await db.lotes_central.update_one({"_id": "lote-1001"}, {"$set": {"validade": dia(-1)}})
+    r = await client.post("/api/separacao/enviar", headers=admin, json={"ids": [pid]})
+    assert "vencido" in r.json()["erros"][0]["erro"]
+    assert (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 10

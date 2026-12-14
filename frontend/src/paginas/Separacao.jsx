@@ -137,6 +137,11 @@ export default function Separacao() {
                   <strong>{s.quantidade} un</strong>
                 </div>
                 <Validade s={s} />
+                {s.situacao_validade === 'vencido' && (
+                  <div className="aviso erro" data-testid="vencido-sep">
+                    <strong>PRODUTO VENCIDO</strong> · sai do estoque central vencido
+                  </div>
+                )}
                 {s.lote_numero && <span className="sutil" data-testid="lote-sep">Lote {s.lote_numero}</span>}
                 {s.origem === 'compra' && <span className="etiqueta cinza">Compra no mercado</span>}
                 {s.origem === 'pausa' && (

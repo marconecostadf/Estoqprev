@@ -132,8 +132,9 @@ async def _enviar(sep_id: str, usuario: dict) -> dict:
     if s.get("origem") == "pausa":
         return await _enviar_pausa(s, usuario)
     lote = await get_db().lotes_central.find_one({"_id": s["lote_id"]}) or {}
-    prazo = (await ler_parametros())["prazo_alerta_validade_dias"]
-    if situacao_validade(lote.get("validade"), prazo)[0] == "vencido":
+    # lote vencido só é enviado com o parâmetro "Usar produtos vencidos do estoque central" (13/12/2026)
+    params = await ler_parametros()
+    if not params["usar_vencidos_central"] and situacao_validade(lote.get("validade"), params["prazo_alerta_validade_dias"])[0] == "vencido":
         raise HTTPException(422, f"{s.get('produto_nome')}: o lote do central está vencido e não pode ser enviado.")
     agora = datetime.now(timezone.utc)
     novo = await _trocar(s, "separada", {"$set": {"situacao": "enviada", "enviado_em": agora, "validade": lote.get("validade"),

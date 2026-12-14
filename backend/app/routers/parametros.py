@@ -22,6 +22,7 @@ class ParametrosEdicao(BaseModel):
     endereco_cameras: str | None = None
     semelhanca_minima: int | None = None
     dias_apagar_nao_identificado: int | None = None
+    usar_vencidos_central: bool | None = None
 
 
 async def ler_parametros() -> dict:
@@ -32,7 +33,8 @@ async def ler_parametros() -> dict:
             "dias_apagar_midia": doc.get("dias_apagar_midia", PARAMETROS_PADRAO["dias_apagar_midia"]),
             "endereco_cameras": doc.get("endereco_cameras", PARAMETROS_PADRAO["endereco_cameras"]),
             "semelhanca_minima": doc.get("semelhanca_minima", PARAMETROS_PADRAO["semelhanca_minima"]),
-            "dias_apagar_nao_identificado": doc.get("dias_apagar_nao_identificado", PARAMETROS_PADRAO["dias_apagar_nao_identificado"])}
+            "dias_apagar_nao_identificado": doc.get("dias_apagar_nao_identificado", PARAMETROS_PADRAO["dias_apagar_nao_identificado"]),
+            "usar_vencidos_central": doc.get("usar_vencidos_central", PARAMETROS_PADRAO["usar_vencidos_central"])}
 
 
 @router.get("")

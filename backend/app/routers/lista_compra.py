@@ -4,7 +4,9 @@ Regras (especificação + respostas do Marcone, 29/11/2026, "pode seguir" nas re
 - necessidade = "Quantidade" do picklist (desejada − atual; desde 04/12/2026 alimentado pelo planograma) − enviado ao mercadinho depois do picklist
   (com quebras das ocorrências vale o maior entre o pedido e as quebras, sem passar da desejada, 13/12/2026)
   − separações ainda não enviadas para ele (para não reservar em dobro); arredondada para cima, só > 0;
-- disponível no central = saldo do lote do produto − reservas ativas; lote vencido não é enviado;
+- disponível no central = saldo do lote do produto − reservas ativas; lote vencido entra quando o parâmetro
+  "Usar produtos vencidos do estoque central" está marcado (padrão, 13/12/2026), saindo primeiro e marcado como
+  vencido na separação; desmarcado, o vencido fica retido;
 - o central atende primeiro o prioritário, depois os demais pela maior necessidade;
 - o que o central atende vira separação reservada (validade em destaque); o resto vai para a compra;
 - gerar de novo substitui a lista anterior e cancela as separações ainda só reservadas;
@@ -202,7 +204,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     seps_pausa = await separacoes_das_pausas(db, necessidades, mercadinhos, geracao_id, usuario, agora)
 
     # 3. Disponível no central, por lote (um lote por validade, 07/12/2026), descontando reservas ativas.
-    #    Sai primeiro o lote que vence antes; lote vencido não sai (fica retido).
+    #    Sai primeiro o lote que vence antes; o vencido sai se o parâmetro deixar (13/12/2026), avisado na separação.
     reservado: dict[str, int] = {}
     async for s in db.separacoes.find({"situacao": {"$in": list(RESERVA_ATIVA)}}):
         reservado[s["lote_id"]] = reservado.get(s["lote_id"], 0) + s["quantidade"]
@@ -210,6 +212,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     async for l in db.lotes_central.find({"produto_codigo": {"$in": list(necessidades)}, "quantidade": {"$gt": 0}}):
         lotes.setdefault(l["produto_codigo"], []).append(l)
 
+    usar_vencidos = params["usar_vencidos_central"]
     separacoes, itens, vencidos_retidos = [], [], []
     for codigo, lista in necessidades.items():
         # prioritário primeiro; depois maior necessidade; empate pelo nome
@@ -217,13 +220,13 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         disponiveis = []  # [lote, situação, dias, quanto ainda dá para reservar] na ordem de saída
         for lote in sorted(lotes.get(codigo, []), key=ordem_fefo):
             sit, dias = situacao_validade(lote.get("validade"), params["prazo_alerta_validade_dias"])
-            if sit == "vencido":
+            if sit == "vencido" and not usar_vencidos:
                 vencidos_retidos.append({"produto_codigo": codigo, "validade": lote.get("validade"),
                                          "quantidade": lote["quantidade"]})
-            else:
-                livre = max(0, lote["quantidade"] - reservado.get(lote["_id"], 0))
-                if livre:
-                    disponiveis.append([lote, sit, dias, livre])
+                continue
+            livre = max(0, lote["quantidade"] - reservado.get(lote["_id"], 0))
+            if livre:
+                disponiveis.append([lote, sit, dias, livre])
         destinos_compra = []
         for n in lista:
             e, m = n["estoque"], n["mercadinho"]
@@ -295,6 +298,8 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         "pausas_enviadas": len(seps_pausa), "unidades_pausa": sum(s["quantidade"] for s in seps_pausa),
         "unidades_troca": sum(s["troca"] for s in seps_pausa),
         "separacoes_anteriores_canceladas": canceladas.modified_count, "vencidos_retidos": len(vencidos_retidos),
+        "vencidos_produtos": len({s["produto_codigo"] for s in separacoes if s.get("situacao_validade") == "vencido"}),
+        "vencidos_unidades": sum(s["quantidade"] for s in separacoes if s.get("situacao_validade") == "vencido"),
     }
     geracao = marca_teste({
         "_id": geracao_id, "ativa": True, "data": agora, "funcionario_id": usuario["_id"],

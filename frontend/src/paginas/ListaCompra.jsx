@@ -133,7 +133,12 @@ export default function ListaCompra() {
         <>
           <p className="sutil">Gerada em {dataHora(g.data)} por {g.funcionario_nome}{g.modo_nome ? ` · ${g.modo_nome}` : ''}.</p>
           {g.resumo.vencidos_retidos > 0 && (
-            <p className="aviso erro">{g.resumo.vencidos_retidos} produto(s) do central estão vencidos e não foram enviados. Confira na tela Estoque central.</p>
+            <p className="aviso erro">{g.resumo.vencidos_retidos} produto(s) do central estão vencidos e não foram enviados (parâmetro desligado). Confira na tela Estoque central.</p>
+          )}
+          {g.resumo.vencidos_produtos > 0 && (
+            <p className="aviso erro" data-testid="vencidos-lista">
+              {g.resumo.vencidos_produtos} produto(s) vencido(s) do central entraram na lista ({g.resumo.vencidos_unidades} un). Na Separação e envio estão marcados como VENCIDO.
+            </p>
           )}
           <div className="abas" role="tablist">
             <button role="tab" aria-selected={aba === 'comprar'} className={aba === 'comprar' ? 'aba ativa' : 'aba'} onClick={() => setAba('comprar')}>
@@ -178,6 +183,7 @@ export default function ListaCompra() {
                       <li key={s.id} className={`sep ${s.situacao_validade || ''}`}>
                         <div className="item"><span><strong>{s.produto_nome}</strong> <span className="sutil">· {s.produto_codigo}</span></span><strong>{s.quantidade} un</strong></div>
                         <Validade s={s} />
+                        {s.situacao_validade === 'vencido' && <div className="aviso erro" data-testid="vencido-sep"><strong>PRODUTO VENCIDO</strong> · sai do estoque central vencido</div>}
                       </li>
                     ))}
                   </ul>
