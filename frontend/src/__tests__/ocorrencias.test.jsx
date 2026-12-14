@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { ADMIN, renderizar, simularApi } from './apoio'
@@ -183,7 +183,7 @@ test('ocorrência concluída de pessoa sem nome: envia a foto ao síndico ligada
 const PROD2 = [{ produto_codigo: '1001', produto_nome: 'Coca', preco_venda: 6, preco_cobrado: 6.6 }, { ...PRODUTOS[0], preco_cobrado: 5.5 }]
 const comNomes = (itens) => itens.map((i) => ({ ...i, origem: 'manual', produto_nome: PROD2.find((p) => p.produto_codigo === i.produto_codigo).produto_nome, preco_venda: PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda, preco_cobrado: i.tipo === 'pago' ? PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_venda : PROD2.find((p) => p.produto_codigo === i.produto_codigo).preco_cobrado }))
 
-test('passo 3: preço já com o acréscimo; o produto pago no caixa é escolhido na lista e desconta pelo preço normal', async () => {
+test('passo 3: preço já com o acréscimo; o produto pago no caixa é arrastado para a caixa e desconta pelo preço normal', async () => {
   let orc = ORC
   const aberta = () => ({ ...BASE, ocorrencia: { ...OC, pessoa_id: 'p13', orcamento_id: 'o1' }, pessoa: { id: 'p13', rotulo: 'Pessoa #13', tem_foto: true }, orcamento: orc })
   const chamadas = simularApi({
@@ -199,10 +199,16 @@ test('passo 3: preço já com o acréscimo; o produto pago no caixa é escolhido
   expect(await screen.findByText('R$ 6,60')).toBeInTheDocument() // Coca 6,00 + 10% na lista de produtos
   await userEvent.click(await screen.findByRole('button', { name: 'Adicionar Coca' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Mais um Coca' }))
-  expect(screen.queryByRole('button', { name: /Pagou no caixa/ })).not.toBeInTheDocument() // não há atalho na lista
-  expect(screen.getByRole('button', { name: 'Lançar pago' })).toBeDisabled()
-  await userEvent.selectOptions(screen.getByLabelText('Produto pago no caixa'), '2001')
-  await userEvent.click(screen.getByRole('button', { name: 'Lançar pago' }))
+  const caixaPago = screen.getByTestId('caixa-pago')
+  expect(within(caixaPago).queryByRole('combobox')).not.toBeInTheDocument() // 14/12: sem campo de escolha dentro da caixa
+  expect(within(caixaPago).queryByRole('textbox')).not.toBeInTheDocument()
+  const pipoca = screen.getAllByTestId('produto-orcamento').find((li) => li.textContent.includes('Pipoca Bacon'))
+  const dados = {}
+  const dataTransfer = { setData: (t, v) => { dados[t] = v }, getData: (t) => dados[t], effectAllowed: '' }
+  fireEvent.dragStart(pipoca, { dataTransfer })
+  fireEvent.dragOver(caixaPago, { dataTransfer })
+  fireEvent.drop(caixaPago, { dataTransfer })
+  await waitFor(() => expect(within(screen.getByTestId('caixa-pago')).getByTestId('item-pago')).toBeInTheDocument())
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([
     { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
   expect(within(screen.getByTestId('caixa-pago')).getByTestId('item-pago')).toHaveTextContent('Pipoca Bacon')
@@ -211,6 +217,12 @@ test('passo 3: preço já com o acréscimo; o produto pago no caixa é escolhido
   expect(resumo).toHaveTextContent('Pagou no caixa−R$ 5,00')
   expect(resumo).toHaveTextContent('Total a cobrarR$ 8,20')
   expect(screen.getByTestId('caixa-orcamento').closest('.orcamento')).not.toHaveTextContent(/acréscimo/i)
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
+  // celular (não arrasta): botão "Pagou" no produto da lista
+  await userEvent.click(screen.getByRole('button', { name: 'Pagou no caixa Pipoca Bacon' }))
+  expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([
+    { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
   await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
 })
