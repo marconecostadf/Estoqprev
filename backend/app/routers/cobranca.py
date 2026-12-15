@@ -36,6 +36,12 @@ class NovoLink(BaseModel):
 
 class PixLote(BaseModel):
     orcamento_ids: list[str] = Field(min_length=1, max_length=200)
+    # 15/12/2026: a mesma pessoa com várias cobranças marcadas recebe um Pix só com o total (padrão) ou um por cobrança
+    agrupar: bool = True
+
+
+class BaixaPix(BaseModel):
+    orcamento_ids: list[str] = Field(min_length=1, max_length=200)
 
 
 class PagamentoItem(BaseModel):
@@ -90,6 +96,53 @@ def mensagem_pessoa(o: dict, link: str | None, p: dict | None = None, pix_codigo
     return texto
 
 
+def _data_curta(d) -> str:
+    if not d:
+        return ""
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.astimezone(ZoneInfo(settings.fuso)).strftime("%d/%m/%Y")
+
+
+async def _evento(o: dict) -> tuple:
+    oc = await get_db().ocorrencias.find_one({"_id": o["ocorrencia_id"]}, {"data_hora": 1, "numero": 1}) if o.get("ocorrencia_id") else None
+    return (oc or {}).get("data_hora") or o.get("fechado_em") or o.get("criado_em"), (oc or {}).get("numero")
+
+
+async def _membros_pix(o: dict) -> list[dict]:
+    """Orçamentos cobrados no mesmo Pix (grupo da pessoa) ou só este."""
+    gid = (o.get("pix") or {}).get("grupo_id")
+    if not gid:
+        return [o]
+    return [m async for m in get_db().orcamentos.find({"pix.grupo_id": gid}).sort("fechado_em", 1)]
+
+
+def _pix_vale(membros: list[dict]) -> bool:
+    """O Pix só vale se nada foi pago depois dele: o saldo de cada cobrança é o mesmo de quando foi gerado."""
+    for m in membros:
+        px = m.get("pix") or {}
+        parte = px.get("valor_parte", px.get("valor"))
+        if m["situacao"] != "pendente" or parte is None or abs(parte - m.get("saldo", 0)) >= 0.005:
+            return False
+    total = (membros[0].get("pix") or {}).get("valor") or 0
+    return abs(sum((m["pix"].get("valor_parte", m["pix"]["valor"])) for m in membros) - total) < 0.005  # saiu alguém do grupo
+
+
+async def mensagem_grupo(membros: list[dict], p: dict, codigo: str, total: float) -> str:
+    """Várias cobranças da mesma pessoa num Pix só: lista por data do evento, sem valor unitário."""
+    resp = p.get("responsavel_nome")
+    nome = membros[0].get("pessoa_nome")
+    ola = f"Olá, {resp}!" if resp else (f"Olá, {nome}!" if nome else "Olá!")
+    quem = (f" por {nome}" if nome else " por pessoa sob sua responsabilidade") if resp else ""
+    texto = f"{ola} Nos mercadinhos houve retiradas de produtos{quem} e o pagamento não foi concluído:\n"
+    for m in membros:
+        quando, _ = await _evento(m)
+        texto += f"Em {_data_curta(quando)} ({m['mercadinho_nome']}):\n"
+        texto += "\n".join(f"• {i['quantidade']}x {i['produto_nome']}" for i in m["itens"] if i.get("tipo") != "pago") + "\n"
+    texto += f"Total: {brl(total)}. Para regularizar, pague pelo Pix copia e cola abaixo:\n{codigo}"
+    return texto
+
+
 async def _montar(o: dict) -> dict:
     db = get_db()
     p = await db.pessoas.find_one({"_id": o["pessoa_id"]}) or {}
@@ -97,16 +150,21 @@ async def _montar(o: dict) -> dict:
     pags = [saida(x) async for x in db.pagamentos.find({"orcamento_id": o["_id"]}).sort("data", -1)]
     ativo = next((c for c in links if c["situacao"] == "ativa"), None)
     px = o.get("pix")
-    pix_valido = bool(px) and abs(px["valor"] - o["saldo"]) < 0.005  # pagou uma parte depois: o Pix antigo não vale
-    texto = mensagem_pessoa(o, ativo["url"] if ativo else None, p, px["codigo"] if pix_valido else None)
+    membros = await _membros_pix(o) if px else [o]
+    pix_valido = bool(px) and _pix_vale(membros)  # pagou uma parte depois: o Pix antigo não vale
+    if pix_valido and px.get("grupo_id") and not ativo:
+        texto = await mensagem_grupo(membros, p, px["codigo"], px["valor"])
+    else:
+        texto = mensagem_pessoa(o, ativo["url"] if ativo else None, p, px["codigo"] if pix_valido and not px.get("grupo_id") else None)
     fone = p.get("responsavel_telefone") or p.get("telefone")
-    oc = await db.ocorrencias.find_one({"_id": o["ocorrencia_id"]}, {"data_hora": 1, "numero": 1}) if o.get("ocorrencia_id") else None
+    evento_em, numero = await _evento(o)
+    if px and px.get("grupo_id"):
+        px = {**px, "orcamento_ids": [m["_id"] for m in membros]}
     return {**saida(dict(o)), "pessoa_telefone": fone, "responsavel_nome": p.get("responsavel_nome"),
             "responsavel_parentesco": p.get("responsavel_parentesco"), "pessoa_apartamento": p.get("apartamento"),
             "tem_foto": bool(p.get("foto_id")), "links": links, "pagamentos": pags, "link_ativo": ativo,
             "pix": {**px, "desatualizado": not pix_valido} if px else None,
-            "evento_em": (oc or {}).get("data_hora") or o.get("fechado_em") or o.get("criado_em"),
-            "ocorrencia_numero": (oc or {}).get("numero"), "baixa_manual": bool(o.get("baixa_manual")),
+            "evento_em": evento_em, "ocorrencia_numero": numero, "baixa_manual": bool(o.get("baixa_manual")),
             "whatsapp_texto": texto, "whatsapp_url": whatsapp_url(fone, texto)}
 
 
@@ -168,7 +226,7 @@ async def gerar_pix_lote(dados: PixLote, usuario: dict = Depends(pode)):
         raise HTTPException(422, "Preencha a chave Pix, o nome e a cidade de quem recebe em Parâmetros.")
     db = get_db()
     agora = datetime.now(timezone.utc)
-    gerados, erros, atualizados = 0, [], []
+    gerados, erros, validos = 0, [], []
     for oid in dict.fromkeys(dados.orcamento_ids):
         o = await db.orcamentos.find_one({"_id": oid})
         nome = (o or {}).get("pessoa_nome") or "Pessoa não identificada"
@@ -178,18 +236,70 @@ async def gerar_pix_lote(dados: PixLote, usuario: dict = Depends(pode)):
         if o["situacao"] != "pendente" or o.get("saldo", 0) < 0.01:
             erros.append({"orcamento_id": oid, "pessoa_nome": nome, "erro": "Não está mais pendente."})
             continue
-        ident = pix.txid("EP" + oid)
-        codigo = pix.copia_e_cola(par["pix_chave"], par["pix_nome"], par["pix_cidade"], o["saldo"], ident)
-        info = {"codigo": codigo, "valor": round(o["saldo"], 2), "identificador": ident, "gerado_em": agora,
-                "gerado_por_id": usuario["_id"], "gerado_por_nome": usuario["nome"]}
-        await db.orcamentos.update_one({"_id": oid}, {"$set": {"pix": info, "baixa_manual": True}})
+        validos.append(o)
+    grupos: dict[str, list[dict]] = {}
+    for o in validos:  # agrupar: a mesma pessoa vira um Pix só com o total
+        grupos.setdefault(o["pessoa_id"] if dados.agrupar and o.get("pessoa_id") else o["_id"], []).append(o)
+    ids_feitos = []
+    # quem estava num Pix de grupo e ficou de fora volta na resposta (o Pix antigo deixa de valer para ele)
+    antigos = {o["pix"]["grupo_id"] for o in validos if (o.get("pix") or {}).get("grupo_id")}
+    for membros in grupos.values():
+        base = {"gerado_em": agora, "gerado_por_id": usuario["_id"], "gerado_por_nome": usuario["nome"]}
+        if len(membros) == 1:
+            o = membros[0]
+            ident = pix.txid("EP" + o["_id"])
+            codigo = pix.copia_e_cola(par["pix_chave"], par["pix_nome"], par["pix_cidade"], o["saldo"], ident)
+            await db.orcamentos.update_one({"_id": o["_id"]}, {"$set": {"baixa_manual": True, "pix": {
+                **base, "codigo": codigo, "valor": round(o["saldo"], 2), "valor_parte": round(o["saldo"], 2), "identificador": ident}}})
+        else:
+            gid = uuid.uuid4().hex
+            ident = pix.txid("EPG" + gid)
+            total = round(sum(o["saldo"] for o in membros), 2)
+            codigo = pix.copia_e_cola(par["pix_chave"], par["pix_nome"], par["pix_cidade"], total, ident)
+            for o in membros:
+                await db.orcamentos.update_one({"_id": o["_id"]}, {"$set": {"baixa_manual": True, "pix": {
+                    **base, "codigo": codigo, "valor": total, "valor_parte": round(o["saldo"], 2), "identificador": ident,
+                    "grupo_id": gid}}})
         gerados += 1
-        atualizados.append(await _montar(await _orcamento(oid)))
+        ids_feitos += [o["_id"] for o in membros]
+    afetados = [m["_id"] async for m in db.orcamentos.find({"pix.grupo_id": {"$in": list(antigos)}, "situacao": "pendente"})] if antigos else []
+    atualizados = [await _montar(await _orcamento(oid)) for oid in ids_feitos]
+    fora = [await _montar(await _orcamento(oid)) for oid in afetados if oid not in ids_feitos]
     await registrar("pix_cobranca_lote", usuario, "orcamento", None,
-                    {"marcados": len(dados.orcamento_ids), "gerados": gerados, "erros": len(erros)})
-    return {"gerados": gerados, "erros": erros, "pendencias": atualizados, "gerado_em": agora,
+                    {"marcados": len(dados.orcamento_ids), "pix_gerados": gerados, "cobrancas": len(ids_feitos),
+                     "agrupar": dados.agrupar, "erros": len(erros)})
+    return {"gerados": gerados, "erros": erros, "pendencias": atualizados, "afetadas": fora, "gerado_em": agora,
             "gerado_por_nome": usuario["nome"],
             "recebedor": {"nome": par["pix_nome"], "cidade": par["pix_cidade"], "chave": pix.normalizar_chave(par["pix_chave"])}}
+
+
+@router.post("/cobranca/baixa-pix")
+async def baixa_pix(dados: BaixaPix, usuario: dict = Depends(pode)):
+    """Baixa manual do Pix copia e cola (15/12/2026): quita o saldo de cada cobrança do Pix, como pagamento em Pix.
+
+    Num Pix de grupo (várias cobranças da mesma pessoa), dar baixa de uma dá baixa de todas as do mesmo Pix."""
+    db = get_db()
+    feitos, erros, vistos = [], [], set()
+    for oid in dict.fromkeys(dados.orcamento_ids):
+        if oid in vistos:
+            continue
+        o = await db.orcamentos.find_one({"_id": oid})
+        nome = (o or {}).get("pessoa_nome") or "Pessoa não identificada"
+        if not o or o["situacao"] != "pendente" or not o.get("pix"):
+            erros.append({"orcamento_id": oid, "pessoa_nome": nome, "erro": "Não há Pix pendente para dar baixa."})
+            continue
+        membros = await _membros_pix(o)
+        vistos.update(m["_id"] for m in membros)
+        if not _pix_vale(membros):
+            erros.append({"orcamento_id": oid, "pessoa_nome": nome, "erro": "O saldo mudou depois do Pix. Gere um Pix novo ou registre o pagamento à mão."})
+            continue
+        for m in membros:
+            await aplicar_pagamento(m, m["saldo"], "manual", f"pix-{uuid.uuid4()}",
+                                    {"forma": "pix", "observacao": f"Pix copia e cola {m['pix']['identificador']}",
+                                     "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"]})
+            await registrar("baixa_pix", usuario, "orcamento", m["_id"], {"valor": m["saldo"], "identificador": m["pix"]["identificador"]})
+            feitos.append(m["_id"])
+    return {"baixados": len(feitos), "erros": erros, "pendencias": [await _montar(await _orcamento(i)) for i in feitos]}
 
 
 async def aplicar_pagamento(o: dict, valor_pago: float, origem: str, ref: str, extra: dict) -> bool:

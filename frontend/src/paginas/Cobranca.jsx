@@ -21,7 +21,33 @@ function porPessoa(a, b) {
   return na.localeCompare(nb, 'pt-BR', { sensitivity: 'base' }) || String(a.fechado_em).localeCompare(String(b.fechado_em))
 }
 
-function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar }) {
+const dataCurta = (d) => (d ? new Date(d).toLocaleDateString('pt-BR') : '')
+
+// Pix copia e cola gerado = cobrado; fica aguardando a baixa manual (15/12/2026).
+function PixBloco({ px, titulo, aoDarBaixa, extra }) {
+  const [msg, setMsg] = useState('')
+  async function copiar() {
+    try { await navigator.clipboard.writeText(px.codigo); setMsg('Pix copia e cola copiado.') } catch { setMsg('Não deu para copiar. Selecione o código e copie.') }
+  }
+  return (
+    <div className={`pix-cobranca ${px.desatualizado ? 'desatualizado' : ''}`} data-testid="pix">
+      <div><strong>{titulo} {real(px.valor)}</strong> · <span className="etiqueta-baixa">Cobrado em {dataCurta(px.gerado_em)} · aguardando baixa</span></div>
+      {px.desatualizado
+        ? <div className="sutil">O saldo mudou depois deste Pix. Gere um Pix novo antes de enviar.</div>
+        : <code className="pix-codigo">{px.codigo}</code>}
+      {!px.desatualizado && (
+        <div className="acoes">
+          {extra}
+          <button type="button" className="secundario" onClick={copiar}>Copiar Pix</button>
+          <button type="button" onClick={aoDarBaixa}>Dar baixa do Pix ({real(px.valor)})</button>
+        </div>
+      )}
+      {msg && <span className="sutil">{msg}</span>}
+    </div>
+  )
+}
+
+function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPix }) {
   const [valorLink, setValorLink] = useState('')
   const [pag, setPag] = useState(null)
   const [erro, setErro] = useState('')
@@ -35,19 +61,17 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar }) {
   async function gerarPix() {
     setErro(''); setOk('')
     try {
-      const r = await api('/cobranca/pix-lote', { metodo: 'POST', corpo: { orcamento_ids: [o.id] } })
+      const r = await api('/cobranca/pix-lote', { metodo: 'POST', corpo: { orcamento_ids: [o.id], agrupar: false } })
       if (r.erros.length) setErro(r.erros[0].erro)
-      else { aoMudar(r.pendencias[0]); setOk('Pix copia e cola gerado. Envie pelo WhatsApp.') }
+      else { aoMudar([...r.pendencias, ...(r.afetadas || [])]); setOk('Pix copia e cola gerado. Envie pelo WhatsApp.'); aoGerarPix?.(r) }
     } catch (e) { setErro(e.message) }
-  }
-  async function copiarPix() {
-    try { await navigator.clipboard.writeText(o.pix.codigo); setOk('Pix copia e cola copiado.') } catch { setErro('Não deu para copiar. Selecione o código e copie.') }
   }
   async function darBaixaPix() {
     setErro(''); setOk('')
     try {
-      aoMudar(await api(`/cobranca/orcamentos/${o.id}/pagamentos`, { metodo: 'POST', corpo: { valor: o.pix.valor, forma: 'pix', observacao: `Pix copia e cola ${o.pix.identificador}` } }))
-      setOk('Baixa do Pix registrada.')
+      const r = await api('/cobranca/baixa-pix', { metodo: 'POST', corpo: { orcamento_ids: [o.id] } })
+      if (r.erros.length) setErro(r.erros[0].erro)
+      else aoMudar(r.pendencias.map((x) => ({ ...x, situacao: 'pago' })))
     } catch (e) { setErro(e.message) }
   }
   async function registrar(e) {
@@ -85,24 +109,18 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar }) {
       {o.link_ativo && (
         <div className="link-ativo">Link ativo: <a href={o.link_ativo.url} target="_blank" rel="noreferrer">{real(o.link_ativo.valor)}</a> · vence {dataHora(o.link_ativo.vence_em)}</div>
       )}
-      {o.pix && (
-        <div className={`pix-cobranca ${o.pix.desatualizado ? 'desatualizado' : ''}`} data-testid="pix">
-          <div><strong>Pix copia e cola {real(o.pix.valor)}</strong> · gerado {dataHora(o.pix.gerado_em)} · <span className="etiqueta-baixa">Aguardando baixa manual</span></div>
-          {o.pix.desatualizado
-            ? <div className="sutil">O saldo mudou depois deste Pix. Gere um Pix novo antes de enviar.</div>
-            : <code className="pix-codigo">{o.pix.codigo}</code>}
-          {!o.pix.desatualizado && (
-            <div className="acoes">
-              <button type="button" className="secundario" onClick={copiarPix}>Copiar Pix</button>
-              <button type="button" onClick={darBaixaPix}>Dar baixa do Pix ({real(o.pix.valor)})</button>
-            </div>
-          )}
+      {o.pix && o.pix.grupo_id && !o.pix.desatualizado && (
+        <div className="pix-cobranca" data-testid="pix-no-grupo">
+          <span><span className="etiqueta-baixa">Cobrado em {dataCurta(o.pix.gerado_em)} · aguardando baixa</span> junto no Pix de {real(o.pix.valor)}{noGrupo ? ' (acima)' : ''}</span>
         </div>
+      )}
+      {o.pix && !(o.pix.grupo_id && !o.pix.desatualizado) && (
+        <PixBloco px={o.pix} titulo="Pix copia e cola" aoDarBaixa={darBaixaPix} />
       )}
       <Aviso erro={erro} ok={ok} />
       <div className="acoes">
         <a className="botao whatsapp" href={o.whatsapp_url} target="_blank" rel="noreferrer">Enviar no WhatsApp</a>
-        <button type="button" onClick={gerarPix}>{o.pix && !o.pix.desatualizado ? 'Gerar Pix de novo' : 'Gerar Pix copia e cola'}</button>
+        <button type="button" onClick={gerarPix}>{o.pix && !o.pix.desatualizado ? 'Gerar Pix só desta' : 'Gerar Pix copia e cola'}</button>
         <input aria-label="Valor do link" className="valor-link" inputMode="decimal" placeholder={`valor (${real(o.saldo)})`} value={valorLink} onChange={(e) => setValorLink(e.target.value)} />
         <button onClick={gerar}>{o.link_ativo ? 'Gerar novo link' : 'Gerar link de pagamento'}</button>
         {!pag && <button className="secundario" onClick={() => setPag({ valor: '', forma: 'dinheiro', observacao: '' })}>Registrar pagamento</button>}
@@ -131,6 +149,58 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar }) {
   )
 }
 
+// Várias cobranças da mesma pessoa (15/12/2026): um grupo com o total, para cobrar tudo num Pix só ou cada uma.
+function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, children }) {
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const o = itens[0]
+  const total = itens.reduce((t, x) => t + x.saldo, 0)
+  const todas = itens.every((x) => marcadas.has(x.id))
+  const comPix = itens.find((x) => x.pix?.grupo_id && !x.pix.desatualizado)
+  const nome = o.pessoa_nome || 'Pessoa não identificada'
+  async function cobrarTudo() {
+    setErro(''); setOk('')
+    try {
+      const r = await api('/cobranca/pix-lote', { metodo: 'POST', corpo: { orcamento_ids: itens.map((x) => x.id), agrupar: true } })
+      if (r.erros.length) setErro(r.erros.map((e) => e.erro).join(' '))
+      aoMudar([...r.pendencias, ...(r.afetadas || [])], r)
+      if (r.pendencias.length) { setOk('Pix com o total gerado. Envie pelo WhatsApp.'); aoGerarPix?.(r) }
+    } catch (e) { setErro(e.message) }
+  }
+  async function baixaTudo() {
+    setErro(''); setOk('')
+    try {
+      const r = await api('/cobranca/baixa-pix', { metodo: 'POST', corpo: { orcamento_ids: [comPix.id] } })
+      if (r.erros.length) setErro(r.erros[0].erro)
+      else aoMudar(r.pendencias.map((x) => ({ ...x, situacao: 'pago' })))
+    } catch (e) { setErro(e.message) }
+  }
+  return (
+    <li className="cartao grupo-pessoa" data-testid="grupo-pessoa">
+      <div className="grupo-topo">
+        <label className="marcar-lote">
+          <input type="checkbox" checked={todas} onChange={() => aoMarcarGrupo(!todas)} aria-label={`Marcar todas de ${nome}`} />
+        </label>
+        <div className="pendencia-info">
+          <strong>{nome}</strong>
+          <span className="sutil">{itens.length} cobranças{o.pessoa_apartamento ? ` · apto ${o.pessoa_apartamento}` : ''}{o.pessoa_telefone ? ` · ${o.pessoa_telefone}` : ' · sem telefone'}</span>
+        </div>
+        <div className="pendencia-valor"><span className="sutil">total</span><strong>{real(total)}</strong></div>
+      </div>
+      {comPix
+        ? <PixBloco px={comPix.pix} titulo={`Pix de ${comPix.pix.orcamento_ids?.length || itens.length} cobranças`} aoDarBaixa={baixaTudo}
+            extra={o.pessoa_telefone ? <a className="botao whatsapp" href={comPix.whatsapp_url} target="_blank" rel="noreferrer">Enviar no WhatsApp</a> : null} />
+        : null}
+      <Aviso erro={erro} ok={ok} />
+      <div className="acoes">
+        <button type="button" onClick={cobrarTudo}>{comPix ? 'Gerar Pix do total de novo' : 'Cobrar tudo junto'} ({real(total)})</button>
+        <span className="sutil">ou cobre cada uma abaixo</span>
+      </div>
+      <ul className="lista">{children}</ul>
+    </li>
+  )
+}
+
 export default function Cobranca() {
   const [params] = useSearchParams()
   const destaque = params.get('o')
@@ -143,6 +213,7 @@ export default function Cobranca() {
   const [marcadas, setMarcadas] = useState(() => new Set())
   const [lote, setLote] = useState(null)
   const [gerando, setGerando] = useState(false)
+  const [agrupar, setAgrupar] = useState(true)
 
   const carregar = useCallback(() => {
     const q = new URLSearchParams()
@@ -169,6 +240,17 @@ export default function Cobranca() {
   function marcarVisiveis() {
     setMarcadas((m) => { const n = new Set(m); lista.forEach((o) => (todasVisiveis ? n.delete(o.id) : n.add(o.id))); return n })
   }
+  // agrupa por pessoa mantendo a ordem da lista
+  const grupos = []
+  const porChave = new Map()
+  for (const o of lista) {
+    const k = o.pessoa_id || o.id
+    if (!porChave.has(k)) { porChave.set(k, []); grupos.push(porChave.get(k)) }
+    porChave.get(k).push(o)
+  }
+  function marcarGrupo(itens, sim) {
+    setMarcadas((m) => { const n = new Set(m); itens.forEach((o) => (sim ? n.add(o.id) : n.delete(o.id))); return n })
+  }
   function trocar(novos) {
     setDados((d) => {
       const por = new Map(novos.map((x) => [x.id, x]))
@@ -181,8 +263,8 @@ export default function Cobranca() {
   async function gerarLote() {
     setErro(''); setLote(null); setGerando(true)
     try {
-      const r = await api('/cobranca/pix-lote', { metodo: 'POST', corpo: { orcamento_ids: selecionadas.map((o) => o.id) } })
-      trocar(r.pendencias)
+      const r = await api('/cobranca/pix-lote', { metodo: 'POST', corpo: { orcamento_ids: selecionadas.map((o) => o.id), agrupar } })
+      trocar([...r.pendencias, ...(r.afetadas || [])])
       setLote(r)
       if (r.pendencias.length) baixarPdf(r)
       const comErro = new Set(r.erros.map((e) => e.orcamento_id))
@@ -228,6 +310,11 @@ export default function Cobranca() {
           <div><label htmlFor="cb-busca">Buscar pessoa</label>
             <input id="cb-busca" type="search" placeholder="Nome, apto ou telefone" value={busca} onChange={(e) => setBusca(e.target.value)} /></div>
           <label className="linha"><input type="checkbox" checked={soBaixa} onChange={(e) => setSoBaixa(e.target.checked)} /> Só as que aguardam baixa manual</label>
+          <div><label htmlFor="cb-agrupar">Pessoa com várias cobranças marcadas</label>
+            <select id="cb-agrupar" value={agrupar ? 'sim' : 'nao'} onChange={(e) => setAgrupar(e.target.value === 'sim')}>
+              <option value="sim">Um Pix só com o total</option>
+              <option value="nao">Um Pix para cada cobrança</option>
+            </select></div>
           <div className="acoes">
             <button type="button" className="secundario" onClick={marcarVisiveis} disabled={lista.length === 0}>
               {todasVisiveis ? 'Desmarcar todas' : `Marcar todas${termo ? ' da busca' : ''} (${lista.length})`}
@@ -237,7 +324,7 @@ export default function Cobranca() {
               {gerando ? 'Gerando...' : `Gerar cobrança das marcadas (${selecionadas.length} · ${real(totalMarcado)})`}
             </button>
           </div>
-          <span className="sutil">Cada pessoa marcada recebe um Pix copia e cola do saldo em aberto e fica marcada para baixa manual (o Pix não avisa quando foi pago).</span>
+          <span className="sutil">Cada cobrança marcada recebe um Pix copia e cola do saldo em aberto e fica como cobrada, aguardando a baixa manual (o Pix não avisa quando foi pago).</span>
         </div>
       )}
       {lote && (
@@ -245,8 +332,8 @@ export default function Cobranca() {
           <strong>{lote.gerados === 1 ? '1 Pix gerado' : `${lote.gerados} Pix gerados`}, aguardando baixa manual.</strong>
           {lote.pendencias.length > 0 && <span className="sutil"> Envie pelo WhatsApp:</span>}
           <ul className="mini">
-            {lote.pendencias.map((o) => (
-              <li key={o.id}>{o.pessoa_nome || 'Pessoa não identificada'} · {real(o.saldo)} · {o.pessoa_telefone
+            {lote.pendencias.filter((o, k, t) => !o.pix?.grupo_id || t.findIndex((x) => x.pix?.grupo_id === o.pix.grupo_id) === k).map((o) => (
+              <li key={o.id}>{o.pessoa_nome || 'Pessoa não identificada'} · {real(o.pix?.valor ?? o.saldo)}{o.pix?.grupo_id ? ` (${o.pix.orcamento_ids.length} cobranças)` : ''} · {o.pessoa_telefone
                 ? <a href={o.whatsapp_url} target="_blank" rel="noreferrer">Enviar no WhatsApp</a>
                 : <span className="sutil">sem telefone</span>}</li>
             ))}
@@ -265,10 +352,19 @@ export default function Cobranca() {
       {dados && dados.pendencias.length === 0 && <p className="cartao">Nenhuma pendência.</p>}
       {dados && dados.pendencias.length > 0 && lista.length === 0 && <p className="cartao">Nenhuma pessoa encontrada na busca.</p>}
       <ul className="lista">
-        {lista.map((o) => (
-          <Pendencia key={o.id} o={o} destaque={o.id === destaque} marcada={marcadas.has(o.id)} aoMarcar={() => marcar(o.id)}
-            aoMudar={(novo) => setDados((d) => ({ ...d, pendencias: novo.situacao === 'pendente' ? d.pendencias.map((x) => (x.id === novo.id ? novo : x)) : d.pendencias.filter((x) => x.id !== novo.id) }))} />
-        ))}
+        {grupos.map((itens) => {
+          const cartao = (o, noGrupo) => (
+            <Pendencia key={o.id} o={o} noGrupo={noGrupo} destaque={o.id === destaque} marcada={marcadas.has(o.id)} aoMarcar={() => marcar(o.id)}
+              aoMudar={(novo) => trocar(Array.isArray(novo) ? novo : [novo])} aoGerarPix={baixarPdf} />
+          )
+          if (itens.length === 1) return cartao(itens[0], false)
+          return (
+            <GrupoPessoa key={`g-${itens[0].pessoa_id || itens[0].id}`} itens={itens} marcadas={marcadas}
+              aoMarcarGrupo={(sim) => marcarGrupo(itens, sim)} aoMudar={(novos) => trocar(novos)} aoGerarPix={baixarPdf}>
+              {itens.map((o) => cartao(o, true))}
+            </GrupoPessoa>
+          )
+        })}
       </ul>
     </section>
   )
