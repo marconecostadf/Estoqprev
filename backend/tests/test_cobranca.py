@@ -265,3 +265,68 @@ async def test_produtos_do_orcamento_vem_do_estoque_central(client, admin, base,
     assert r.status_code == 200 and r.json()["itens"][0]["produto_nome"] == "TESTE Chocolate" and r.json()["total"] == 8.8
     r = await client.put(f"/api/orcamentos/{o['id']}/itens", headers=admin, json={"itens": [{"produto_codigo": "4001", "quantidade": 1}]})
     assert r.status_code == 422 and "não tem preço" in r.json()["detail"]
+
+
+def test_pix_copia_e_cola_igual_ao_exemplo_do_banco_central():
+    from app.pix import copia_e_cola, normalizar_chave, txid
+    assert copia_e_cola("123e4567-e12b-12d1-a456-426655440000", "Fulano de Tal", "BRASILIA") == (
+        "00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR"
+        "5913Fulano de Tal6008BRASILIA62070503***63041D3D")
+    assert normalizar_chave("123.456.789-09") == "12345678909" and normalizar_chave("+55 (61) 99999-1234") == "+5561999991234"
+    assert normalizar_chave("Loja@Mail.com") == "loja@mail.com"
+    assert txid("EP-ação_123" + "x" * 40) == ("EPacao123" + "x" * 40)[:25]
+
+
+async def test_cobranca_em_lote_pix_estatico_baixa_manual(client, admin, base, asaas_simulado, db):
+    """Pedido 15/12/2026: marcar várias pendências e gerar o Pix copia e cola de todas, para baixa manual."""
+    criados, _ = asaas_simulado
+    ana = await orcamento_fechado(client, admin, (await nova_pessoa(client, admin, nome="Ana", telefone="61 99999-1234"))["id"],
+                                  [{"produto_codigo": "1001", "quantidade": 2}])  # 13,20
+    bruno = await orcamento_fechado(client, admin, (await nova_pessoa(client, admin, nome="Bruno"))["id"],
+                                    [{"produto_codigo": "2001", "quantidade": 2}])  # 11,00
+    ids = {"orcamento_ids": [ana["id"], bruno["id"], "nao-existe", ana["id"]]}
+    r = await client.post("/api/cobranca/pix-lote", headers=admin, json=ids)
+    assert r.status_code == 422 and "Parâmetros" in r.json()["detail"]  # sem chave Pix
+    r = await client.put("/api/parametros", headers=admin, json={"pix_nome": "Mercadinho de Teste Longo Demais"})
+    assert r.status_code == 422
+    r = await client.put("/api/parametros", headers=admin, json={"pix_chave": "12.345.678/0001-95", "pix_nome": "Mercadinhos Prev", "pix_cidade": "Brasília"})
+    assert r.status_code == 200 and r.json()["pix_cidade"] == "Brasília"
+    r = await client.post("/api/cobranca/pix-lote", headers=admin, json=ids)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["gerados"] == 2 and d["erros"] == [{"orcamento_id": "nao-existe", "pessoa_nome": "Pessoa não identificada", "erro": "Orçamento não encontrado."}]
+    assert criados == []  # nada vai para a Asaas
+    assert d["recebedor"] == {"nome": "Mercadinhos Prev", "cidade": "Brasília", "chave": "12345678000195"} and d["gerado_por_nome"]
+    a = next(x for x in d["pendencias"] if x["id"] == ana["id"])
+    assert a["evento_em"] == a["fechado_em"] and a["ocorrencia_numero"] is None  # sem ocorrência: data do fechamento
+    assert a["baixa_manual"] is True and a["pix"]["valor"] == 13.2 and not a["pix"]["desatualizado"]
+    cod = a["pix"]["codigo"]
+    assert "0014br.gov.bcb.pix011412345678000195" in cod and "540513.20" in cod and "5916Mercadinhos Prev" in cod
+    assert "6008Brasilia" in cod and a["pix"]["identificador"] in cod and a["pix"]["identificador"].startswith("EP")
+    assert a["whatsapp_texto"].endswith(f"pague pelo Pix copia e cola abaixo:\n{cod}")
+    assert unquote(a["whatsapp_url"].split("text=")[1]) == a["whatsapp_texto"]
+    # com ocorrência: a data do evento é a da ocorrência (a que vai no relatório em PDF)
+    quando = datetime(2026, 12, 1, 13, 30, tzinfo=timezone.utc)
+    await db.ocorrencias.insert_one({"_id": "oc-teste", "numero": 7, "data_hora": quando, "is_test": True})
+    await db.orcamentos.update_one({"_id": bruno["id"]}, {"$set": {"ocorrencia_id": "oc-teste"}})
+    b = (await client.get(f"/api/cobranca/orcamentos/{bruno['id']}", headers=admin)).json()
+    assert b["ocorrencia_numero"] == 7 and b["evento_em"].startswith("2026-12-01T13:30")
+    # baixa manual: pagou uma parte, o Pix antigo fica desatualizado; o lote gera outro do saldo
+    await client.post(f"/api/cobranca/orcamentos/{ana['id']}/pagamentos", headers=admin, json={"valor": 3.2, "forma": "pix"})
+    a = (await client.get(f"/api/cobranca/orcamentos/{ana['id']}", headers=admin)).json()
+    assert a["pix"]["desatualizado"] and a["whatsapp_texto"].endswith("responda esta mensagem.")
+    a = (await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": [ana["id"]]})).json()["pendencias"][0]
+    assert a["pix"]["valor"] == 10 and "540510.00" in a["pix"]["codigo"]
+    # baixa do Pix inteiro: sai das pendências; depois disso não gera mais
+    r = await client.post(f"/api/cobranca/orcamentos/{ana['id']}/pagamentos", headers=admin, json={"valor": 10, "forma": "pix", "observacao": "Pix copia e cola"})
+    assert r.status_code == 201
+    pend = (await client.get("/api/cobranca/pendencias", headers=admin)).json()
+    assert [x["id"] for x in pend["pendencias"]] == [bruno["id"]] and pend["pendencias"][0]["baixa_manual"]
+    d = (await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": [ana["id"]]})).json()
+    assert d["gerados"] == 0 and d["erros"][0]["erro"] == "Não está mais pendente."
+    assert (await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": []})).status_code == 422
+    assert await db.auditoria.count_documents({"acao": "pix_cobranca_lote"}) == 3
+
+
+async def test_cobranca_em_lote_exige_login(client, base):
+    assert (await client.post("/api/cobranca/pix-lote", json={"orcamento_ids": ["x"]})).status_code == 401

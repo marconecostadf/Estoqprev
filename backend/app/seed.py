@@ -21,6 +21,10 @@ PARAMETROS_PADRAO = {
     "semelhanca_minima": 75,
     "dias_apagar_nao_identificado": 180,
     "usar_vencidos_central": True,  # 13/12/2026: vencido do central entra na lista de compra (marcado na separação)
+    # 15/12/2026: recebedor do Pix copia e cola estático da cobrança em lote
+    "pix_chave": "",
+    "pix_nome": "",
+    "pix_cidade": "",
 }
 
 

@@ -16,12 +16,13 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import asaas
+from .. import asaas, pix
 from ..auditoria import registrar
 from ..config import settings
 from ..db import get_db, marca_teste
 from ..security import exige, exige_alguma
 from ..util import saida
+from .parametros import ler_parametros
 from .pessoas import brl, recalcula, whatsapp_url
 
 router = APIRouter(tags=["cobrança"])
@@ -31,6 +32,10 @@ DIAS_LINK = 7
 
 class NovoLink(BaseModel):
     valor: float | None = Field(default=None, gt=0)
+
+
+class PixLote(BaseModel):
+    orcamento_ids: list[str] = Field(min_length=1, max_length=200)
 
 
 class PagamentoItem(BaseModel):
@@ -58,7 +63,7 @@ async def _vencer_links() -> None:
                                         {"$set": {"situacao": "vencida"}})
 
 
-def mensagem_pessoa(o: dict, link: str | None, p: dict | None = None) -> str:
+def mensagem_pessoa(o: dict, link: str | None, p: dict | None = None, pix_codigo: str | None = None) -> str:
     """Sem valor unitário. Se a pessoa tem responsável (ex.: menor de idade), a mensagem vai para o responsável."""
     p = p or {}
     resp = p.get("responsavel_nome")
@@ -76,7 +81,12 @@ def mensagem_pessoa(o: dict, link: str | None, p: dict | None = None) -> str:
     texto += f"Total: {brl(o['total'])}."
     if o.get("pago"):
         texto += f" Já recebemos {brl(o['pago'])}; falta {brl(o['saldo'])}."
-    texto += f" Para regularizar, pague por este link: {link}" if link else " Para regularizar, responda esta mensagem."
+    if link:
+        texto += f" Para regularizar, pague por este link: {link}"
+    elif pix_codigo:
+        texto += f" Para regularizar, pague pelo Pix copia e cola abaixo:\n{pix_codigo}"
+    else:
+        texto += " Para regularizar, responda esta mensagem."
     return texto
 
 
@@ -86,11 +96,17 @@ async def _montar(o: dict) -> dict:
     links = [saida(c) async for c in db.cobrancas.find({"orcamento_id": o["_id"]}).sort("criado_em", -1)]
     pags = [saida(x) async for x in db.pagamentos.find({"orcamento_id": o["_id"]}).sort("data", -1)]
     ativo = next((c for c in links if c["situacao"] == "ativa"), None)
-    texto = mensagem_pessoa(o, ativo["url"] if ativo else None, p)
+    px = o.get("pix")
+    pix_valido = bool(px) and abs(px["valor"] - o["saldo"]) < 0.005  # pagou uma parte depois: o Pix antigo não vale
+    texto = mensagem_pessoa(o, ativo["url"] if ativo else None, p, px["codigo"] if pix_valido else None)
     fone = p.get("responsavel_telefone") or p.get("telefone")
+    oc = await db.ocorrencias.find_one({"_id": o["ocorrencia_id"]}, {"data_hora": 1, "numero": 1}) if o.get("ocorrencia_id") else None
     return {**saida(dict(o)), "pessoa_telefone": fone, "responsavel_nome": p.get("responsavel_nome"),
             "responsavel_parentesco": p.get("responsavel_parentesco"), "pessoa_apartamento": p.get("apartamento"),
             "tem_foto": bool(p.get("foto_id")), "links": links, "pagamentos": pags, "link_ativo": ativo,
+            "pix": {**px, "desatualizado": not pix_valido} if px else None,
+            "evento_em": (oc or {}).get("data_hora") or o.get("fechado_em") or o.get("criado_em"),
+            "ocorrencia_numero": (oc or {}).get("numero"), "baixa_manual": bool(o.get("baixa_manual")),
             "whatsapp_texto": texto, "whatsapp_url": whatsapp_url(fone, texto)}
 
 
@@ -138,6 +154,42 @@ async def gerar_link(oid: str, dados: NovoLink, usuario: dict = Depends(pode)):
     await db.cobrancas.insert_one(c)
     await registrar("link_pagamento_gerado", usuario, "orcamento", oid, {"valor": v, "asaas_id": link["id"]})
     return await _montar(o)
+
+
+@router.post("/cobranca/pix-lote")
+async def gerar_pix_lote(dados: PixLote, usuario: dict = Depends(pode)):
+    """Cobrança em lote com Pix copia e cola ESTÁTICO (pedido do Marcone, 15/12/2026; Asaas ainda sem conta).
+
+    Cada pendência marcada recebe um Pix do saldo em aberto, com um identificador próprio, e fica marcada para
+    baixa manual (o Pix estático não avisa quando foi pago). Gerar de novo troca o Pix pelo do saldo atual.
+    Uma pendência com problema não impede as outras."""
+    par = await ler_parametros()
+    if not (par["pix_chave"] and par["pix_nome"] and par["pix_cidade"]):
+        raise HTTPException(422, "Preencha a chave Pix, o nome e a cidade de quem recebe em Parâmetros.")
+    db = get_db()
+    agora = datetime.now(timezone.utc)
+    gerados, erros, atualizados = 0, [], []
+    for oid in dict.fromkeys(dados.orcamento_ids):
+        o = await db.orcamentos.find_one({"_id": oid})
+        nome = (o or {}).get("pessoa_nome") or "Pessoa não identificada"
+        if not o:
+            erros.append({"orcamento_id": oid, "pessoa_nome": nome, "erro": "Orçamento não encontrado."})
+            continue
+        if o["situacao"] != "pendente" or o.get("saldo", 0) < 0.01:
+            erros.append({"orcamento_id": oid, "pessoa_nome": nome, "erro": "Não está mais pendente."})
+            continue
+        ident = pix.txid("EP" + oid)
+        codigo = pix.copia_e_cola(par["pix_chave"], par["pix_nome"], par["pix_cidade"], o["saldo"], ident)
+        info = {"codigo": codigo, "valor": round(o["saldo"], 2), "identificador": ident, "gerado_em": agora,
+                "gerado_por_id": usuario["_id"], "gerado_por_nome": usuario["nome"]}
+        await db.orcamentos.update_one({"_id": oid}, {"$set": {"pix": info, "baixa_manual": True}})
+        gerados += 1
+        atualizados.append(await _montar(await _orcamento(oid)))
+    await registrar("pix_cobranca_lote", usuario, "orcamento", None,
+                    {"marcados": len(dados.orcamento_ids), "gerados": gerados, "erros": len(erros)})
+    return {"gerados": gerados, "erros": erros, "pendencias": atualizados, "gerado_em": agora,
+            "gerado_por_nome": usuario["nome"],
+            "recebedor": {"nome": par["pix_nome"], "cidade": par["pix_cidade"], "chave": pix.normalizar_chave(par["pix_chave"])}}
 
 
 async def aplicar_pagamento(o: dict, valor_pago: float, origem: str, ref: str, extra: dict) -> bool:
