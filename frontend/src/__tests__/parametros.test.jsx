@@ -44,7 +44,7 @@ test('alterar e salvar parâmetros envia os valores e confirma', async () => {
   await userEvent.selectOptions(screen.getByLabelText('Prazo de alerta de validade'), '40')
   await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Parâmetros salvos.')
-  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90, semelhanca_minima: 75, dias_apagar_nao_identificado: 180, usar_vencidos_central: true })
+  expect(chamadas.find((c) => c.metodo === 'PUT').corpo).toEqual({ percentual_custo: 55.5, prazo_alerta_validade_dias: 40, dias_alerta_importacao: 2, percentual_acrescimo_cobranca: 10, dias_apagar_midia: 90, semelhanca_minima: 75, dias_apagar_nao_identificado: 180, usar_vencidos_central: true, pix_chave: '', pix_nome: '', pix_cidade: '' })
 })
 
 test('percentual inválido mostra o erro do servidor', async () => {
@@ -66,4 +66,16 @@ test('opção de usar vencidos do central vem marcada e pode ser desmarcada', as
   await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
   await screen.findByRole('status')
   expect(chamadas.find((c) => c.metodo === 'PUT').corpo.usar_vencidos_central).toBe(false)
+})
+
+test('Pix da cobrança: chave, nome e cidade de quem recebe vão para o servidor', async () => {
+  const chamadas = backend()
+  renderizar('/parametros', { logadoComo: ADMIN })
+  await userEvent.type(await screen.findByLabelText(/Chave Pix de quem recebe/), '12.345.678/0001-95')
+  await userEvent.type(screen.getByLabelText(/Nome de quem recebe/), 'Mercadinhos Prev')
+  await userEvent.type(screen.getByLabelText(/Cidade de quem recebe/), 'Brasília')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar parâmetros' }))
+  await screen.findByRole('status')
+  const corpo = chamadas.find((c) => c.metodo === 'PUT').corpo
+  expect([corpo.pix_chave, corpo.pix_nome, corpo.pix_cidade]).toEqual(['12.345.678/0001-95', 'Mercadinhos Prev', 'Brasília'])
 })

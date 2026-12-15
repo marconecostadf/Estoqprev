@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from ..auditoria import registrar
 from ..calculos import custo_pelo_percentual
 from ..db import get_db
+from ..pix import CIDADE_MAX, NOME_MAX
 from ..security import exige
 from ..seed import PARAMETROS_PADRAO
 
@@ -23,6 +24,9 @@ class ParametrosEdicao(BaseModel):
     semelhanca_minima: int | None = None
     dias_apagar_nao_identificado: int | None = None
     usar_vencidos_central: bool | None = None
+    pix_chave: str | None = None
+    pix_nome: str | None = None
+    pix_cidade: str | None = None
 
 
 async def ler_parametros() -> dict:
@@ -34,7 +38,8 @@ async def ler_parametros() -> dict:
             "endereco_cameras": doc.get("endereco_cameras", PARAMETROS_PADRAO["endereco_cameras"]),
             "semelhanca_minima": doc.get("semelhanca_minima", PARAMETROS_PADRAO["semelhanca_minima"]),
             "dias_apagar_nao_identificado": doc.get("dias_apagar_nao_identificado", PARAMETROS_PADRAO["dias_apagar_nao_identificado"]),
-            "usar_vencidos_central": doc.get("usar_vencidos_central", PARAMETROS_PADRAO["usar_vencidos_central"])}
+            "usar_vencidos_central": doc.get("usar_vencidos_central", PARAMETROS_PADRAO["usar_vencidos_central"]),
+            "pix_chave": doc.get("pix_chave", ""), "pix_nome": doc.get("pix_nome", ""), "pix_cidade": doc.get("pix_cidade", "")}
 
 
 @router.get("")
@@ -63,6 +68,15 @@ async def alterar(dados: ParametrosEdicao, usuario: dict = Depends(pode)):
         mud["endereco_cameras"] = mud["endereco_cameras"].strip()
         if mud["endereco_cameras"] and not mud["endereco_cameras"].lower().startswith(("http://", "https://")):
             raise HTTPException(422, "O endereço das câmeras deve começar com http:// ou https://.")
+    for k in ("pix_chave", "pix_nome", "pix_cidade"):
+        if k in mud:
+            mud[k] = " ".join(mud[k].split())
+    if len(mud.get("pix_chave", "")) > 77:
+        raise HTTPException(422, "A chave Pix pode ter no máximo 77 caracteres.")
+    if len(mud.get("pix_nome", "")) > NOME_MAX:
+        raise HTTPException(422, f"O nome de quem recebe o Pix pode ter no máximo {NOME_MAX} letras.")
+    if len(mud.get("pix_cidade", "")) > CIDADE_MAX:
+        raise HTTPException(422, f"A cidade de quem recebe o Pix pode ter no máximo {CIDADE_MAX} letras.")
     antes = await ler_parametros()
     if mud:
         await get_db().parametros.update_one({"_id": "geral"}, {"$set": mud}, upsert=True)

@@ -26,7 +26,7 @@ export default function Parametros() {
     try {
       const salvo = await api('/parametros', {
         metodo: 'PUT',
-        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia), semelhanca_minima: Number(form.semelhanca_minima ?? 75), dias_apagar_nao_identificado: Number(form.dias_apagar_nao_identificado ?? 180), usar_vencidos_central: form.usar_vencidos_central ?? true },
+        corpo: { percentual_custo: Number(String(form.percentual_custo).replace(',', '.')), prazo_alerta_validade_dias: Number(form.prazo_alerta_validade_dias), dias_alerta_importacao: Number(form.dias_alerta_importacao), percentual_acrescimo_cobranca: Number(String(form.percentual_acrescimo_cobranca).replace(',', '.')), dias_apagar_midia: Number(form.dias_apagar_midia), semelhanca_minima: Number(form.semelhanca_minima ?? 75), dias_apagar_nao_identificado: Number(form.dias_apagar_nao_identificado ?? 180), usar_vencidos_central: form.usar_vencidos_central ?? true, pix_chave: form.pix_chave ?? '', pix_nome: form.pix_nome ?? '', pix_cidade: form.pix_cidade ?? '' },
       })
       setForm(salvo)
       setOk('Parâmetros salvos.')
@@ -68,6 +68,18 @@ export default function Parametros() {
         <label>Apagar fotos e rosto de quem nunca foi identificado depois de (dias sem ocorrência nova)
           <input type="number" min={7} max={3650} value={form.dias_apagar_nao_identificado ?? 180} onChange={(e) => setForm({ ...form, dias_apagar_nao_identificado: e.target.value })} />
         </label>
+        <fieldset className="campos-pix">
+          <legend>Pix da cobrança (copia e cola, baixa manual)</legend>
+          <label>Chave Pix de quem recebe (CPF/CNPJ, e-mail, celular com +55 ou chave aleatória)
+            <input value={form.pix_chave ?? ''} maxLength={77} onChange={(e) => setForm({ ...form, pix_chave: e.target.value })} />
+          </label>
+          <label>Nome de quem recebe (até 25 letras)
+            <input value={form.pix_nome ?? ''} maxLength={25} onChange={(e) => setForm({ ...form, pix_nome: e.target.value })} />
+          </label>
+          <label>Cidade de quem recebe (até 15 letras)
+            <input value={form.pix_cidade ?? ''} maxLength={15} onChange={(e) => setForm({ ...form, pix_cidade: e.target.value })} />
+          </label>
+        </fieldset>
         <p className="sutil">O mercadinho prioritário é marcado no cadastro de cada mercadinho, na tela Mercadinhos.</p>
         <button type="submit">Salvar parâmetros</button>
       </form>

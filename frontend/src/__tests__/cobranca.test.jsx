@@ -1,6 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ADMIN, COMPRADOR, renderizar, simularApi } from './apoio'
+import { baixarRelatorioCobranca } from '../relatorioCobranca'
+
+vi.mock('../relatorioCobranca', () => ({ baixarRelatorioCobranca: vi.fn(async () => {}) }))
 
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'pessoas', 'cobranca'] }
 const MERCS = [{ id: 'P', nome: 'Meridian' }]
@@ -100,6 +103,63 @@ test('cobrança: WhatsApp, link parcial, pagamento à mão e indicadores', async
   await userEvent.click(within(p).getByRole('button', { name: 'Confirmar' }))
   expect(chamadas.at(-1).corpo).toEqual({ valor: 3.2, forma: 'dinheiro', observacao: null })
   expect(await within(p).findByText('Pagamento registrado.')).toBeInTheDocument()
+})
+
+test('cobrança em lote: ordem por pessoa, busca, marcar e gerar Pix copia e cola para baixa manual', async () => {
+  const p = (id, nome, saldo, extra = {}) => ({ ...PEND, id, pessoa_id: `p-${id}`, pessoa_nome: nome, total: saldo, saldo, tem_foto: false, pix: null, baixa_manual: false, ...extra })
+  const LISTA = [p('o3', null, 9), p('o1', 'Bruno Lima', 11), p('o2', 'ana Souza', 13.2, { pessoa_apartamento: 'B 203' }), p('o4', 'Álvaro', 4.5)]
+  const pix = (o) => ({ ...o, baixa_manual: true, whatsapp_url: `https://wa.me/x?${o.id}`, pix: { codigo: `000201PIX${o.id}`, valor: o.saldo, identificador: `EP${o.id}`, gerado_em: '2026-12-15T10:00:00Z', desatualizado: false } })
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /cobranca/pendencias': () => [200, { pendencias: LISTA, total_pendente: 37.7, mercadinhos: MERCS }],
+    'GET /cobranca/indicadores': () => [200, { recuperado: 0, pendente: 37.7, por_mercadinho: [] }],
+    'POST /cobranca/pix-lote': (c) => [200, {
+      gerados: 2, erros: [{ orcamento_id: 'o4', pessoa_nome: 'Álvaro', erro: 'Não está mais pendente.' }],
+      pendencias: c.orcamento_ids.filter((id) => id !== 'o4').map((id) => pix(LISTA.find((x) => x.id === id))),
+    }],
+    'POST /cobranca/orcamentos/o1/pagamentos': (c) => [201, { ...LISTA[1], situacao: 'pago', pago: c.valor, saldo: 0 }],
+  })
+  renderizar('/cobranca', { logadoComo: U })
+  await screen.findAllByTestId('pendencia')
+  const nomes = () => screen.getAllByTestId('pendencia').map((x) => x.querySelector('strong').textContent)
+  expect(nomes()).toEqual(['Álvaro', 'ana Souza', 'Bruno Lima', 'Pessoa não identificada'])
+  const gerar = () => screen.getByRole('button', { name: /Gerar cobrança das marcadas/ })
+  expect(gerar()).toBeDisabled()
+  // busca sem acento e pelo apartamento
+  await userEvent.type(screen.getByLabelText('Buscar pessoa'), 'alvaro')
+  expect(nomes()).toEqual(['Álvaro'])
+  await userEvent.clear(screen.getByLabelText('Buscar pessoa'))
+  await userEvent.type(screen.getByLabelText('Buscar pessoa'), 'b 203')
+  expect(nomes()).toEqual(['ana Souza'])
+  await userEvent.click(screen.getByRole('button', { name: 'Marcar todas da busca (1)' }))
+  await userEvent.clear(screen.getByLabelText('Buscar pessoa'))
+  await userEvent.click(screen.getByLabelText('Marcar Bruno Lima para cobrança'))
+  await userEvent.click(screen.getByLabelText('Marcar Álvaro para cobrança'))
+  expect(gerar()).toHaveTextContent('(3 · R$ 28,70)')
+  await userEvent.click(gerar())
+  expect(chamadas.find((c) => c.caminho === '/cobranca/pix-lote').corpo).toEqual({ orcamento_ids: ['o1', 'o2', 'o4'] })
+  const res = await screen.findByTestId('resultado-lote')
+  expect(res).toHaveTextContent('2 Pix gerados, aguardando baixa manual.')
+  // o relatório em PDF baixa sozinho ao gerar, e o botão baixa de novo
+  expect(baixarRelatorioCobranca).toHaveBeenCalledTimes(1)
+  expect(baixarRelatorioCobranca.mock.calls[0][0].pendencias.map((o) => o.id)).toEqual(['o1', 'o2'])
+  await userEvent.click(within(res).getByRole('button', { name: 'Baixar relatório em PDF' }))
+  expect(baixarRelatorioCobranca).toHaveBeenCalledTimes(2)
+  expect(within(res).getAllByRole('link', { name: 'Enviar no WhatsApp' })[0]).toHaveAttribute('href', 'https://wa.me/x?o1')
+  expect(within(res).getByRole('alert')).toHaveTextContent('Álvaro: Não está mais pendente.')
+  // só a que deu erro continua marcada; os cartões mostram o Pix e a etiqueta de baixa manual
+  expect(screen.getByLabelText('Marcar Álvaro para cobrança')).toBeChecked()
+  expect(screen.getByLabelText('Marcar Bruno Lima para cobrança')).not.toBeChecked()
+  expect(gerar()).toHaveTextContent('(1 · R$ 4,50)')
+  expect(screen.getAllByTestId('pix')).toHaveLength(2)
+  await userEvent.click(screen.getByLabelText('Só as que aguardam baixa manual'))
+  expect(nomes()).toEqual(['ana Souza', 'Bruno Lima'])
+  // dar baixa do Pix: registra o pagamento do valor do Pix e a pendência sai da lista
+  const bruno = screen.getAllByTestId('pendencia')[1]
+  expect(within(bruno).getByTestId('pix')).toHaveTextContent('000201PIXo1')
+  await userEvent.click(within(bruno).getByRole('button', { name: /Dar baixa do Pix \(R\$\s11,00\)/ }))
+  expect(chamadas.at(-1).corpo).toEqual({ valor: 11, forma: 'pix', observacao: 'Pix copia e cola EPo1' })
+  await waitFor(() => expect(nomes()).toEqual(['ana Souza']))
 })
 
 test('orçamento: produtos do Estoque central, busca por nome ou código e sem preço não lança', async () => {
