@@ -330,3 +330,52 @@ async def test_cobranca_em_lote_pix_estatico_baixa_manual(client, admin, base, a
 
 async def test_cobranca_em_lote_exige_login(client, base):
     assert (await client.post("/api/cobranca/pix-lote", json={"orcamento_ids": ["x"]})).status_code == 401
+
+
+async def test_grupo_da_pessoa_pix_unico_ou_individual_e_baixa(client, admin, base, asaas_simulado, db):
+    """Pedido 15/12/2026: várias cobranças da mesma pessoa viram um Pix só com o total (ou um por cobrança); baixa do grupo."""
+    await client.put("/api/parametros", headers=admin, json={"pix_chave": "loja@teste.com", "pix_nome": "Mercadinhos Prev", "pix_cidade": "Brasilia"})
+    ana = await nova_pessoa(client, admin, nome="Ana", telefone="61 99999-1234")
+    o1 = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "1001", "quantidade": 2}])  # 13,20
+    o2 = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "2001", "quantidade": 1}])  # 5,50
+    bruno = await orcamento_fechado(client, admin, (await nova_pessoa(client, admin, nome="Bruno"))["id"],
+                                    [{"produto_codigo": "2001", "quantidade": 2}])  # 11,00
+    # um Pix por cobrança
+    d = (await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": [o1["id"], o2["id"]], "agrupar": False})).json()
+    assert d["gerados"] == 2 and {x["pix"]["valor"] for x in d["pendencias"]} == {13.2, 5.5}
+    assert all("grupo_id" not in x["pix"] for x in d["pendencias"])
+    # tudo junto: Ana ganha um Pix só de 18,70; Bruno o dele
+    d = (await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": [o1["id"], bruno["id"], o2["id"]]})).json()
+    assert d["gerados"] == 2
+    por = {x["id"]: x for x in d["pendencias"]}
+    a1, a2 = por[o1["id"]], por[o2["id"]]
+    assert a1["pix"]["codigo"] == a2["pix"]["codigo"] and a1["pix"]["valor"] == 18.7 and "540518.70" in a1["pix"]["codigo"]
+    assert a1["pix"]["grupo_id"] and sorted(a1["pix"]["orcamento_ids"]) == sorted([o1["id"], o2["id"]])
+    assert a1["pix"]["identificador"].startswith("EPG") and not a1["pix"]["desatualizado"] and a1["baixa_manual"]
+    assert por[bruno["id"]]["pix"]["valor"] == 11 and "grupo_id" not in por[bruno["id"]]["pix"]
+    t = a1["whatsapp_texto"]
+    assert "• 2x TESTE Coca" in t and "• 1x TESTE Pipoca Bacon" in t and "Total: R$ 18,70" in t and t.endswith(a1["pix"]["codigo"])
+    assert t.count("Em ") == 2 and a2["whatsapp_texto"] == t
+    # Pix individual de uma cobrança do grupo: o Pix do grupo deixa de valer para a outra
+    d = (await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": [o2["id"]]})).json()
+    assert d["gerados"] == 1 and [x["id"] for x in d["pendencias"]] == [o2["id"]] and not d["pendencias"][0]["pix"]["desatualizado"]
+    assert [x["id"] for x in d["afetadas"]] == [o1["id"]] and d["afetadas"][0]["pix"]["desatualizado"]  # a outra volta atualizada
+    x = (await client.get(f"/api/cobranca/orcamentos/{o1['id']}", headers=admin)).json()
+    assert x["pix"]["desatualizado"] is True
+    r = (await client.post("/api/cobranca/baixa-pix", headers=admin, json={"orcamento_ids": [o1["id"]]})).json()
+    assert r["baixados"] == 0 and "saldo mudou" in r["erros"][0]["erro"]
+    # gera o grupo de novo e dá baixa de uma: as duas são quitadas
+    await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": [o1["id"], o2["id"]]})
+    r = (await client.post("/api/cobranca/baixa-pix", headers=admin, json={"orcamento_ids": [o2["id"], o1["id"]]})).json()
+    assert r["baixados"] == 2 and r["erros"] == []
+    for oid in (o1["id"], o2["id"]):
+        o = await db.orcamentos.find_one({"_id": oid})
+        assert o["situacao"] == "pago" and o["saldo"] == 0
+    pags = [p async for p in db.pagamentos.find({"orcamento_id": {"$in": [o1["id"], o2["id"]]}})]
+    assert sorted(p["valor"] for p in pags) == [5.5, 13.2] and {p["forma"] for p in pags} == {"pix"}
+    pend = (await client.get("/api/cobranca/pendencias", headers=admin)).json()
+    assert [x["id"] for x in pend["pendencias"]] == [bruno["id"]]
+    # baixa de quem não tem Pix
+    sem = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "1001", "quantidade": 1}])
+    r = (await client.post("/api/cobranca/baixa-pix", headers=admin, json={"orcamento_ids": [sem["id"]]})).json()
+    assert r["baixados"] == 0 and r["erros"][0]["erro"] == "Não há Pix pendente para dar baixa."

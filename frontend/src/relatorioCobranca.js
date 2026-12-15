@@ -25,7 +25,7 @@ export function montarRelatorio(pendencias) {
   return { pessoas, total: pessoas.reduce((t, p) => t + p.total, 0) }
 }
 
-export const valorCobrado = (o) => (o.pix && !o.pix.desatualizado ? o.pix.valor : o.saldo)
+export const valorCobrado = (o) => (o.pix && !o.pix.desatualizado ? (o.pix.valor_parte ?? o.pix.valor) : o.saldo)
 
 export function linhasDoEvento(o) {
   return o.itens.filter((i) => i.tipo !== 'pago').map((i) => {
@@ -71,11 +71,21 @@ export async function montarPdf({ pendencias, gerado_em, gerado_por_nome, recebe
         margin: { left: 14, right: 14 },
       })
       y = doc.lastAutoTable.finalY
-      if (o.pix && !o.pix.desatualizado) {
+      if (o.pix && !o.pix.desatualizado && !o.pix.grupo_id) {
         const cod = doc.splitTextToSize(`Pix copia e cola (${o.pix.identificador}): ${o.pix.codigo}`, larg - 28)
         novaPagina(cod.length * 3.5 + 4)
         doc.setFontSize(7); y += 4; doc.text(cod, 14, y); y += (cod.length - 1) * 3
       }
+    }
+    // Pix único das cobranças da pessoa (grupo): sai uma vez só, depois dos eventos
+    const vistos = new Set()
+    for (const o of p.eventos) {
+      if (!o.pix?.grupo_id || o.pix.desatualizado || vistos.has(o.pix.grupo_id)) continue
+      vistos.add(o.pix.grupo_id)
+      const n = p.eventos.filter((x) => x.pix?.grupo_id === o.pix.grupo_id).length
+      const cod = doc.splitTextToSize(`Pix único de ${real(o.pix.valor)} para ${n} cobranças (${o.pix.identificador}): ${o.pix.codigo}`, larg - 28)
+      novaPagina(cod.length * 3.5 + 6)
+      doc.setFontSize(7); y += 5; doc.text(cod, 14, y); y += (cod.length - 1) * 3
     }
     novaPagina(8)
     y += 5

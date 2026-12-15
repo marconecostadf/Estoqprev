@@ -30,3 +30,13 @@ test('PDF tem os produtos, as datas dos eventos, os valores e o total', async ()
   }
   expect(texto).not.toContain('Água')  // pagou no caixa não entra como produto cobrado
 })
+
+test('Pix do grupo da pessoa sai uma vez só, com o total', async () => {
+  const px = { valor: 18.7, codigo: '000201GRUPOUNICO', identificador: 'EPGabc', grupo_id: 'g1', desatualizado: false }
+  const lista = [ev('o5', 'p1', 'Ana', '2026-12-01T10:00:00Z', [COCA], { pix: { ...px, valor_parte: 13.2 } }),
+    ev('o6', 'p1', 'Ana', '2026-12-02T10:00:00Z', [PIPOCA], { pix: { ...px, valor_parte: 5.5 } })]
+  expect(montarRelatorio(lista).total).toBeCloseTo(18.7)
+  const texto = (await montarPdf({ pendencias: lista, gerado_em: '2026-12-15T12:00:00Z' })).doc.output()
+  expect(texto.split('000201GRUPOUNICO').length - 1).toBe(1)
+  expect(texto).toContain('para 2 cobranças')
+})
