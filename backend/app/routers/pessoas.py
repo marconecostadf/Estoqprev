@@ -105,7 +105,8 @@ def _pessoa_saida(p: dict) -> dict:
     d["rotulo"] = rotulo(p)
     d["tem_foto"] = bool(p.get("foto_id"))
     d["tem_video"] = bool(p.get("video_id"))
-    for k in ("foto_id", "video_id", "assinatura_verificada"):
+    d["outras_fotos"] = [{"id": f["id"], "de": f.get("de"), "em": f.get("em")} for f in p.get("outras_fotos") or []]
+    for k in ("foto_id", "video_id", "assinatura_verificada", "outros_videos"):
         d.pop(k, None)
     return d
 
@@ -416,6 +417,119 @@ async def ver_midia(pid: str, tipo: str, _: dict = Depends(pode_ver)):
     return Response(dados, media_type=ctype, headers={"Cache-Control": "private, no-store"})
 
 
+@router.get("/pessoas/{pid}/outras-fotos/{fid}")
+async def ver_outra_foto(pid: str, fid: str, _: dict = Depends(pode_ver)):
+    """Fotos que vieram de outra pessoa juntada a esta (16/12/2026)."""
+    p = await _pessoa(pid)
+    if not any(f["id"] == fid for f in p.get("outras_fotos") or []):
+        raise HTTPException(404, "Foto não encontrada.")
+    dados, ctype = await midias.ler(fid)
+    return Response(dados, media_type=ctype, headers={"Cache-Control": "private, no-store"})
+
+
+# ---------- juntar duas pessoas (16/12/2026) ----------
+
+CAMPOS_JUNTAR = ("nome", "telefone", "apartamento", "observacao", "responsavel_nome", "responsavel_telefone",
+                 "responsavel_parentesco")
+
+
+class Juntar(BaseModel):
+    fica_id: str
+    sai_id: str
+
+
+@router.get("/pessoas/{pid}/juntar-candidatas")
+async def juntar_candidatas(pid: str, busca: str | None = None, _: dict = Depends(pode)):
+    """Pessoas do mesmo mercadinho que podem ser juntadas com esta (a mesma pessoa cadastrada duas vezes)."""
+    db = get_db()
+    p = await _pessoa(pid)
+    filtro: dict = {"mercadinho_id": p["mercadinho_id"], "_id": {"$ne": pid}}
+    if busca and busca.strip():
+        t = re.escape(busca.strip())
+        filtro["$or"] = [{"nome": {"$regex": t, "$options": "i"}}, {"telefone": {"$regex": t}},
+                         {"apartamento": {"$regex": t, "$options": "i"}}]
+        num = re.fullmatch(r"(?:pessoa\s*)?#?\s*(\d+)", busca.strip(), re.I)
+        if num:
+            filtro["$or"].append({"numero": int(num.group(1))})
+    lista = []
+    async for c in db.pessoas.find(filtro).sort("criado_em", -1).limit(100):
+        d = _pessoa_saida(c)
+        d["saldo_pendente"] = await saldo_pendente(c["_id"])
+        d["ocorrencias"] = await db.ocorrencias.count_documents({"pessoa_id": c["_id"]})
+        lista.append(d)
+    return lista
+
+
+@router.post("/pessoas/juntar")
+async def juntar(dados: Juntar, usuario: dict = Depends(pode)):
+    """A mesma pessoa foi cadastrada duas vezes (pega em momentos diferentes, com fotos diferentes): tudo da que sai
+    passa para a que fica — ocorrências, orçamentos, cobranças, pagamentos, envios ao síndico e assinaturas do rosto.
+
+    Regras (Marcone, 16/12/2026): ficam as duas fotos (a da que sai vai para "Outras fotos"); nome, telefone, apto,
+    observação e responsável são os da que fica, e o que estiver vazio nela vem da outra; só pessoas do mesmo
+    mercadinho; a que sai deixa de existir (fica na Auditoria)."""
+    if dados.fica_id == dados.sai_id:
+        raise HTTPException(422, "Escolha duas pessoas diferentes.")
+    db = get_db()
+    fica, sai = await _pessoa(dados.fica_id), await _pessoa(dados.sai_id)
+    if fica["mercadinho_id"] != sai["mercadinho_id"]:
+        raise HTTPException(422, "Só dá para juntar pessoas do mesmo mercadinho.")
+    fid, sid = fica["_id"], sai["_id"]
+    agora = datetime.now(timezone.utc)
+    rot_sai = rotulo(sai)
+    mud: dict = {k: sai[k] for k in CAMPOS_JUNTAR if not fica.get(k) and sai.get(k)}
+    outras = list(fica.get("outras_fotos") or [])
+    if sai.get("foto_id"):
+        if fica.get("foto_id"):
+            outras.append({"id": sai["foto_id"], "de": rot_sai, "em": agora})
+        else:
+            mud["foto_id"] = sai["foto_id"]
+    outras += sai.get("outras_fotos") or []
+    mud["outras_fotos"] = outras
+    if sai.get("video_id"):
+        if fica.get("video_id"):
+            # o vídeo da que sai não é apagado: fica guardado junto (sai no prazo da LGPD como os outros)
+            mud.setdefault("outros_videos", list(fica.get("outros_videos") or [])).append({"id": sai["video_id"], "de": rot_sai, "em": agora})
+        else:
+            mud["video_id"] = sai["video_id"]
+    datas = [d for d in (fica.get("ultima_ocorrencia_em"), sai.get("ultima_ocorrencia_em")) if d]
+    if datas:
+        mud["ultima_ocorrencia_em"] = max(datas)
+    if sai.get("criado_em") and fica.get("criado_em") and sai["criado_em"] < fica["criado_em"]:
+        mud["criado_em"] = sai["criado_em"]
+    if sai.get("midias_nao_identificado_apagadas_em") is None or fica.get("midias_nao_identificado_apagadas_em") is None:
+        mud["midias_nao_identificado_apagadas_em"] = None
+    mud["juntadas"] = [*(fica.get("juntadas") or []), {"pessoa_id": sid, "rotulo": rot_sai, "numero": sai.get("numero"),
+                                                       "em": agora, "por_nome": usuario["nome"]}]
+    await db.pessoas.update_one({"_id": fid}, {"$set": mud})
+    novo = await _pessoa(fid)
+    rot = rotulo(novo)
+    # orçamento avulso em branco da que sai não serve para nada
+    await db.orcamentos.delete_many({"pessoa_id": sid, "situacao": "aberto", "ocorrencia_id": None, "itens": []})
+    movidos = {
+        "ocorrencias": (await db.ocorrencias.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid, "pessoa_rotulo": rot}})).modified_count,
+        "orcamentos": (await db.orcamentos.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid, "pessoa_nome": novo.get("nome")}})).modified_count,
+        "cobrancas": (await db.cobrancas.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})).modified_count,
+        "pagamentos": (await db.pagamentos.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})).modified_count,
+        "envios_sindico": (await db.envios_sindico.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})).modified_count,
+        "assinaturas": (await db.rostos.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})).modified_count,
+    }
+    await db.pagamentos_estornados.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})
+    # o nome (ou o #número) da que fica vale em tudo o que é dela
+    await db.ocorrencias.update_many({"pessoa_id": fid}, {"$set": {"pessoa_rotulo": rot}})
+    await db.orcamentos.update_many({"pessoa_id": fid}, {"$set": {"pessoa_nome": novo.get("nome")}})
+    await db.envios_sindico.update_many({"pessoa_id": fid}, {"$set": {"pessoa_rotulo": rot}})
+    # sugestão recusada da que sai vale como recusada da que fica (é a mesma pessoa)
+    await db.ocorrencias.update_many({"recusadas": sid}, {"$addToSet": {"recusadas": fid}})
+    await db.ocorrencias.update_many({"recusadas": sid}, {"$pull": {"recusadas": sid}})
+    await db["midias.files"].update_many({"metadata.pessoa_id": sid}, {"$set": {"metadata.pessoa_id": fid}})
+    await db.pessoas.delete_one({"_id": sid})
+    await registrar("pessoas_juntadas", usuario, "pessoa", fid,
+                    {"ficou": rot, "saiu": rot_sai, "saiu_id": sid, "saiu_dados": {k: sai.get(k) for k in CAMPOS_JUNTAR},
+                     "preenchidos": [k for k in CAMPOS_JUNTAR if k in mud], "movidos": movidos})
+    return {"pessoa": _pessoa_saida(novo), "movidos": movidos}
+
+
 # ---------- identificação pelo síndico (4.4) ----------
 
 def mensagem_sindico(sindico_nome: str | None, mercadinho: str, quando: datetime | None = None) -> str:
@@ -665,19 +779,20 @@ async def apagar_midias_vencidas(agora: datetime | None = None) -> int:
     dias = (await ler_parametros())["dias_apagar_midia"]
     limite = agora - timedelta(days=dias)
     apagadas = 0
-    async for p in db.pessoas.find({"$or": [{"foto_id": {"$ne": None}}, {"video_id": {"$ne": None}}]}):
+    async for p in db.pessoas.find({"$or": [{"foto_id": {"$ne": None}}, {"video_id": {"$ne": None}},
+                                            {"outras_fotos.0": {"$exists": True}}]}):
         orcs = [o async for o in db.orcamentos.find({"pessoa_id": p["_id"], "situacao": {"$ne": "cancelado"}})]
         pagos = [o for o in orcs if o["situacao"] == "pago"]
         if not pagos or any(o["situacao"] != "pago" for o in orcs):
             continue
         if max(o["pago_em"] for o in pagos) > limite:
             continue
-        await midias.apagar(p.get("foto_id"))
-        await midias.apagar(p.get("video_id"))
+        await apagar_midias_pessoa(p)
         async for o in db.ocorrencias.find({"pessoa_id": p["_id"], "midias_apagadas_em": None}):
             await apagar_midias_ocorrencia(o)
             await db.ocorrencias.update_one({"_id": o["_id"]}, {"$set": {"midias_apagadas_em": agora}})
-        await db.pessoas.update_one({"_id": p["_id"]}, {"$set": {"foto_id": None, "video_id": None, "midia_apagada_em": agora}})
+        await db.pessoas.update_one({"_id": p["_id"]}, {"$set": {"foto_id": None, "video_id": None, "outras_fotos": [], "outros_videos": [],
+                                                                "midia_apagada_em": agora}})
         await registrar("midia_apagada_prazo", None, "pessoa", p["_id"], {"dias": dias})
         apagadas += 1
     return apagadas
@@ -695,17 +810,24 @@ async def apagar_nao_identificados(agora: datetime | None = None) -> int:
         ultima = p.get("ultima_ocorrencia_em") or p.get("criado_em")
         if ultima and ultima > limite:
             continue
-        await midias.apagar(p.get("foto_id"))
-        await midias.apagar(p.get("video_id"))
+        await apagar_midias_pessoa(p)
         await db.rostos.delete_many({"pessoa_id": p["_id"]})
         async for o in db.ocorrencias.find({"pessoa_id": p["_id"], "midias_apagadas_em": None}):
             await apagar_midias_ocorrencia(o)
             await db.ocorrencias.update_one({"_id": o["_id"]}, {"$set": {"midias_apagadas_em": agora}})
-        await db.pessoas.update_one({"_id": p["_id"]}, {"$set": {"foto_id": None, "video_id": None, "midia_apagada_em": agora,
-                                                                "midias_nao_identificado_apagadas_em": agora}})
+        await db.pessoas.update_one({"_id": p["_id"]}, {"$set": {"foto_id": None, "video_id": None, "outras_fotos": [], "outros_videos": [],
+                                                                "midia_apagada_em": agora, "midias_nao_identificado_apagadas_em": agora}})
         await registrar("nao_identificado_apagado_prazo", None, "pessoa", p["_id"], {"dias": dias, "pessoa": rotulo(p)})
         apagadas += 1
     return apagadas
+
+
+async def apagar_midias_pessoa(p: dict) -> None:
+    """Foto e vídeo da pessoa e os que vieram de pessoas juntadas a ela."""
+    await midias.apagar(p.get("foto_id"))
+    await midias.apagar(p.get("video_id"))
+    for m in [*(p.get("outras_fotos") or []), *(p.get("outros_videos") or [])]:
+        await midias.apagar(m["id"])
 
 
 async def apagar_midias_ocorrencia(o: dict) -> None:

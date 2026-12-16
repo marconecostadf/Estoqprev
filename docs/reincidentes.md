@@ -84,3 +84,17 @@ era ampliado, por isso em foto de câmera ficava cheio de pixels. Agora:
 - `python -m scripts.refazer_fotos_rostos` refaz, uma vez, os recortes já gravados a partir das fotos/vídeos da
   ocorrência que ainda existem, e troca a foto da pessoa só quando ela ainda é a cópia exata do recorte antigo
   (foto trocada à mão fica). Ocorrência refeita recebe `fotos_refeitas_em` e não é refeita de novo.
+
+## Juntar duas pessoas (16/12/2026)
+
+A mesma pessoa às vezes é cadastrada duas vezes (pega em dias diferentes, com fotos diferentes). Na tela da pessoa,
+**Juntar com outra pessoa** mostra as pessoas do mesmo mercadinho (busca por nome, apto, telefone ou #número), as duas
+lado a lado, e pergunta qual fica (por padrão, a que já tem nome).
+
+- Tudo da que sai passa para a que fica: ocorrências, orçamentos/dívidas, cobranças, pagamentos, envios ao síndico e
+  assinaturas do rosto (o reconhecimento passa a achar as duas aparências). Sugestão recusada da que sai vale para a que fica.
+- Ficam as duas fotos (regra do Marcone): a foto da que sai vai para **Outras fotos** (`outras_fotos` na pessoa,
+  `GET /api/pessoas/{id}/outras-fotos/{foto}`). O vídeo dela também fica guardado (`outros_videos`). Todas saem no prazo da LGPD.
+- Nome, telefone, apto, observação e responsável são os da que fica; o que estiver vazio nela vem da outra.
+- Só pessoas do mesmo mercadinho; permissão `pessoas`; registro `pessoas_juntadas` na Auditoria; sem desfazer.
+- Rotas: `GET /api/pessoas/{id}/juntar-candidatas?busca=` e `POST /api/pessoas/juntar` (`{"fica_id", "sai_id"}`).
