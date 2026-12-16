@@ -308,9 +308,9 @@ test('dados da pessoa: responsável maior (menor de idade na foto) e observaçã
   await userEvent.type(screen.getByLabelText('Observação'), 'menor de idade')
   await userEvent.click(screen.getByRole('button', { name: 'Salvar dados' }))
   const put = chamadas.find((c) => c.caminho === '/ocorrencias/oc1/pessoa-dados').corpo
-  expect(put).toMatchObject({ responsavel_nome: 'Maria Souza', responsavel_telefone: '61988881111', responsavel_parentesco: 'mãe', observacao: 'menor de idade', nome: '' })
+  expect(put).toMatchObject({ responsavel_nome: 'Maria Souza', responsavel_telefone: '(61) 98888-1111', responsavel_parentesco: 'mãe', observacao: 'menor de idade', nome: '' })
   const dados = await screen.findByTestId('dados-pessoa')
-  expect(dados).toHaveTextContent('Maria Souza (mãe) · tel. 5561988881111')
+  expect(dados).toHaveTextContent('Maria Souza (mãe) · tel. (61) 98888-1111')
   expect(dados).toHaveTextContent('a cobrança vai para o responsável')
 })
 
