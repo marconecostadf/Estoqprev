@@ -8,7 +8,7 @@ import SoltarArquivo from '../componentes/SoltarArquivo'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { ehPC, enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
-import { dataHora, real } from '../formatos'
+import { dataHora, real, mascaraTelefone } from '../formatos'
 import CampoBusca from '../componentes/CampoBusca'
 import JuntarPessoas from '../componentes/JuntarPessoas'
 import { MidiaProtegida } from '../componentes/Midia'
@@ -50,7 +50,7 @@ function NovaPessoa({ mercadinhos, aoCriar, aoCancelar, aoAbrir }) {
   const [foto, setFoto] = useState(null)
   const [previa, setPrevia] = useState(null)
   const [erro, setErro] = useState('')
-  const campo = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const campo = (k) => (e) => setF({ ...f, [k]: k === 'telefone' ? mascaraTelefone(e.target.value) : e.target.value })
   useEffect(() => () => previa && URL.revokeObjectURL(previa), [previa])
 
   async function enviar(e) {
@@ -131,7 +131,7 @@ function Detalhe({ id, voltar, abrirOutra }) {
   const editar = pode('pessoas')
 
   const carregar = useCallback(() => {
-    api(`/pessoas/${id}`).then((x) => { setD(x); setEdit({ nome: x.pessoa.nome || '', telefone: x.pessoa.telefone || '', apartamento: x.pessoa.apartamento || '', observacao: x.pessoa.observacao || '', responsavel_nome: x.pessoa.responsavel_nome || '', responsavel_telefone: x.pessoa.responsavel_telefone || '', responsavel_parentesco: x.pessoa.responsavel_parentesco || '' }) }).catch((e) => setErro(e.message))
+    api(`/pessoas/${id}`).then((x) => { setD(x); setEdit({ nome: x.pessoa.nome || '', telefone: mascaraTelefone(x.pessoa.telefone), apartamento: x.pessoa.apartamento || '', observacao: x.pessoa.observacao || '', responsavel_nome: x.pessoa.responsavel_nome || '', responsavel_telefone: mascaraTelefone(x.pessoa.responsavel_telefone), responsavel_parentesco: x.pessoa.responsavel_parentesco || '' }) }).catch((e) => setErro(e.message))
     if (editar) api(`/pessoas/${id}/orcamento`).then(setAberto).catch(() => {})
   }, [id, editar])
   useEffect(() => { carregar() }, [carregar])
@@ -161,8 +161,8 @@ function Detalhe({ id, voltar, abrirOutra }) {
         <div className="pessoa-dados">
           <h3>{p.rotulo || p.nome || 'Pessoa não identificada'}</h3>
           {!p.nome && <p className="sutil">Ainda sem nome. Quando souber quem é, preencha os dados abaixo: todo o histórico fica junto.</p>}
-          <div className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}{p.telefone ? ` · ${p.telefone}` : ''}</div>
-          {p.responsavel_nome && <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone ? ` · ${p.responsavel_telefone}` : ''}</div>}
+          <div className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}{p.telefone ? ` · ${mascaraTelefone(p.telefone)}` : ''}</div>
+          {p.responsavel_nome && <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone ? ` · ${mascaraTelefone(p.responsavel_telefone)}` : ''}</div>}
           {p.observacao && <div className="sutil">{p.observacao}</div>}
           <div className="sutil">Cadastrada em {dataHora(p.criado_em)} por {p.criado_por_nome}</div>
           {p.tem_video && <Midia pessoaId={id} tipo="video" versao={versao} />}
@@ -203,13 +203,13 @@ function Detalhe({ id, voltar, abrirOutra }) {
           <h3>Dados da pessoa</h3>
           <div className="linha-campos">
             <label>Nome<input value={edit.nome} onChange={(e) => setEdit({ ...edit, nome: e.target.value })} /></label>
-            <label>Telefone (WhatsApp)<input value={edit.telefone} onChange={(e) => setEdit({ ...edit, telefone: e.target.value })} inputMode="tel" /></label>
+            <label>Telefone (WhatsApp)<input value={edit.telefone} onChange={(e) => setEdit({ ...edit, telefone: mascaraTelefone(e.target.value) })} inputMode="tel" placeholder="(61) 99999-9999" /></label>
             <label>Apartamento<input value={edit.apartamento} onChange={(e) => setEdit({ ...edit, apartamento: e.target.value })} /></label>
           </div>
           <p className="sutil">Responsável pela dívida, quando não é a pessoa da foto (ex.: menor de idade). A cobrança vai para ele.</p>
           <div className="linha-campos">
             <label>Nome do responsável<input value={edit.responsavel_nome} onChange={(e) => setEdit({ ...edit, responsavel_nome: e.target.value })} /></label>
-            <label>Telefone do responsável<input value={edit.responsavel_telefone} onChange={(e) => setEdit({ ...edit, responsavel_telefone: e.target.value })} inputMode="tel" /></label>
+            <label>Telefone do responsável<input value={edit.responsavel_telefone} onChange={(e) => setEdit({ ...edit, responsavel_telefone: mascaraTelefone(e.target.value) })} inputMode="tel" placeholder="(61) 99999-9999" /></label>
             <label>Parentesco<input value={edit.responsavel_parentesco} onChange={(e) => setEdit({ ...edit, responsavel_parentesco: e.target.value })} placeholder="ex.: mãe, pai" /></label>
           </div>
           <label>Observação<input value={edit.observacao} onChange={(e) => setEdit({ ...edit, observacao: e.target.value })} /></label>

@@ -17,3 +17,17 @@ export function doisNomes(nome) {
   }
   return saida.join(' ')
 }
+
+// Máscara do telefone da pessoa (16/12/2026): (61) 99999-9999 para celular, (61) 3333-4444 para fixo.
+// Guarda só até 11 dígitos (DDD + número); um "55" do país na frente é tirado.
+export function mascaraTelefone(texto) {
+  let d = String(texto || '').replace(/\D/g, '')
+  if (d.length > 11 && d.startsWith('55')) d = d.slice(2)
+  d = d.slice(0, 11)
+  if (!d) return ''
+  if (d.length <= 2) return `(${d}`
+  const ddd = d.slice(0, 2), n = d.slice(2)
+  if (n.length <= 4) return `(${ddd}) ${n}`
+  const corte = n.length === 9 ? 5 : 4
+  return `(${ddd}) ${n.slice(0, corte)}-${n.slice(corte)}`
+}

@@ -12,7 +12,7 @@ import SoltarArquivo from '../componentes/SoltarArquivo'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { useAuth } from '../auth'
-import { dataBR, dataHora, real } from '../formatos'
+import { dataBR, dataHora, real, mascaraTelefone } from '../formatos'
 import * as rascunho from '../rascunhoOcorrencia'
 
 const toque = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
@@ -333,11 +333,11 @@ function DadosPessoa({ d, setD }) {
   const [salvando, setSalvando] = useState(false)
   if (!p) return null
   function abrir() {
-    setF({ nome: vazio(p.nome), telefone: vazio(p.telefone), apartamento: vazio(p.apartamento), observacao: vazio(p.observacao),
-      responsavel_nome: vazio(p.responsavel_nome), responsavel_telefone: vazio(p.responsavel_telefone), responsavel_parentesco: vazio(p.responsavel_parentesco) })
+    setF({ nome: vazio(p.nome), telefone: mascaraTelefone(p.telefone), apartamento: vazio(p.apartamento), observacao: vazio(p.observacao),
+      responsavel_nome: vazio(p.responsavel_nome), responsavel_telefone: mascaraTelefone(p.responsavel_telefone), responsavel_parentesco: vazio(p.responsavel_parentesco) })
     setOutro(!!(p.responsavel_nome || p.responsavel_telefone)); setErro(''); setOk(''); setEditando(true)
   }
-  const campo = (k) => ({ value: f[k] || '', onChange: (e) => setF({ ...f, [k]: e.target.value }) })
+  const campo = (k) => ({ value: f[k] || '', onChange: (e) => setF({ ...f, [k]: /telefone/.test(k) ? mascaraTelefone(e.target.value) : e.target.value }) })
   async function salvar(e) {
     e.preventDefault(); setErro(''); setSalvando(true)
     const corpo = outro ? f : { ...f, responsavel_nome: '', responsavel_telefone: '', responsavel_parentesco: '' }
@@ -347,12 +347,12 @@ function DadosPessoa({ d, setD }) {
     } catch (err) { setErro(err.message) } finally { setSalvando(false) }
   }
   if (!editando) {
-    const contato = [p.telefone && `tel. ${p.telefone}`, p.apartamento && `apto ${p.apartamento}`].filter(Boolean).join(' · ')
+    const contato = [p.telefone && `tel. ${mascaraTelefone(p.telefone)}`, p.apartamento && `apto ${p.apartamento}`].filter(Boolean).join(' · ')
     return (
       <div className="dados-pessoa" data-testid="dados-pessoa">
         <div className="sutil">{contato || 'Sem telefone nem apartamento.'}{p.observacao ? ` · ${p.observacao}` : ''}</div>
         {p.responsavel_nome || p.responsavel_telefone
-          ? <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone ? ` · tel. ${p.responsavel_telefone}` : ''} <span className="sutil">· a cobrança vai para o responsável</span></div>
+          ? <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone ? ` · tel. ${mascaraTelefone(p.responsavel_telefone)}` : ''} <span className="sutil">· a cobrança vai para o responsável</span></div>
           : null}
         <button type="button" className="link" onClick={abrir}>Editar dados da pessoa</button>
         <Aviso ok={ok} />
