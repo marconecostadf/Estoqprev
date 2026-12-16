@@ -10,6 +10,8 @@ import { ehPC, enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { dataHora, real } from '../formatos'
 import CampoBusca from '../componentes/CampoBusca'
+import JuntarPessoas from '../componentes/JuntarPessoas'
+import { MidiaProtegida } from '../componentes/Midia'
 
 const SITUACAO = { aberto: 'Em montagem', pendente: 'Evento/pendente', pago: 'Recuperado', cancelado: 'Cancelado' }
 
@@ -117,7 +119,7 @@ function Sindico({ d, setOk, setErro, recarregar }) {
   )
 }
 
-function Detalhe({ id, voltar }) {
+function Detalhe({ id, voltar, abrirOutra }) {
   const { pode } = useAuth()
   const [d, setD] = useState(null)
   const [aberto, setAberto] = useState(null)
@@ -125,6 +127,7 @@ function Detalhe({ id, voltar }) {
   const [versao, setVersao] = useState(0)
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
+  const [juntando, setJuntando] = useState(false)
   const editar = pode('pessoas')
 
   const carregar = useCallback(() => {
@@ -173,6 +176,28 @@ function Detalhe({ id, voltar }) {
           )}
         </div>
       </div>
+      {p.outras_fotos?.length > 0 && (
+        <div className="cartao">
+          <h3>Outras fotos ({p.outras_fotos.length})</h3>
+          <ul className="miniaturas">
+            {p.outras_fotos.map((f) => (
+              <li key={f.id} data-testid="outra-foto">
+                <MidiaProtegida caminho={`/pessoas/${id}/outras-fotos/${f.id}`} alt={`Foto de ${f.de || 'outra pessoa'}`} />
+                <span className="sutil">era {f.de}{f.em ? ` · juntada em ${dataHora(f.em)}` : ''}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {editar && !juntando && <button type="button" className="secundario" onClick={() => setJuntando(true)}>Juntar com outra pessoa</button>}
+      {editar && juntando && (
+        <JuntarPessoas pessoa={{ ...p, ocorrencias: d.ocorrencias.length, saldo_pendente: d.orcamentos.filter((o) => o.situacao === 'pendente').reduce((s, o) => s + (o.saldo || 0), 0) }} aoFechar={() => setJuntando(false)}
+          aoJuntar={(r) => {
+            setJuntando(false)
+            if (r.pessoa.id !== id) abrirOutra(r.pessoa.id)
+            else { setOk(`Pessoas juntadas: ${r.movidos.ocorrencias} ocorrência(s) e ${r.movidos.orcamentos} dívida(s) passaram para ${r.pessoa.rotulo}.`); setVersao(versao + 1); carregar() }
+          }} />
+      )}
       {editar && edit && (
         <form className="cartao formulario" onSubmit={salvar} aria-label="Dados da pessoa">
           <h3>Dados da pessoa</h3>
@@ -261,7 +286,7 @@ export default function Pessoas() {
   }, [filtro])
   useEffect(() => { if (!aberta) carregar() }, [carregar, aberta])
 
-  if (aberta) return <section><h2>Pessoas</h2><Detalhe id={aberta} voltar={() => setAberta(null)} /></section>
+  if (aberta) return <section><h2>Pessoas</h2><Detalhe key={aberta} id={aberta} voltar={() => setAberta(null)} abrirOutra={(pid) => setParams({ id: pid }, { replace: true, state: location.state })} /></section>
   return (
     <section>
       <div className="cabecalho">
