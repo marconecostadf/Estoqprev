@@ -283,13 +283,14 @@ test('Pessoas: quem pagou tudo fica na aba Recebidos e o reincidente aparece mar
     'GET /auth/eu': () => [200, U],
     'GET /pessoas': (_, caminho) => [200, caminho.includes('aba=recebidos')
       ? { pessoas: [{ ...PESSOA, id: 'p2', nome: 'Quitou', saldo_pendente: 0, recebido_em: '2026-12-06T15:00:00Z', ocorrencias: 1 }], mercadinhos: MERCS }
-      : { pessoas: [{ ...PESSOA, saldo_pendente: 11, reincidente: true, ocorrencias: 2, enviado_sindico_em: '2026-12-10T13:00:00Z' }], mercadinhos: MERCS }],
+      : { pessoas: [{ ...PESSOA, saldo_pendente: 11, reincidente: true, ocorrencias: 2, eventos: 2, valor_eventos: 35.5, enviado_sindico_em: '2026-12-10T13:00:00Z' }], mercadinhos: MERCS }],
   })
   renderizar('/pessoas', { logadoComo: U })
   const cartao = await screen.findByTestId('pessoa')
   expect(cartao).toHaveTextContent('Deve R$ 11,00')
   expect(cartao).toHaveTextContent(`Enviado ao síndico em ${new Date('2026-12-10T13:00:00Z').toLocaleString('pt-BR')}`)
   expect(cartao).toHaveTextContent('Reincidente · 2 ocorrências')
+  expect(screen.getByTestId('eventos-pessoa')).toHaveTextContent('2 eventos · total R$ 35,50')
   await userEvent.click(screen.getByRole('tab', { name: 'Recebidos' }))
   expect(await screen.findByText('Quitou')).toBeInTheDocument()
   expect(screen.getByTestId('pessoa')).toHaveTextContent('Pago em')

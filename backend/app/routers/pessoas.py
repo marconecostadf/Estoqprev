@@ -281,8 +281,22 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None,
         if datas:
             atual = enviados.get(e["pessoa_id"])
             enviados[e["pessoa_id"]] = max([*datas, atual]) if atual else max(datas)
+    # 19/12/2026: o card mostra a quantidade de eventos (ocorrências concluídas) e o valor total deles,
+    # com o mesmo valor que aparece em cada ocorrência ao abrir a pessoa (total do orçamento da ocorrência)
+    ocs = [o async for o in db.ocorrencias.find({"pessoa_id": {"$in": [p["_id"] for p in docs]}, "situacao": "concluida"},
+                                                {"pessoa_id": 1, "orcamento_id": 1, "total": 1})]
+    total_orc = {o["_id"]: o.get("total") async for o in db.orcamentos.find(
+        {"_id": {"$in": [o["orcamento_id"] for o in ocs if o.get("orcamento_id")]}}, {"total": 1})}
+    eventos: dict = {}
+    for o in ocs:
+        qtd, soma = eventos.get(o["pessoa_id"], (0, 0.0))
+        valor = total_orc.get(o.get("orcamento_id"), o.get("total"))
+        eventos[o["pessoa_id"]] = (qtd + 1, soma + (valor or 0))
     for p in docs:
         d = _pessoa_saida(p)
+        qtd, soma = eventos.get(p["_id"], (0, 0.0))
+        d["eventos"] = qtd
+        d["valor_eventos"] = round(soma, 2)
         d["enviado_sindico_em"] = enviados.get(p["_id"])
         d["saldo_pendente"] = await saldo_pendente(p["_id"])
         d["ocorrencias"] = await db.ocorrencias.count_documents({"pessoa_id": p["_id"]})
