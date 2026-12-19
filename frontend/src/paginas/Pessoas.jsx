@@ -325,6 +325,7 @@ export default function Pessoas() {
               {p.tem_foto ? <Midia pessoaId={p.id} /> : <div className="midia-vazia">Foto apagada</div>}
               <strong>{p.rotulo || p.nome || 'Não identificada'}</strong>
               <span className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · ${p.apartamento}` : ''}</span>
+              <span data-testid="eventos-pessoa">{p.eventos ?? 0} {(p.eventos ?? 0) === 1 ? 'evento' : 'eventos'} · total <strong>{real(p.valor_eventos || 0)}</strong></span>
               {filtro.aba === 'recebidos'
                 ? <span className="etiqueta verde">Pago{p.recebido_em ? ` em ${dataHora(p.recebido_em)}` : ''}</span>
                 : p.saldo_pendente > 0 ? <span className="etiqueta vermelho">Deve {real(p.saldo_pendente)}</span> : <span className="etiqueta cinza">Sem pendência</span>}
