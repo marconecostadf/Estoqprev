@@ -299,40 +299,47 @@ test('Pessoas: quem pagou tudo fica na aba Recebidos e o reincidente aparece mar
   expect(chamadas.some((c) => c.caminho.startsWith('/pessoas?') && c.caminho.includes('aba=recebidos'))).toBe(true)
 })
 
-test('contato: ícones ao lado do nome (uma cobrança) ou do evento (grupo) marcam "Entrado em contato" e dá para desfazer', async () => {
+test('contato: ícones ao lado do nome da pessoa, também no grupo; sem telefone levam ao cadastro', async () => {
   const p = (id, pessoa, extra = {}) => ({ ...PEND, id, pessoa_id: pessoa, tem_foto: false, pix: null, contatos: [], ...extra })
-  let lista = [p('o1', 'p1', { pessoa_nome: 'Ana', ocorrencia_numero: 5 }), p('o2', 'p2', { pessoa_nome: 'Bruno', ocorrencia_numero: 7 }),
-    p('o3', 'p2', { pessoa_nome: 'Bruno', ocorrencia_numero: 8 }), p('o4', 'p4', { pessoa_nome: 'Caio', pessoa_telefone: null })]
+  let lista = [p('o1', 'p1', { pessoa_nome: 'Ana' }), p('o2', 'p2', { pessoa_nome: 'Bruno', ocorrencia_numero: 7 }),
+    p('o3', 'p2', { pessoa_nome: 'Bruno', ocorrencia_numero: 8, saldo: 5, itens: [{ quantidade: 1, produto_nome: 'Pipoca Bacon' }] }),
+    p('o4', 'p4', { pessoa_nome: 'Caio', pessoa_telefone: null }), p('o5', 'p4', { pessoa_nome: 'Caio', pessoa_telefone: null })]
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
-    'GET /cobranca/pendencias': () => [200, { pendencias: lista, total_pendente: 52.8, mercadinhos: MERCS }],
-    'GET /cobranca/indicadores': () => [200, { recuperado: 0, pendente: 52.8, por_mercadinho: [] }],
+    'GET /cobranca/pendencias': () => [200, { pendencias: lista, total_pendente: 57.8, mercadinhos: MERCS }],
+    'GET /cobranca/indicadores': () => [200, { recuperado: 0, pendente: 57.8, por_mercadinho: [] }],
     'POST /cobranca/contatos': (c) => {
-      lista = lista.map((o) => (c.orcamento_ids.includes(o.id) ? { ...o, contatos: [{ id: 'c1', canal: c.canal, data: '2026-12-22T13:00:00Z', funcionario_nome: 'Admin Teste' }] } : o))
+      const novo = { id: `c-${c.orcamento_ids[0]}`, canal: c.canal, data: '2026-12-22T13:00:00Z', funcionario_nome: 'Admin Teste', orcamento_ids: c.orcamento_ids }
+      lista = lista.map((o) => (c.orcamento_ids.includes(o.id) ? { ...o, contatos: [novo] } : o))
       return [201, { pendencias: lista.filter((o) => c.orcamento_ids.includes(o.id)) }]
     },
-    'DELETE /cobranca/contatos/c1': () => { lista = lista.map((o) => ({ ...o, contatos: [] })); return [200, { pendencias: lista.filter((o) => o.id === 'o1') }] },
+    'DELETE /cobranca/contatos/c-o1': () => [200, { pendencias: [p('o1', 'p1', { pessoa_nome: 'Ana' })] }],
   })
   renderizar('/cobranca', { logadoComo: U })
-  const cartoes = await screen.findAllByTestId('pendencia')
-  const [ana, bruno7, bruno8, caio] = cartoes
-  const zap = within(ana).getByRole('link', { name: 'Cobrar Ana (evento #5) pelo WhatsApp' })
+  const ana = (await screen.findAllByTestId('pendencia'))[0]
+  const [bruno, caio] = screen.getAllByTestId('grupo-pessoa')
+  const zap = within(ana).getByRole('link', { name: 'Cobrar Ana pelo WhatsApp' })
   expect(zap).toHaveAttribute('href', PEND.whatsapp_url)
-  expect(zap.closest('.nome-contato')).toHaveTextContent('Ana')
-  // no grupo, os ícones ficam ao lado de cada evento
-  expect(within(bruno8).getByRole('link', { name: 'Ligar para Bruno (evento #8)' }).closest('.nome-contato')).toHaveTextContent('Evento #8')
-  expect(within(caio).queryByRole('link', { name: /Ligar para/ })).not.toBeInTheDocument()
-  expect(screen.queryByTestId('marca-contato')).not.toBeInTheDocument()
-
   await userEvent.click(zap)
   expect(chamadas.at(-1)).toMatchObject({ metodo: 'POST', caminho: '/cobranca/contatos', corpo: { orcamento_ids: ['o1'], canal: 'whatsapp' } })
   expect(await within(ana).findByTestId('marca-contato')).toHaveTextContent('Entrado em contato em')
   await userEvent.click(within(ana).getByRole('button', { name: 'Desfazer' }))
   await waitFor(() => expect(within(ana).queryByTestId('marca-contato')).not.toBeInTheDocument())
 
-  const tel = within(bruno8).getByRole('link', { name: 'Ligar para Bruno (evento #8)' })
+  // grupo: um par de ícones só, no cabeçalho, com a mensagem de todas as cobranças
+  const zapGrupo = within(bruno).getByRole('link', { name: 'Cobrar Bruno pelo WhatsApp' })
+  expect(zapGrupo.closest('.grupo-topo')).toHaveTextContent('Bruno')
+  const texto = decodeURIComponent(zapGrupo.getAttribute('href').split('text=')[1])
+  expect(zapGrupo.getAttribute('href')).toMatch(/^https:\/\/wa\.me\/5561999991234\?text=/)
+  expect(texto).toContain('• 2x Coca-Cola 350ml')
+  expect(texto).toContain('• 1x Pipoca Bacon')
+  expect(texto.replace(/\u00a0/g, ' ')).toContain('Total: R$ 18,20.')
+  const tel = within(bruno).getByRole('link', { name: 'Ligar para Bruno' })
   expect(tel).toHaveAttribute('href', 'tel:+5561999991234')
   await userEvent.click(tel)
-  expect(await within(bruno8).findByTestId('marca-contato')).toHaveTextContent('telefone')
-  expect(within(bruno7).queryByTestId('marca-contato')).not.toBeInTheDocument()
+  expect(chamadas.at(-1).corpo).toEqual({ orcamento_ids: ['o2', 'o3'], canal: 'telefone' })
+  expect(await within(bruno).findAllByTestId('marca-contato')).toHaveLength(1)
+
+  // sem telefone: os ícones aparecem e levam ao cadastro da pessoa
+  expect(within(caio).getByRole('link', { name: 'Cadastrar telefone de Caio' })).toHaveAttribute('href', '/pessoas?id=p4')
 })

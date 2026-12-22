@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../api'
-import { dataHora, mascaraTelefone } from '../formatos'
+import { dataHora, mascaraTelefone, real } from '../formatos'
 
 export const CANAL_CONTATO = { whatsapp: 'WhatsApp', telefone: 'telefone' }
 
@@ -15,14 +16,42 @@ const IconeTelefone = () => (
   <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2z" /></svg>
 )
 
-// Ícones de WhatsApp e telefone ao lado do nome (ou do evento, no grupo). Sem telefone cadastrado, não aparecem.
-export function IconesContato({ o, aoContatar }) {
-  if (!o.pessoa_telefone) return null
-  const quem = `${o.responsavel_nome || o.pessoa_nome || 'pessoa não identificada'}${o.ocorrencia_numero ? ` (evento #${o.ocorrencia_numero})` : ''}`
+// Mensagem de todas as cobranças da pessoa, para o ícone do grupo. Sem valor unitário, como a mensagem do servidor
+// (mensagem_grupo em cobranca.py). Montada aqui com o que está na tela, para não cobrar o que acabou de ser pago.
+export function urlDoGrupo(itens) {
+  const o = itens[0]
+  // já existe um Pix único com exatamente estas cobranças: a mensagem do servidor leva o código dele
+  const px = o.pix
+  if (px?.grupo_id && !px.desatualizado && px.orcamento_ids?.length === itens.length && itens.every((x) => px.orcamento_ids.includes(x.id) && !x.link_ativo)) return o.whatsapp_url
+  const nome = o.responsavel_nome || o.pessoa_nome
+  const quem = o.responsavel_nome ? (o.pessoa_nome ? ` por ${o.pessoa_nome}` : ' por pessoa sob sua responsabilidade') : ''
+  const pago = itens.reduce((t, x) => t + (x.pago || 0), 0)
+  const falta = itens.reduce((t, x) => t + x.saldo, 0)
+  const eventos = itens.map((x) => `Em ${new Date(x.evento_em || x.fechado_em).toLocaleDateString('pt-BR')} (${x.mercadinho_nome}):\n`
+    + x.itens.filter((i) => i.tipo !== 'pago').map((i) => `• ${i.quantidade}x ${i.produto_nome}`).join('\n'))
+  const texto = `Olá${nome ? `, ${nome}` : ''}! Nos mercadinhos houve retiradas de produtos${quem} e o pagamento não foi concluído:\n${eventos.join('\n')}\n`
+    + (pago > 0 ? `Já recebemos ${real(pago)}; falta ${real(falta)}.` : `Total: ${real(falta)}.`) + ' Para regularizar, responda esta mensagem.'
+  return `https://wa.me/${o.pessoa_telefone}?text=${encodeURIComponent(texto)}`
+}
+
+// Ícones de WhatsApp e telefone ao lado do nome da pessoa (no grupo, no cabeçalho: valem para todas as cobranças).
+// Sem telefone cadastrado ficam cinza e levam ao cadastro da pessoa.
+export function IconesContato({ o, url, aoContatar }) {
+  const quem = o.responsavel_nome || o.pessoa_nome || 'pessoa não identificada'
+  if (!o.pessoa_telefone) {
+    return (
+      <Link className="icones-contato sem-telefone" to={`/pessoas?id=${o.pessoa_id}`} state={{ daLista: true }}
+        aria-label={`Cadastrar telefone de ${quem}`} title="Sem telefone. Toque para cadastrar.">
+        <span className="icone-contato"><IconeWhatsApp /></span>
+        <span className="icone-contato"><IconeTelefone /></span>
+        <span className="cadastrar">Cadastrar telefone</span>
+      </Link>
+    )
+  }
   const fone = mascaraTelefone(o.pessoa_telefone)
   return (
     <span className="icones-contato">
-      <a className="icone-contato whatsapp" href={o.whatsapp_url} target="_blank" rel="noreferrer" onClick={() => aoContatar('whatsapp')}
+      <a className="icone-contato whatsapp" href={url || o.whatsapp_url} target="_blank" rel="noreferrer" onClick={() => aoContatar('whatsapp')}
         aria-label={`Cobrar ${quem} pelo WhatsApp`} title={`WhatsApp ${fone}`}><IconeWhatsApp /></a>
       <a className="icone-contato telefone" href={`tel:+${o.pessoa_telefone}`} onClick={() => aoContatar('telefone')}
         aria-label={`Ligar para ${quem}`} title={`Ligar para ${fone}`}><IconeTelefone /></a>

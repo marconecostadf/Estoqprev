@@ -139,7 +139,7 @@ Também é preciso instalar o `boto3`. Antes de ligar, veja a base legal da LGPD
 - **"É esta pessoa":** abre o cadastro existente, e a foto nova não é guardada. Se quiser trocar a foto, use o cadastro.
 
 ### Contato de cobrança (22/12/2026)
-- Na Cobrança, ícones de **WhatsApp** e **telefone** ao lado do nome da pessoa (uma cobrança) ou ao lado de cada evento (grupo com várias). Só aparecem quando há telefone; se houver responsável, o telefone é o dele.
+- Na Cobrança, ícones de **WhatsApp** e **telefone** ao lado do nome da pessoa (uma cobrança) ou no cabeçalho do grupo (várias cobranças; a mensagem lista todas e o contato vale para todas). Sem telefone, ficam cinza e levam ao cadastro da pessoa; se houver responsável, o telefone é o dele.
 - Tocar no ícone (ou em "Enviar no WhatsApp") marca **Entrado em contato** com data, meio e operador. **Desfazer** tira a última marca. O mesmo toque em até 2 minutos não conta de novo.
 - O card da pessoa em Pessoas e orçamento mostra o último contato; ao abrir a pessoa, aparece a lista **Contatos de cobrança**.
 - Coleção `contatos_cobranca`; permissão: a mesma da Cobrança.

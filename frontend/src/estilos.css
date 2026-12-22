@@ -588,4 +588,7 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .icone-contato { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; color: #fff; }
 .icone-contato.whatsapp { background: #16a34a; }
 .icone-contato.telefone { background: #1d4ed8; }
+.icones-contato.sem-telefone { align-items: center; text-decoration: none; }
+.sem-telefone .icone-contato { background: #9ca3af; }
+.sem-telefone .cadastrar { font-size: .85rem; text-decoration: underline; }
 .marca-contato { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }

@@ -4,7 +4,7 @@ import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import Midia from '../componentes/Midia'
 import { dataHora, numeroBR, real } from '../formatos'
-import { IconesContato, MarcaContato, registrarContato } from '../componentes/ContatoCobranca'
+import { IconesContato, MarcaContato, registrarContato, urlDoGrupo } from '../componentes/ContatoCobranca'
 import { baixarRelatorioCobranca } from '../relatorioCobranca'
 
 const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix direto', cartao: 'Cartão', outro: 'Outro' }
@@ -47,6 +47,9 @@ function PixBloco({ px, titulo, aoDarBaixa, extra }) {
     </div>
   )
 }
+
+// Contato feito pelo nome no grupo vale para várias cobranças: a marca aparece uma vez só, no cabeçalho do grupo.
+const doGrupo = (c) => c.orcamento_ids?.length > 1
 
 function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPix }) {
   const [valorLink, setValorLink] = useState('')
@@ -98,7 +101,7 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
         <div className="pendencia-info">
           <span className="nome-contato"><strong>{o.pessoa_nome || 'Pessoa não identificada'}</strong>{!noGrupo && <IconesContato o={o} aoContatar={contatar} />}</span>
           <span className="sutil">{o.mercadinho_nome}{o.pessoa_apartamento ? ` · apto ${o.pessoa_apartamento}` : ''}{o.pessoa_telefone ? ` · ${o.pessoa_telefone}` : ' · sem telefone'}</span>
-          <span className="nome-contato"><span className="sutil">Evento{o.ocorrencia_numero ? ` #${o.ocorrencia_numero}` : ''} em {dataHora(o.evento_em || o.fechado_em)}</span>{noGrupo && <IconesContato o={o} aoContatar={contatar} />}</span>
+          <span className="sutil">Evento{o.ocorrencia_numero ? ` #${o.ocorrencia_numero}` : ''} em {dataHora(o.evento_em || o.fechado_em)}</span>
         </div>
         <div className="pendencia-valor">
           <span className="sutil">falta</span>
@@ -106,7 +109,7 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
           {o.pago > 0 && <span className="sutil">pago {real(o.pago)} de {real(o.total)}</span>}
         </div>
       </div>
-      <MarcaContato contatos={o.contatos} aoMudar={aoMudar} aoErro={setErro} />
+      <MarcaContato contatos={noGrupo ? o.contatos?.filter((c) => !doGrupo(c)) : o.contatos} aoMudar={aoMudar} aoErro={setErro} />
       <ul className="mini">
         {o.itens.map((i, k) => <li key={k}>{i.quantidade}x {i.produto_nome}{i.tipo === 'pago' ? ' (pagou no caixa)' : ''}{i.quantidade_paga ? ` (${i.quantidade_paga} pago)` : ''}{i.preco_cobrado != null ? ` · ${real(i.quantidade * i.preco_cobrado)}` : ''}</li>)}
       </ul>
@@ -173,10 +176,11 @@ function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, chil
       if (r.pendencias.length) { setOk('Pix com o total gerado. Envie pelo WhatsApp.'); aoGerarPix?.(r) }
     } catch (e) { setErro(e.message) }
   }
-  async function contatarGrupo() {
+  const contatos = [...new Map(itens.flatMap((x) => x.contatos || []).filter(doGrupo).map((c) => [c.id, c])).values()]
+    .sort((a, b) => String(b.data).localeCompare(String(a.data)))
+  async function contatar(canal, ids = itens.map((x) => x.id)) {
     setErro('')
-    const ids = itens.filter((x) => comPix.pix.orcamento_ids?.includes(x.id)).map((x) => x.id)
-    try { aoMudar(await registrarContato(ids.length ? ids : [comPix.id], 'whatsapp')) } catch (e) { setErro(`O contato não foi marcado: ${e.message}`) }
+    try { aoMudar(await registrarContato(ids, canal)) } catch (e) { setErro(`O contato não foi marcado: ${e.message}`) }
   }
   async function baixaTudo() {
     setErro(''); setOk('')
@@ -193,14 +197,15 @@ function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, chil
           <input type="checkbox" checked={todas} onChange={() => aoMarcarGrupo(!todas)} aria-label={`Marcar todas de ${nome}`} />
         </label>
         <div className="pendencia-info">
-          <strong>{nome}</strong>
+          <span className="nome-contato"><strong>{nome}</strong><IconesContato o={o} url={o.pessoa_telefone && urlDoGrupo(itens)} aoContatar={(canal) => contatar(canal)} /></span>
           <span className="sutil">{itens.length} cobranças{o.pessoa_apartamento ? ` · apto ${o.pessoa_apartamento}` : ''}{o.pessoa_telefone ? ` · ${o.pessoa_telefone}` : ' · sem telefone'}</span>
         </div>
         <div className="pendencia-valor"><span className="sutil">total</span><strong>{real(total)}</strong></div>
       </div>
+      <MarcaContato contatos={contatos} aoMudar={aoMudar} aoErro={setErro} />
       {comPix
         ? <PixBloco px={comPix.pix} titulo={`Pix de ${comPix.pix.orcamento_ids?.length || itens.length} cobranças`} aoDarBaixa={baixaTudo}
-            extra={o.pessoa_telefone ? <a className="botao whatsapp" href={comPix.whatsapp_url} target="_blank" rel="noreferrer" onClick={contatarGrupo}>Enviar no WhatsApp</a> : null} />
+            extra={o.pessoa_telefone ? <a className="botao whatsapp" href={comPix.whatsapp_url} target="_blank" rel="noreferrer" onClick={() => contatar('whatsapp', comPix.pix.orcamento_ids)}>Enviar no WhatsApp</a> : null} />
         : null}
       <Aviso erro={erro} ok={ok} />
       <div className="acoes">
