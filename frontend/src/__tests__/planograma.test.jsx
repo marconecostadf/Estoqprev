@@ -39,10 +39,10 @@ test('mostra a rodada do central e não deixa escolher mercadinho que já enviou
 
 test('confere, mostra o que entra e sai da lista e confirma', async () => {
   const chamadas = backend({
-    'POST /planograma/previa': () => [200, { ok: true, mercadinho: { id: 'm2', nome: 'Lago Sul' }, central: { ja_enviou_nesta_rodada: false },
+    'POST /planograma/previa': () => [200, { ok: true, mercadinho: { id: 'm2', nome: 'Lago Sul' }, central: { ja_enviou_nesta_rodada: false, entram: [{ codigo: '787', nome: 'TESTE MIOJO' }] },
       lista_mercadinho: { produtos: 369, ficam: 360, entram: [{ codigo: '789', nome: 'TESTE COCA' }], saem: [{ codigo: '788', nome: 'TESTE AGUA' }] } }],
-    'POST /planograma/confirmar': () => [200, { mercadinho: { id: 'm2', nome: 'Lago Sul' }, lista_mercadinho: { produtos: 369, entraram: 1, sairam: 1 },
-      rodada: { ...RODADA, faltam: [] }, pronta_para_atualizar: true }],
+    'POST /planograma/confirmar': () => [200, { mercadinho: { id: 'm2', nome: 'Lago Sul' }, lista_mercadinho: { produtos: 369, entraram: 1, sairam: 1 }, central: { incluidos: 1, reativados: 0 },
+      rodada: { ...RODADA, faltam: [], fora_dos_planogramas: [{ codigo: '5', nome: 'TESTE PIPOCA', saldo: 0 }] }, pronta_para_atualizar: true }],
   })
   renderizar('/planograma', { logadoComo: U })
   const q = await screen.findByTestId('enviar-planograma')
@@ -53,8 +53,9 @@ test('confere, mostra o que entra e sai da lista e confirma', async () => {
   const p = await within(q).findByTestId('previa-planograma')
   expect(p).toHaveTextContent('369 produtos no arquivo. 1 entram, 1 saem e 360 continuam.')
   expect(p).toHaveTextContent('TESTE COCA')
+  expect(p).toHaveTextContent('Dão entrada no estoque central (1)TESTE MIOJO')
   await userEvent.click(within(q).getByRole('button', { name: 'Confirmar importação' }))
-  expect(await within(q).findByRole('status')).toHaveTextContent('Todos os mercadinhos enviaram: toque em "Atualizar estoque central" na rodada.')
+  expect(await within(q).findByRole('status')).toHaveTextContent('1 produtos novos deram entrada, com saldo 0. Atenção: 1 produtos do estoque central não estão em nenhum planograma e precisam ser removidos. Todos os mercadinhos enviaram: toque em "Atualizar estoque central" na rodada.')
   expect(chamadas.find((c) => c.caminho === '/planograma/confirmar').corpo.mercadinho_id).toBe('m2')
 })
 
@@ -71,11 +72,11 @@ test('exclusão no central só com confirmação, avisando quem tem saldo', asyn
   const ex = await screen.findByTestId('exclusoes-central')
   expect(await within(ex).findByText('Saldo 4 un')).toBeInTheDocument()
   expect(within(ex).queryByText(/TESTE AGUA/)).not.toBeInTheDocument()
-  expect(within(ex).getByRole('button', { name: 'Confirmar exclusão (0)' })).toBeDisabled()
+  expect(within(ex).getByRole('button', { name: 'Confirmar remoção (0)' })).toBeDisabled()
   await userEvent.click(within(ex).getByLabelText('Selecionar todos'))
   expect(within(ex).getByRole('alert')).toHaveTextContent('1 selecionado(s) ainda têm saldo no central (TESTE COCA: 4 un)')
-  await userEvent.click(within(ex).getByRole('button', { name: 'Confirmar exclusão (2)' }))
-  expect(await within(ex).findByRole('status')).toHaveTextContent('2 excluídos do estoque central. Retire do central o saldo de: TESTE COCA (4 un).')
+  await userEvent.click(within(ex).getByRole('button', { name: 'Confirmar remoção (2)' }))
+  expect(await within(ex).findByRole('status')).toHaveTextContent('2 removidos do estoque central. Retire do central o saldo de: TESTE COCA (4 un).')
   expect(chamadas.find((c) => c.caminho === '/planograma/central/excluir').corpo).toEqual({ codigos: ['1', '2'] })
 })
 
@@ -165,7 +166,7 @@ test('rodada completa: botão Atualizar estoque central aparece só quando todos
   let rod = RODADA
   const chamadas = backend({
     'GET /planograma/rodada': () => [200, rod],
-    'POST /planograma/rodada/atualizar-central': () => [200, { incluidos: 5, reativados: 1, atualizados: 360, excluidos_automaticamente: 3, marcados_exclusao: 2 }],
+    'POST /planograma/rodada/atualizar-central': () => [200, { incluidos: 5, reativados: 1, atualizados: 360, marcados_exclusao: 2 }],
   })
   const { unmount } = renderizar('/planograma', { logadoComo: U })
   const r1 = await screen.findByTestId('rodada-central')
@@ -175,7 +176,7 @@ test('rodada completa: botão Atualizar estoque central aparece só quando todos
   renderizar('/planograma', { logadoComo: U })
   const r = await screen.findByTestId('rodada-central')
   await userEvent.click(await within(r).findByRole('button', { name: 'Atualizar estoque central' }))
-  expect(await within(r).findByRole('status')).toHaveTextContent('Estoque central atualizado: 5 incluídos, 1 reativados, 360 atualizados, 3 excluídos sem saldo e 2 com saldo marcados para exclusão.')
+  expect(await within(r).findByRole('status')).toHaveTextContent('Estoque central atualizado: 5 incluídos, 1 reativados, 360 atualizados e 2 fora de todos os planogramas. Confirme a remoção no quadro')
   expect(chamadas.some((c) => c.caminho === '/planograma/rodada/atualizar-central')).toBe(true)
 })
 
@@ -282,4 +283,18 @@ test('validade sem o planograma de hoje: mostra o erro e não deixa confirmar', 
   await userEvent.click(within(q).getByRole('button', { name: 'Conferir validades' }))
   expect(await within(q).findByRole('alert')).toHaveTextContent('Meridian: importe o planograma de hoje antes das datas de validade.')
   expect(within(q).queryByRole('button', { name: 'Confirmar validades' })).not.toBeInTheDocument()
+})
+
+test('avisa os produtos do central fora de todos os planogramas, com e sem saldo', async () => {
+  backend({ 'GET /planograma/rodada': () => [200, { ...RODADA, faltam: [], pronta_para_atualizar: true,
+    fora_dos_planogramas: [{ codigo: '1', nome: 'TESTE MIOJO', saldo: 5 }, { codigo: '2', nome: 'TESTE PIPOCA', saldo: 0 }] }] })
+  renderizar('/planograma', { logadoComo: U })
+  const aviso = await screen.findByTestId('fora-dos-planogramas')
+  expect(aviso).toHaveTextContent('2 produtos do estoque central não estão em nenhum planograma.')
+  expect(aviso).toHaveTextContent('TESTE MIOJO · 1 · saldo 5 un')
+  expect(aviso).toHaveTextContent('TESTE PIPOCA · 2 · sem saldo')
+  // na outra opção o aviso também aparece e leva para o estoque central
+  await userEvent.click(screen.getByLabelText('Lista do mercadinho'))
+  await userEvent.click(within(screen.getByTestId('aviso-remover-central')).getByRole('button', { name: 'Ver no estoque central' }))
+  expect(screen.getByTestId('fora-dos-planogramas')).toBeInTheDocument()
 })
