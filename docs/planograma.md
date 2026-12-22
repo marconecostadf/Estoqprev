@@ -103,3 +103,9 @@ Atualize o app EstoqPrev com a branch indicada pelo Marcone. Ela traz a tela nov
 ```bash
 python -m scripts.apagar_dados_teste --sim
 ```
+
+## Atualização de 22/12/2026: entrada a cada envio e aviso de remoção
+- **Entrada:** cada planograma confirmado já dá entrada no estoque central, com saldo 0, nos produtos que não estão lá. Não espera os outros mercadinhos. Produto que tinha sido removido e voltou no arquivo é reativado. A prévia lista os que vão entrar.
+- **Aviso:** quando todos os mercadinhos ativos enviaram, a tela mostra os produtos do central que não estão em nenhum arquivo, com o saldo de cada um. Vale também para produto com lote no central que nunca entrou na lista.
+- **Remoção:** depois de "Atualizar estoque central", os produtos ficam em **Remover do estoque central**, **com ou sem saldo**, e só saem com a confirmação do usuário. Acabou a saída automática do produto sem saldo.
+- Os lotes e as quantidades do central não são mexidos.

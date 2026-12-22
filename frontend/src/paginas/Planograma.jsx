@@ -49,10 +49,14 @@ function Enviar({ rodada, aoEnviar }) {
       const r = await api('/planograma/confirmar', { metodo: 'POST', formulario: formulario() })
       const l = r.lista_mercadinho
       let msg = `${r.mercadinho.nome}: lista atualizada com ${l.produtos} produtos (${l.entraram} entraram, ${l.sairam} saíram).`
+      const novos = (r.central?.incluidos || 0) + (r.central?.reativados || 0)
+      msg += novos ? ` Estoque central: ${novos} produtos novos deram entrada, com saldo 0.` : ' Estoque central: nenhum produto novo.'
+      const fora = r.rodada.fora_dos_planogramas?.length || 0
       if (r.pronta_para_atualizar) {
+        if (fora) msg += ` Atenção: ${fora} produtos do estoque central não estão em nenhum planograma e precisam ser removidos.`
         msg += ' Todos os mercadinhos enviaram: toque em "Atualizar estoque central" na rodada.'
       } else {
-        msg += ` Estoque central: faltam ${r.rodada.faltam.join(', ')}.`
+        msg += ` Faltam os planogramas de ${r.rodada.faltam.join(', ')}.`
       }
       setOk(msg)
       setPrevia(null); setArquivo(null); setMercadinhoId('')
@@ -67,7 +71,7 @@ function Enviar({ rodada, aoEnviar }) {
     <div className="cartao" data-testid="enviar-planograma">
       <h3>Enviar planograma</h3>
       <p className="onde">No TouchPay: <strong>{ONDE.join(' › ')}</strong> (versão Excel)</p>
-      <p className="sutil">Um arquivo por mercadinho. Ele atualiza a lista e o preço de venda do mercadinho na hora e conta para a rodada do estoque central.</p>
+      <p className="sutil">Um arquivo por mercadinho. Ele atualiza a lista e o preço de venda do mercadinho na hora e dá entrada no estoque central, com saldo 0, nos produtos que ainda não estão lá.</p>
       <p className="sutil">A base precisa estar vazia: antes do primeiro planograma da rodada, toque em <strong>Limpar base</strong>.</p>
       <label htmlFor="plan-merc">Mercadinho deste arquivo</label>
       <select id="plan-merc" value={mercadinhoId} onChange={(e) => { setMercadinhoId(e.target.value); setPrevia(null) }}>
@@ -86,6 +90,7 @@ function Enviar({ rodada, aoEnviar }) {
             {' '}{lm.entram.length} entram, {lm.saem.length} saem e {lm.ficam} continuam.</p>
           <ListaProdutos titulo="Entram na lista" itens={lm.entram} />
           <ListaProdutos titulo="Saem da lista" itens={lm.saem} />
+          <ListaProdutos titulo="Dão entrada no estoque central" itens={previa.central.entram || []} />
           {previa.central.ja_enviou_nesta_rodada && (
             <p className="aviso erro" role="alert">Este mercadinho já enviou o planograma nesta rodada. Só é permitido um arquivo por mercadinho.</p>
           )}
@@ -112,8 +117,9 @@ function Rodada({ rodada, aoMudar }) {
     setErro(''); setOk(''); setOcupado(true)
     try {
       const c = await api('/planograma/rodada/atualizar-central', { metodo: 'POST' })
-      setOk(`Estoque central atualizado: ${c.incluidos} incluídos, ${c.reativados} reativados, ${c.atualizados} atualizados, ` +
-        `${c.excluidos_automaticamente ?? 0} excluídos sem saldo e ${c.marcados_exclusao} com saldo marcados para exclusão.`)
+      setOk(`Estoque central atualizado: ${c.incluidos} incluídos, ${c.reativados} reativados, ${c.atualizados} atualizados e ` +
+        `${c.marcados_exclusao} fora de todos os planogramas.` +
+        (c.marcados_exclusao ? ' Confirme a remoção no quadro "Remover do estoque central".' : ''))
       aoMudar()
     } catch (e) { setErro(e.message) } finally { setOcupado(false) }
   }
@@ -123,10 +129,12 @@ function Rodada({ rodada, aoMudar }) {
     try { await api('/planograma/rodada/cancelar', { metodo: 'POST' }); aoMudar() } catch (e) { setErro(e.message) }
   }
   const u = rodada.ultima_concluida
+  const fora = rodada.fora_dos_planogramas || []
   return (
     <div className="cartao" data-testid="rodada-central">
       <h3>Rodada do estoque central</h3>
-      <p className="sutil">Quando todos os mercadinhos ativos enviarem o planograma, aparece o botão para atualizar o estoque central.
+      <p className="sutil">Cada planograma enviado já dá entrada nos produtos novos. Quando todos os mercadinhos ativos enviarem, o app avisa
+        quais produtos do central não estão em nenhum planograma e aparece o botão para atualizar o estoque central.
         Ele atualiza só a lista de produtos: não mexe na quantidade nem na validade.</p>
       <p><strong>{enviados} de {rodada.mercadinhos.length}</strong> mercadinhos enviaram.</p>
       <ul className="mini">
@@ -138,6 +146,16 @@ function Rodada({ rodada, aoMudar }) {
           </li>
         ))}
       </ul>
+      {fora.length > 0 && (
+        <div className="aviso erro" data-testid="fora-dos-planogramas">
+          <p><strong>{fora.length} produtos do estoque central não estão em nenhum planograma.</strong> Toque em Atualizar estoque central
+            e depois confirme a remoção deles.</p>
+          <details>
+            <summary>Ver produtos ({fora.length})</summary>
+            <ul className="mini">{fora.map((p) => <li key={p.codigo}>{p.nome} · {p.codigo} · {p.saldo > 0 ? `saldo ${p.saldo} un` : 'sem saldo'}</li>)}</ul>
+          </details>
+        </div>
+      )}
       <Aviso erro={erro} ok={ok} />
       {rodada.id && (
         <div className="acoes">
@@ -149,7 +167,7 @@ function Rodada({ rodada, aoMudar }) {
       )}
       {u && (
         <p className="sutil">Última rodada concluída em {dataHora(u.concluida_em)}: {u.resultado.incluidos} incluídos,
-          {' '}{u.resultado.reativados} reativados, {u.resultado.atualizados} atualizados e {u.resultado.marcados_exclusao} marcados para exclusão.</p>
+          {' '}{u.resultado.reativados} reativados, {u.resultado.atualizados} atualizados e {u.resultado.marcados_exclusao} fora de todos os planogramas.</p>
       )}
     </div>
   )
@@ -168,7 +186,7 @@ function Exclusoes({ produtos, aoMudar }) {
     try {
       const r = await api(`/planograma/central/${acao}`, { metodo: 'POST', corpo: { codigos: sel } })
       if (acao === 'excluir') {
-        setOk(`${r.excluidos} excluídos do estoque central.` +
+        setOk(`${r.excluidos} removidos do estoque central.` +
           (r.com_saldo.length ? ` Retire do central o saldo de: ${r.com_saldo.map((p) => `${p.nome} (${p.saldo} un)`).join(', ')}.` : ''))
       } else {
         setOk(`${r.mantidos} mantidos no estoque central.`)
@@ -179,9 +197,9 @@ function Exclusoes({ produtos, aoMudar }) {
 
   return (
     <div className="cartao" data-testid="exclusoes-central">
-      <h3>Marcados para exclusão no estoque central</h3>
-      <p className="sutil">Produtos que não vieram em nenhum planograma mas ainda têm saldo no central (os sem saldo saem sozinhos). Só saem quando você confirmar.
-        Produto com saldo também pode ser excluído: confira o saldo e retire o produto do central.</p>
+      <h3>Remover do estoque central</h3>
+      <p className="sutil">Produtos do central que não vieram em nenhum planograma, com ou sem saldo. Só saem quando você confirmar.
+        Produto com saldo também pode ser removido: confira o saldo e retire o produto do central.</p>
       {marcados.length === 0 && <p className="sutil">Nenhum produto marcado.</p>}
       {marcados.length > 0 && (
         <>
@@ -205,7 +223,7 @@ function Exclusoes({ produtos, aoMudar }) {
               ({selComSaldo.map((p) => `${p.nome}: ${p.saldo} un`).join(', ')}).</p>
           )}
           <div className="acoes">
-            <button onClick={() => enviar('excluir')} disabled={!sel.length}>Confirmar exclusão ({sel.length})</button>
+            <button onClick={() => enviar('excluir')} disabled={!sel.length}>Confirmar remoção ({sel.length})</button>
             <button className="secundario" onClick={() => enviar('manter')} disabled={!sel.length}>Manter no central</button>
           </div>
         </>
@@ -326,7 +344,7 @@ function ListaCentral({ produtos }) {
       <ul className="mini">
         {vistos.slice(0, 200).map((p) => (
           <li key={p.codigo}>{p.nome} <span className="sutil">· {p.codigo} · {real(p.preco_venda)} · saldo {p.saldo}</span>
-            {p.marcado_exclusao && <span className="etiqueta vermelho">Marcado para exclusão</span>}</li>
+            {p.marcado_exclusao && <span className="etiqueta vermelho">Fora dos planogramas</span>}</li>
         ))}
       </ul>
       {vistos.length > 200 && <p className="sutil">Mostrando 200 de {vistos.length}. Use a busca.</p>}
@@ -434,9 +452,16 @@ export default function Planograma() {
     try { localStorage.setItem(CHAVE_DESTINO, d) } catch { /* sem armazenamento: só não lembra */ }
   }
 
+  const paraRemover = Math.max(rodada?.marcados_exclusao || 0, rodada?.fora_dos_planogramas?.length || 0)
   return (
     <section>
       <h2>Importar planograma</h2>
+      {destino === 'mercadinho' && paraRemover > 0 && (
+        <div className="aviso erro" role="alert" data-testid="aviso-remover-central">
+          {paraRemover} produtos do estoque central não estão em nenhum planograma e precisam ser removidos.{' '}
+          <button className="secundario" onClick={() => escolher('central')}>Ver no estoque central</button>
+        </div>
+      )}
       <fieldset className="destino-importacao">
         <legend>Onde salvar</legend>
         <label className="linha-check"><input type="radio" name="destino" checked={destino === 'central'}
@@ -445,8 +470,9 @@ export default function Planograma() {
           onChange={() => escolher('mercadinho')} /> Lista do mercadinho</label>
       </fieldset>
       {destino === 'central'
-        ? <p className="sutil">Envie o planograma de <strong>todos os mercadinhos</strong>. Quando o último mercadinho enviar, toque em
-          <strong> Atualizar estoque central</strong>: entra o que ainda não existe e o que não está em nenhum arquivo fica marcado para exclusão.
+        ? <p className="sutil">Envie o planograma de <strong>todos os mercadinhos</strong>. O produto que ainda não existe no central
+          entra na hora. Quando o último mercadinho enviar, o app avisa o que não está em nenhum arquivo: toque em
+          <strong> Atualizar estoque central</strong> e confirme a remoção.
           Cada envio também atualiza a lista daquele mercadinho.</p>
         : <p className="sutil">O planograma atualiza a lista do mercadinho na hora: entra o que está no arquivo e sai o que não
           está. O mesmo envio conta para a rodada do estoque central. As datas de validade entram pelo quadro ao lado.</p>}
