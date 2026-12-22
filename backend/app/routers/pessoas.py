@@ -281,6 +281,11 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None,
         if datas:
             atual = enviados.get(e["pessoa_id"])
             enviados[e["pessoa_id"]] = max([*datas, atual]) if atual else max(datas)
+    # 22/12/2026: o card mostra "Entrado em contato" com a data e o meio do último contato de cobrança
+    contatos: dict = {}
+    async for c in db.contatos_cobranca.find({"pessoa_id": {"$in": [p["_id"] for p in docs]}},
+                                            {"pessoa_id": 1, "data": 1, "canal": 1}).sort("data", -1):
+        contatos.setdefault(c["pessoa_id"], []).append(c)
     # 19/12/2026: o card mostra a quantidade de eventos (ocorrências concluídas) e o valor total deles,
     # com o mesmo valor que aparece em cada ocorrência ao abrir a pessoa (total do orçamento da ocorrência)
     ocs = [o async for o in db.ocorrencias.find({"pessoa_id": {"$in": [p["_id"] for p in docs]}, "situacao": "concluida"},
@@ -298,6 +303,10 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None,
         d["eventos"] = qtd
         d["valor_eventos"] = round(soma, 2)
         d["enviado_sindico_em"] = enviados.get(p["_id"])
+        feitos = contatos.get(p["_id"]) or []
+        d["contatos"] = len(feitos)
+        d["contato_em"] = feitos[0]["data"] if feitos else None
+        d["contato_canal"] = feitos[0]["canal"] if feitos else None
         d["saldo_pendente"] = await saldo_pendente(p["_id"])
         d["ocorrencias"] = await db.ocorrencias.count_documents({"pessoa_id": p["_id"]})
         d["reincidente"] = d["ocorrencias"] >= 2
@@ -358,6 +367,7 @@ async def detalhe(pid: str, _: dict = Depends(pode_ver)):
     p = await _pessoa(pid)
     orcs = [saida(o) async for o in db.orcamentos.find({"pessoa_id": pid}).sort("criado_em", -1)]
     envios = [saida(e) async for e in db.envios_sindico.find({"pessoa_id": pid}).sort("data", -1)]
+    contatos = [saida(c) async for c in db.contatos_cobranca.find({"pessoa_id": pid}).sort("data", -1)]
     m = await db.mercadinhos.find_one({"_id": p["mercadinho_id"]}) or {}
     total_orc = {o["id"]: o.get("total") for o in orcs}
     ocorrencias = [{"id": o["_id"], "numero": o.get("numero"), "data_hora": o.get("data_hora"), "situacao": o.get("situacao"),
@@ -367,6 +377,7 @@ async def detalhe(pid: str, _: dict = Depends(pode_ver)):
                     "midias_apagadas": bool(o.get("midias_apagadas_em"))}
                    async for o in db.ocorrencias.find({"pessoa_id": pid, "situacao": "concluida"}).sort("data_hora", -1)]
     return {"pessoa": _pessoa_saida(p), "orcamentos": orcs, "envios_sindico": envios, "ocorrencias": ocorrencias,
+            "contatos_cobranca": contatos,
             "sindico": {"nome": m.get("sindico_nome"), "telefone": m.get("sindico_telefone")}}
 
 
@@ -528,6 +539,7 @@ async def juntar(dados: Juntar, usuario: dict = Depends(pode)):
         "envios_sindico": (await db.envios_sindico.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})).modified_count,
         "assinaturas": (await db.rostos.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})).modified_count,
     }
+    await db.contatos_cobranca.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})
     await db.pagamentos_estornados.update_many({"pessoa_id": sid}, {"$set": {"pessoa_id": fid}})
     # o nome (ou o #número) da que fica vale em tudo o que é dela
     await db.ocorrencias.update_many({"pessoa_id": fid}, {"$set": {"pessoa_rotulo": rot}})

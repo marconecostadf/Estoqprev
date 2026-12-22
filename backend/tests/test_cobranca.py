@@ -379,3 +379,54 @@ async def test_grupo_da_pessoa_pix_unico_ou_individual_e_baixa(client, admin, ba
     sem = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "1001", "quantidade": 1}])
     r = (await client.post("/api/cobranca/baixa-pix", headers=admin, json={"orcamento_ids": [sem["id"]]})).json()
     assert r["baixados"] == 0 and r["erros"][0]["erro"] == "Não há Pix pendente para dar baixa."
+
+
+async def test_contato_de_cobranca_marca_na_cobranca_e_no_card_da_pessoa(client, admin, base, db):
+    """Pedido 22/12/2026: ícones de WhatsApp e telefone marcam "Entrado em contato" e a pessoa mostra o último."""
+    ana = await nova_pessoa(client, admin, nome="Ana", telefone="61 99999-1234")
+    outra = await nova_pessoa(client, admin, nome="Bruno")
+    o1 = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "1001", "quantidade": 2}])
+    o2 = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "2001", "quantidade": 1}])
+    b = await orcamento_fechado(client, admin, outra["id"], [{"produto_codigo": "2001", "quantidade": 1}])
+
+    async def contato(ids, canal="whatsapp"):
+        return await client.post("/api/cobranca/contatos", headers=admin, json={"orcamento_ids": ids, "canal": canal})
+
+    async def card(pid):
+        ps = (await client.get("/api/pessoas", headers=admin)).json()["pessoas"]
+        return next(x for x in ps if x["id"] == pid)
+
+    assert (await client.post("/api/cobranca/contatos", json={"orcamento_ids": [o1["id"]], "canal": "whatsapp"})).status_code == 401
+    assert (await contato([o1["id"]], "email")).status_code == 422
+    assert (await contato(["x"])).status_code == 404
+    assert (await contato([o1["id"], b["id"]])).status_code == 422  # uma pessoa por vez
+    assert (await card(ana["id"]))["contato_em"] is None
+
+    r = await contato([o1["id"]])
+    assert r.status_code == 201, r.text
+    c = r.json()["pendencias"][0]["contatos"]
+    assert len(c) == 1 and c[0]["canal"] == "whatsapp" and c[0]["funcionario_nome"] == "Admin Teste"
+    assert len((await contato([o1["id"]])).json()["pendencias"][0]["contatos"]) == 1  # toque repetido não conta de novo
+    por = {x["id"]: x for x in (await client.get("/api/cobranca/pendencias", headers=admin)).json()["pendencias"]}
+    assert len(por[o1["id"]]["contatos"]) == 1 and por[o2["id"]]["contatos"] == [] and por[b["id"]]["contatos"] == []
+
+    # contato das duas cobranças juntas: um contato só, que aparece nas duas
+    r = await contato([o1["id"], o2["id"]], "telefone")
+    assert [len(x["contatos"]) for x in r.json()["pendencias"]] == [2, 1]
+    p = await card(ana["id"])
+    assert p["contatos"] == 2 and p["contato_canal"] == "telefone" and p["contato_em"]
+    assert (await card(outra["id"]))["contato_em"] is None
+    det = (await client.get(f"/api/pessoas/{ana['id']}", headers=admin)).json()
+    assert [x["canal"] for x in det["contatos_cobranca"]] == ["telefone", "whatsapp"]
+    assert await db.contatos_cobranca.count_documents({"is_test": True}) == 2
+
+    # desfazer tira das duas e o card volta para o contato anterior
+    cid = det["contatos_cobranca"][0]["id"]
+    r = await client.delete(f"/api/cobranca/contatos/{cid}", headers=admin)
+    assert r.status_code == 200 and {x["id"]: len(x["contatos"]) for x in r.json()["pendencias"]} == {o1["id"]: 1, o2["id"]: 0}
+    assert (await client.delete(f"/api/cobranca/contatos/{cid}", headers=admin)).status_code == 404
+    assert (await card(ana["id"]))["contato_canal"] == "whatsapp"
+
+    # juntar pessoas leva os contatos
+    r = await client.post("/api/pessoas/juntar", headers=admin, json={"fica_id": outra["id"], "sai_id": ana["id"]})
+    assert r.status_code == 200 and (await card(outra["id"]))["contatos"] == 1

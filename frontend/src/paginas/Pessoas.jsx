@@ -9,6 +9,7 @@ import MontarOrcamento from '../componentes/MontarOrcamento'
 import { ehPC, enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import { dataHora, real, mascaraTelefone } from '../formatos'
+import { CANAL_CONTATO } from '../componentes/ContatoCobranca'
 import CampoBusca from '../componentes/CampoBusca'
 import JuntarPessoas from '../componentes/JuntarPessoas'
 import { MidiaProtegida } from '../componentes/Midia'
@@ -238,6 +239,16 @@ function Detalhe({ id, voltar, abrirOutra }) {
           <MontarOrcamento orcamento={aberto} aoMudar={(o) => { if (o.situacao === 'aberto') setAberto(o); else { setOk('Orçamento fechado e enviado para a cobrança.'); carregar() } }} />
         </div>
       )}
+      {d.contatos_cobranca?.length > 0 && (
+        <div className="cartao">
+          <h3>Contatos de cobrança ({d.contatos_cobranca.length})</h3>
+          <ul className="mini">
+            {d.contatos_cobranca.map((c) => (
+              <li key={c.id} data-testid="contato-cobranca">{dataHora(c.data)} · {CANAL_CONTATO[c.canal]} · {c.funcionario_nome}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {fechados.length > 0 && (
         <div className="cartao">
           <h3>Dívidas</h3>
@@ -330,6 +341,7 @@ export default function Pessoas() {
                 ? <span className="etiqueta verde">Pago{p.recebido_em ? ` em ${dataHora(p.recebido_em)}` : ''}</span>
                 : p.saldo_pendente > 0 ? <span className="etiqueta vermelho">Deve {real(p.saldo_pendente)}</span> : <span className="etiqueta cinza">Sem pendência</span>}
               {p.enviado_sindico_em && <span className="etiqueta azul" title="Foto enviada ao síndico">Enviado ao síndico em {dataHora(p.enviado_sindico_em)}</span>}
+              {p.contato_em && <span className="etiqueta verde" data-testid="contato-pessoa" title="Contato de cobrança">Entrado em contato em {dataHora(p.contato_em)} · {CANAL_CONTATO[p.contato_canal]}</span>}
               {p.reincidente && <span className="etiqueta amarelo">Reincidente · {p.ocorrencias} ocorrências</span>}
             </button>
           </li>

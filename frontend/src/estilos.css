@@ -581,3 +581,14 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .grupo-topo { display: grid; grid-template-columns: auto 1fr auto; gap: .75rem; align-items: center; }
 .grupo-pessoa > .lista { padding-left: .5rem; }
 .grupo-pessoa .pendencia { box-shadow: none; border: 1px solid #e5e7eb; }
+
+/* Contato de cobrança: ícones ao lado do nome e marca "Entrado em contato" (22/12/2026) */
+.nome-contato { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; }
+.icones-contato { display: inline-flex; gap: .4rem; }
+.icone-contato { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; color: #fff; }
+.icone-contato.whatsapp { background: #16a34a; }
+.icone-contato.telefone { background: #1d4ed8; }
+.icones-contato.sem-telefone { align-items: center; text-decoration: none; }
+.sem-telefone .icone-contato { background: #9ca3af; }
+.sem-telefone .cadastrar { font-size: .85rem; text-decoration: underline; }
+.marca-contato { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
