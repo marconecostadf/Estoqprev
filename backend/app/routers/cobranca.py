@@ -44,6 +44,12 @@ class BaixaPix(BaseModel):
     orcamento_ids: list[str] = Field(min_length=1, max_length=200)
 
 
+class NovoContato(BaseModel):
+    """Contato de cobrança feito pelos ícones de WhatsApp e telefone (22/12/2026)."""
+    orcamento_ids: list[str] = Field(min_length=1, max_length=200)
+    canal: Literal["whatsapp", "telefone"]
+
+
 class PagamentoItem(BaseModel):
     """Pagamento de um produto da lista (05/12/2026): total (todas as unidades que faltam) ou parcial."""
     produto_codigo: str
@@ -148,6 +154,7 @@ async def _montar(o: dict) -> dict:
     p = await db.pessoas.find_one({"_id": o["pessoa_id"]}) or {}
     links = [saida(c) async for c in db.cobrancas.find({"orcamento_id": o["_id"]}).sort("criado_em", -1)]
     pags = [saida(x) async for x in db.pagamentos.find({"orcamento_id": o["_id"]}).sort("data", -1)]
+    contatos = [saida(x) async for x in db.contatos_cobranca.find({"orcamento_ids": o["_id"]}).sort("data", -1)]
     ativo = next((c for c in links if c["situacao"] == "ativa"), None)
     px = o.get("pix")
     membros = await _membros_pix(o) if px else [o]
@@ -163,6 +170,7 @@ async def _montar(o: dict) -> dict:
     return {**saida(dict(o)), "pessoa_telefone": fone, "responsavel_nome": p.get("responsavel_nome"),
             "responsavel_parentesco": p.get("responsavel_parentesco"), "pessoa_apartamento": p.get("apartamento"),
             "tem_foto": bool(p.get("foto_id")), "links": links, "pagamentos": pags, "link_ativo": ativo,
+            "contatos": contatos,
             "pix": {**px, "desatualizado": not pix_valido} if px else None,
             "evento_em": evento_em, "ocorrencia_numero": numero, "baixa_manual": bool(o.get("baixa_manual")),
             "whatsapp_texto": texto, "whatsapp_url": whatsapp_url(fone, texto)}
@@ -300,6 +308,42 @@ async def baixa_pix(dados: BaixaPix, usuario: dict = Depends(pode)):
             await registrar("baixa_pix", usuario, "orcamento", m["_id"], {"valor": m["saldo"], "identificador": m["pix"]["identificador"]})
             feitos.append(m["_id"])
     return {"baixados": len(feitos), "erros": erros, "pendencias": [await _montar(await _orcamento(i)) for i in feitos]}
+
+
+@router.post("/cobranca/contatos", status_code=201)
+async def registrar_contato(dados: NovoContato, usuario: dict = Depends(pode)):
+    """Marca "Entrado em contato" (22/12/2026): quem, quando e por onde. Aparece na cobrança e no card da pessoa.
+
+    Um Pix de grupo é um contato só, ligado a todas as cobranças dele. O mesmo toque repetido em até 2 minutos
+    (o WhatsApp não abriu, tocou de novo) não conta duas vezes."""
+    db = get_db()
+    ids = list(dict.fromkeys(dados.orcamento_ids))
+    orcs = [await _orcamento(oid) for oid in ids]
+    if len({o["pessoa_id"] for o in orcs}) != 1:
+        raise HTTPException(422, "O contato é de uma pessoa por vez.")
+    agora = datetime.now(timezone.utc)
+    repetido = await db.contatos_cobranca.find_one(
+        {"pessoa_id": orcs[0]["pessoa_id"], "canal": dados.canal, "funcionario_id": usuario["_id"],
+         "orcamento_ids": {"$all": ids, "$size": len(ids)}, "data": {"$gte": agora - timedelta(minutes=2)}})
+    if not repetido:
+        cid = str(uuid.uuid4())
+        await db.contatos_cobranca.insert_one(marca_teste({
+            "_id": cid, "pessoa_id": orcs[0]["pessoa_id"], "mercadinho_id": orcs[0]["mercadinho_id"], "orcamento_ids": ids,
+            "canal": dados.canal, "data": agora, "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"]}))
+        await registrar("contato_cobranca", usuario, "pessoa", orcs[0]["pessoa_id"],
+                        {"canal": dados.canal, "cobrancas": len(ids), "contato_id": cid})
+    return {"pendencias": [await _montar(o) for o in orcs]}
+
+
+@router.delete("/cobranca/contatos/{cid}")
+async def desfazer_contato(cid: str, usuario: dict = Depends(pode)):
+    """Tocou no ícone sem querer ou não conseguiu falar: tira a marca (fica na Auditoria)."""
+    db = get_db()
+    c = await db.contatos_cobranca.find_one_and_delete({"_id": cid})
+    if not c:
+        raise HTTPException(404, "Contato não encontrado.")
+    await registrar("contato_cobranca_desfeito", usuario, "pessoa", c["pessoa_id"], {"canal": c["canal"], "data": c["data"]})
+    return {"pendencias": [await _montar(o) async for o in db.orcamentos.find({"_id": {"$in": c["orcamento_ids"]}})]}
 
 
 async def aplicar_pagamento(o: dict, valor_pago: float, origem: str, ref: str, extra: dict) -> bool:

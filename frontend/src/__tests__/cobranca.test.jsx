@@ -283,17 +283,56 @@ test('Pessoas: quem pagou tudo fica na aba Recebidos e o reincidente aparece mar
     'GET /auth/eu': () => [200, U],
     'GET /pessoas': (_, caminho) => [200, caminho.includes('aba=recebidos')
       ? { pessoas: [{ ...PESSOA, id: 'p2', nome: 'Quitou', saldo_pendente: 0, recebido_em: '2026-12-06T15:00:00Z', ocorrencias: 1 }], mercadinhos: MERCS }
-      : { pessoas: [{ ...PESSOA, saldo_pendente: 11, reincidente: true, ocorrencias: 2, eventos: 2, valor_eventos: 35.5, enviado_sindico_em: '2026-12-10T13:00:00Z' }], mercadinhos: MERCS }],
+      : { pessoas: [{ ...PESSOA, saldo_pendente: 11, reincidente: true, ocorrencias: 2, eventos: 2, valor_eventos: 35.5, enviado_sindico_em: '2026-12-10T13:00:00Z', contato_em: '2026-12-22T13:00:00Z', contato_canal: 'whatsapp' }], mercadinhos: MERCS }],
   })
   renderizar('/pessoas', { logadoComo: U })
   const cartao = await screen.findByTestId('pessoa')
   expect(cartao).toHaveTextContent('Deve R$ 11,00')
   expect(cartao).toHaveTextContent(`Enviado ao síndico em ${new Date('2026-12-10T13:00:00Z').toLocaleString('pt-BR')}`)
   expect(cartao).toHaveTextContent('Reincidente · 2 ocorrências')
+  expect(cartao).toHaveTextContent(`Entrado em contato em ${new Date('2026-12-22T13:00:00Z').toLocaleString('pt-BR')} · WhatsApp`)
   expect(screen.getByTestId('eventos-pessoa')).toHaveTextContent('2 eventos · total R$ 35,50')
   await userEvent.click(screen.getByRole('tab', { name: 'Recebidos' }))
   expect(await screen.findByText('Quitou')).toBeInTheDocument()
   expect(screen.getByTestId('pessoa')).toHaveTextContent('Pago em')
   expect(screen.getByTestId('pessoa')).not.toHaveTextContent('Enviado ao síndico')
   expect(chamadas.some((c) => c.caminho.startsWith('/pessoas?') && c.caminho.includes('aba=recebidos'))).toBe(true)
+})
+
+test('contato: ícones ao lado do nome (uma cobrança) ou do evento (grupo) marcam "Entrado em contato" e dá para desfazer', async () => {
+  const p = (id, pessoa, extra = {}) => ({ ...PEND, id, pessoa_id: pessoa, tem_foto: false, pix: null, contatos: [], ...extra })
+  let lista = [p('o1', 'p1', { pessoa_nome: 'Ana', ocorrencia_numero: 5 }), p('o2', 'p2', { pessoa_nome: 'Bruno', ocorrencia_numero: 7 }),
+    p('o3', 'p2', { pessoa_nome: 'Bruno', ocorrencia_numero: 8 }), p('o4', 'p4', { pessoa_nome: 'Caio', pessoa_telefone: null })]
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /cobranca/pendencias': () => [200, { pendencias: lista, total_pendente: 52.8, mercadinhos: MERCS }],
+    'GET /cobranca/indicadores': () => [200, { recuperado: 0, pendente: 52.8, por_mercadinho: [] }],
+    'POST /cobranca/contatos': (c) => {
+      lista = lista.map((o) => (c.orcamento_ids.includes(o.id) ? { ...o, contatos: [{ id: 'c1', canal: c.canal, data: '2026-12-22T13:00:00Z', funcionario_nome: 'Admin Teste' }] } : o))
+      return [201, { pendencias: lista.filter((o) => c.orcamento_ids.includes(o.id)) }]
+    },
+    'DELETE /cobranca/contatos/c1': () => { lista = lista.map((o) => ({ ...o, contatos: [] })); return [200, { pendencias: lista.filter((o) => o.id === 'o1') }] },
+  })
+  renderizar('/cobranca', { logadoComo: U })
+  const cartoes = await screen.findAllByTestId('pendencia')
+  const [ana, bruno7, bruno8, caio] = cartoes
+  const zap = within(ana).getByRole('link', { name: 'Cobrar Ana (evento #5) pelo WhatsApp' })
+  expect(zap).toHaveAttribute('href', PEND.whatsapp_url)
+  expect(zap.closest('.nome-contato')).toHaveTextContent('Ana')
+  // no grupo, os ícones ficam ao lado de cada evento
+  expect(within(bruno8).getByRole('link', { name: 'Ligar para Bruno (evento #8)' }).closest('.nome-contato')).toHaveTextContent('Evento #8')
+  expect(within(caio).queryByRole('link', { name: /Ligar para/ })).not.toBeInTheDocument()
+  expect(screen.queryByTestId('marca-contato')).not.toBeInTheDocument()
+
+  await userEvent.click(zap)
+  expect(chamadas.at(-1)).toMatchObject({ metodo: 'POST', caminho: '/cobranca/contatos', corpo: { orcamento_ids: ['o1'], canal: 'whatsapp' } })
+  expect(await within(ana).findByTestId('marca-contato')).toHaveTextContent('Entrado em contato em')
+  await userEvent.click(within(ana).getByRole('button', { name: 'Desfazer' }))
+  await waitFor(() => expect(within(ana).queryByTestId('marca-contato')).not.toBeInTheDocument())
+
+  const tel = within(bruno8).getByRole('link', { name: 'Ligar para Bruno (evento #8)' })
+  expect(tel).toHaveAttribute('href', 'tel:+5561999991234')
+  await userEvent.click(tel)
+  expect(await within(bruno8).findByTestId('marca-contato')).toHaveTextContent('telefone')
+  expect(within(bruno7).queryByTestId('marca-contato')).not.toBeInTheDocument()
 })

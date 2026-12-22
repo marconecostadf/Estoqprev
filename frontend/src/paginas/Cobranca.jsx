@@ -4,6 +4,7 @@ import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import Midia from '../componentes/Midia'
 import { dataHora, numeroBR, real } from '../formatos'
+import { IconesContato, MarcaContato, registrarContato } from '../componentes/ContatoCobranca'
 import { baixarRelatorioCobranca } from '../relatorioCobranca'
 
 const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix direto', cartao: 'Cartão', outro: 'Outro' }
@@ -74,6 +75,10 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
       else aoMudar(r.pendencias.map((x) => ({ ...x, situacao: 'pago' })))
     } catch (e) { setErro(e.message) }
   }
+  async function contatar(canal) {
+    setErro('')
+    try { aoMudar(await registrarContato([o.id], canal)) } catch (e) { setErro(`O contato não foi marcado: ${e.message}`) }
+  }
   async function registrar(e) {
     e.preventDefault(); setErro(''); setOk('')
     try {
@@ -91,9 +96,9 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
       <div className="pendencia-topo">
         {o.tem_foto ? <Midia pessoaId={o.pessoa_id} className="mini-foto" /> : <div className="midia-vazia mini-foto">Sem foto</div>}
         <div className="pendencia-info">
-          <strong>{o.pessoa_nome || 'Pessoa não identificada'}</strong>
+          <span className="nome-contato"><strong>{o.pessoa_nome || 'Pessoa não identificada'}</strong>{!noGrupo && <IconesContato o={o} aoContatar={contatar} />}</span>
           <span className="sutil">{o.mercadinho_nome}{o.pessoa_apartamento ? ` · apto ${o.pessoa_apartamento}` : ''}{o.pessoa_telefone ? ` · ${o.pessoa_telefone}` : ' · sem telefone'}</span>
-          <span className="sutil">Evento{o.ocorrencia_numero ? ` #${o.ocorrencia_numero}` : ''} em {dataHora(o.evento_em || o.fechado_em)}</span>
+          <span className="nome-contato"><span className="sutil">Evento{o.ocorrencia_numero ? ` #${o.ocorrencia_numero}` : ''} em {dataHora(o.evento_em || o.fechado_em)}</span>{noGrupo && <IconesContato o={o} aoContatar={contatar} />}</span>
         </div>
         <div className="pendencia-valor">
           <span className="sutil">falta</span>
@@ -101,6 +106,7 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
           {o.pago > 0 && <span className="sutil">pago {real(o.pago)} de {real(o.total)}</span>}
         </div>
       </div>
+      <MarcaContato contatos={o.contatos} aoMudar={aoMudar} aoErro={setErro} />
       <ul className="mini">
         {o.itens.map((i, k) => <li key={k}>{i.quantidade}x {i.produto_nome}{i.tipo === 'pago' ? ' (pagou no caixa)' : ''}{i.quantidade_paga ? ` (${i.quantidade_paga} pago)` : ''}{i.preco_cobrado != null ? ` · ${real(i.quantidade * i.preco_cobrado)}` : ''}</li>)}
       </ul>
@@ -119,7 +125,7 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
       )}
       <Aviso erro={erro} ok={ok} />
       <div className="acoes">
-        <a className="botao whatsapp" href={o.whatsapp_url} target="_blank" rel="noreferrer">Enviar no WhatsApp</a>
+        <a className="botao whatsapp" href={o.whatsapp_url} target="_blank" rel="noreferrer" onClick={() => contatar('whatsapp')}>Enviar no WhatsApp</a>
         <button type="button" onClick={gerarPix}>{o.pix && !o.pix.desatualizado ? 'Gerar Pix só desta' : 'Gerar Pix copia e cola'}</button>
         <input aria-label="Valor do link" className="valor-link" inputMode="decimal" placeholder={`valor (${real(o.saldo)})`} value={valorLink} onChange={(e) => setValorLink(e.target.value)} />
         <button onClick={gerar}>{o.link_ativo ? 'Gerar novo link' : 'Gerar link de pagamento'}</button>
@@ -167,6 +173,11 @@ function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, chil
       if (r.pendencias.length) { setOk('Pix com o total gerado. Envie pelo WhatsApp.'); aoGerarPix?.(r) }
     } catch (e) { setErro(e.message) }
   }
+  async function contatarGrupo() {
+    setErro('')
+    const ids = itens.filter((x) => comPix.pix.orcamento_ids?.includes(x.id)).map((x) => x.id)
+    try { aoMudar(await registrarContato(ids.length ? ids : [comPix.id], 'whatsapp')) } catch (e) { setErro(`O contato não foi marcado: ${e.message}`) }
+  }
   async function baixaTudo() {
     setErro(''); setOk('')
     try {
@@ -189,7 +200,7 @@ function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, chil
       </div>
       {comPix
         ? <PixBloco px={comPix.pix} titulo={`Pix de ${comPix.pix.orcamento_ids?.length || itens.length} cobranças`} aoDarBaixa={baixaTudo}
-            extra={o.pessoa_telefone ? <a className="botao whatsapp" href={comPix.whatsapp_url} target="_blank" rel="noreferrer">Enviar no WhatsApp</a> : null} />
+            extra={o.pessoa_telefone ? <a className="botao whatsapp" href={comPix.whatsapp_url} target="_blank" rel="noreferrer" onClick={contatarGrupo}>Enviar no WhatsApp</a> : null} />
         : null}
       <Aviso erro={erro} ok={ok} />
       <div className="acoes">
@@ -256,6 +267,9 @@ export default function Cobranca() {
       const por = new Map(novos.map((x) => [x.id, x]))
       return { ...d, pendencias: d.pendencias.map((x) => por.get(x.id) || x).filter((x) => x.situacao === 'pendente') }
     })
+  }
+  async function contatarLote(o) {
+    try { trocar(await registrarContato(o.pix?.orcamento_ids || [o.id], 'whatsapp')) } catch (e) { setErro(`O contato não foi marcado: ${e.message}`) }
   }
   async function baixarPdf(r) {
     try { await baixarRelatorioCobranca(r) } catch { setErro('Não deu para montar o relatório em PDF. Tente o botão Baixar relatório.') }
@@ -334,7 +348,7 @@ export default function Cobranca() {
           <ul className="mini">
             {lote.pendencias.filter((o, k, t) => !o.pix?.grupo_id || t.findIndex((x) => x.pix?.grupo_id === o.pix.grupo_id) === k).map((o) => (
               <li key={o.id}>{o.pessoa_nome || 'Pessoa não identificada'} · {real(o.pix?.valor ?? o.saldo)}{o.pix?.grupo_id ? ` (${o.pix.orcamento_ids.length} cobranças)` : ''} · {o.pessoa_telefone
-                ? <a href={o.whatsapp_url} target="_blank" rel="noreferrer">Enviar no WhatsApp</a>
+                ? <a href={o.whatsapp_url} target="_blank" rel="noreferrer" onClick={() => contatarLote(o)}>Enviar no WhatsApp</a>
                 : <span className="sutil">sem telefone</span>}</li>
             ))}
           </ul>
