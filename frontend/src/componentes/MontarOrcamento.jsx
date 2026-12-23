@@ -10,6 +10,8 @@ import CampoBusca from './CampoBusca'
 // No celular, que não arrasta, cada produto da lista tem o botão "Pagou" (só o que foi pago e NÃO foi levado).
 // O acréscimo dos Parâmetros já entra no preço de cada produto levado (preco_cobrado); o pago no caixa abate pelo
 // preço normal.
+// 23/12/2026: em cada produto levado e no total, o valor original de venda (sem acréscimo) aparece antes do valor a
+// cobrar. Só nesta tela interna: a Cobrança, a mensagem e o PDF continuam só com o valor a cobrar.
 // Em montagem (situação "aberto"), cada toque grava na hora. Depois de fechado (pendente), as mudanças ficam num
 // rascunho e só valem ao tocar "Salvar alterações" (com motivo opcional), entrando no histórico do orçamento.
 // Na ocorrência, `aoFechar` troca o "Fechar orçamento" por "Concluir ocorrência".
@@ -19,6 +21,17 @@ const pago = (i) => i.tipo === 'pago'
 const chave = (i) => `${i.tipo || 'retirado'}:${i.produto_codigo}`
 const unit = (i) => (pago(i) ? (i.preco_venda || 0) : (i.preco_cobrado ?? i.preco_venda ?? 0))
 const sub = (lista) => Math.round(lista.reduce((t, i) => t + i.quantidade * unit(i), 0) * 100) / 100
+const subOriginal = (lista) => Math.round(lista.reduce((t, i) => t + i.quantidade * (i.preco_venda || 0), 0) * 100) / 100
+
+/** Valor original de venda e, depois, o valor a cobrar. */
+function Valores({ original, cobrar }) {
+  return (
+    <span className="orc-valores">
+      <span className="sutil">Original <span>{real(original)}</span></span>
+      <span>A cobrar <strong>{real(cobrar)}</strong></span>
+    </span>
+  )
+}
 
 function Caixa({ titulo, dica, tipo, itens, daConferencia = [], somar, excluir, testid, children }) {
   const [sobre, setSobre] = useState(false)
@@ -31,7 +44,7 @@ function Caixa({ titulo, dica, tipo, itens, daConferencia = [], somar, excluir, 
       {itens.length === 0 && daConferencia.length === 0 && <p className="sutil">{dica}</p>}
       <ul className="mini">
         {daConferencia.map((i, k) => (
-          <li key={`c${k}`} className="orc-item"><span>{i.quantidade}x {i.produto_nome} <span className="etiqueta cinza">da conferência</span></span><span>{real(i.quantidade * unit(i))}</span></li>
+          <li key={`c${k}`} className="orc-item"><span>{i.quantidade}x {i.produto_nome} <span className="etiqueta cinza">da conferência</span></span><Valores original={i.quantidade * (i.preco_venda || 0)} cobrar={i.quantidade * unit(i)} /></li>
         ))}
         {itens.map((i) => (
           <li key={chave(i)} className="orc-item com-qtd" data-testid={tipo === 'pago' ? 'item-pago' : 'item-orcamento'}>
@@ -42,9 +55,10 @@ function Caixa({ titulo, dica, tipo, itens, daConferencia = [], somar, excluir, 
             </span>
             <span className="orc-nome">{i.produto_nome}</span>
             <span className="orc-valor">
-              {tipo === 'pago' ? '−' : ''}{real(i.quantidade * unit(i))}
+              {tipo === 'pago' && <>−{real(i.quantidade * unit(i))}</>}
               <button type="button" className="pequeno link" aria-label={`Excluir ${i.produto_nome}${tipo === 'pago' ? ' pago' : ''}`} onClick={() => excluir(i.produto_codigo, tipo)}>Excluir</button>
             </span>
+            {tipo !== 'pago' && <Valores original={i.quantidade * (i.preco_venda || 0)} cobrar={i.quantidade * unit(i)} />}
           </li>
         ))}
       </ul>
@@ -84,6 +98,8 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
   const valorRetirado = sub(daConferencia) + sub(retirados)
   const valorAbatido = sub(pagos)
   const total = Math.max(Math.round((valorRetirado - valorAbatido) * 100) / 100, 0)
+  const originalRetirado = subOriginal(daConferencia) + subOriginal(retirados)
+  const totalOriginal = Math.max(Math.round((originalRetirado - valorAbatido) * 100) / 100, 0)
   const unidades = [...daConferencia, ...retirados].reduce((t, i) => t + i.quantidade, 0)
   const mudou = !!editados
 
@@ -155,7 +171,7 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
             return (
               <li key={p.produto_codigo} draggable={!semPreco} data-testid="produto-orcamento"
                 onDragStart={semPreco ? undefined : (e) => { setEscolheu(true); e.dataTransfer.setData('text/plain', p.produto_codigo); e.dataTransfer.effectAllowed = 'copy' }}>
-                <span><strong>{p.produto_nome}</strong> <span className="sutil">{semPreco ? 'sem preço' : real(p.preco_cobrado ?? p.preco_venda)}</span></span>
+                <span><strong>{p.produto_nome}</strong> {semPreco ? <span className="sutil">sem preço</span> : <Valores original={p.preco_venda} cobrar={p.preco_cobrado ?? p.preco_venda} />}</span>
                 <span className="acoes">
                   <button type="button" className="pequeno" disabled={semPreco} title={semPreco ? 'Sem preço no planograma do mercadinho nem no Estoque central' : undefined}
                     aria-label={`Adicionar ${p.produto_nome}`} onClick={() => { somar(p.produto_codigo, 1); setEscolheu(true) }}>+</button>
@@ -176,9 +192,10 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
         <Caixa titulo="Pagou no caixa (desconta)" dica="Solte aqui só o produto que a pessoa pagou no caixa e NÃO levou. O valor é descontado." tipo="pago" testid="caixa-pago"
           itens={pagos} somar={somar} excluir={excluir} />
         <dl className="orc-resumo" data-testid="resumo-orcamento">
-          <div><dt>Levou ({unidades} un)</dt><dd>{real(valorRetirado)}</dd></div>
-          {valorAbatido > 0 && <div><dt>Pagou no caixa</dt><dd>−{real(valorAbatido)}</dd></div>}
-          <div className="orc-total" data-testid="total-orcamento"><dt>Total a cobrar</dt><dd>{real(total)}</dd></div>
+          <div className="orc-colunas sutil"><dt /><dd>Valor original</dd><dd>A cobrar</dd></div>
+          <div className="orc-colunas"><dt>Levou ({unidades} un)</dt><dd>{real(originalRetirado)}</dd><dd>{real(valorRetirado)}</dd></div>
+          {valorAbatido > 0 && <div className="orc-colunas"><dt>Pagou no caixa</dt><dd>−{real(valorAbatido)}</dd><dd>−{real(valorAbatido)}</dd></div>}
+          <div className="orc-colunas orc-total" data-testid="total-orcamento"><dt>Total</dt><dd data-testid="total-original">{real(totalOriginal)}</dd><dd data-testid="total-cobrar">{real(total)}</dd></div>
           {rascunho && o.pago > 0 && (
             <>
               <div><dt>Já pago</dt><dd>{real(o.pago)}</dd></div>
