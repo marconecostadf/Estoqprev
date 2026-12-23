@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
+import Telefone from '../componentes/Telefone'
 
 const VAZIO = { id: null, nome: '', endereco: '', codigo_touchpay: '', prioritario: false, ativo: true, sindico_nome: '', sindico_telefone: '' }
 
@@ -66,7 +67,7 @@ export default function Mercadinhos() {
               {m.prioritario && <span className="etiqueta destaque">Prioritário</span>}{' '}
               {!m.ativo && <span className="etiqueta cinza">Inativo</span>}
               {m.endereco && <div className="sutil">{m.endereco}</div>}
-              {m.sindico_nome && <div className="sutil">Síndico: {m.sindico_nome}{m.sindico_telefone ? ` · ${m.sindico_telefone}` : ''}</div>}
+              {m.sindico_nome && <div className="sutil">Síndico: {m.sindico_nome}{m.sindico_telefone && <> · <Telefone numero={m.sindico_telefone} de={m.sindico_nome} /></>}</div>}
               <div className="sutil">TouchPay: {m.codigo_touchpay ? `${m.codigo_touchpay}${m.nome_touchpay ? ` - ${m.nome_touchpay}` : ''}` : 'não ligado'}</div>
             </div>
             <button className="secundario" onClick={() => { setOk(''); setErro(''); setForm({ ...VAZIO, ...m }) }}>Editar</button>

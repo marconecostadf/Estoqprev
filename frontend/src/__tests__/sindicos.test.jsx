@@ -37,6 +37,8 @@ test('acompanhamento mostra data e hora do envio e a baixa "identificou" grava o
   expect(cartao).toHaveTextContent('Ocorrência #7')
   expect(cartao).toHaveTextContent(`Enviado em ${new Date(ENVIO.data).toLocaleString('pt-BR')} por Ana`)
   expect(cartao).toHaveTextContent('(61) 98888-7777')
+  expect(within(cartao).getByRole('link', { name: 'WhatsApp de Sr. João' })).toHaveAttribute('href', 'https://wa.me/5561988887777')
+  expect(within(cartao).getByRole('link', { name: 'Ligar para Sr. João' })).toHaveAttribute('href', 'tel:+5561988887777')
   expect(cartao).toHaveTextContent('esperando há 2 dias')
   expect(screen.getByRole('tab', { name: 'Aguardando resposta (1)' })).toBeInTheDocument()
   await userEvent.click(within(cartao).getByRole('button', { name: 'Dar baixa' }))
@@ -158,6 +160,7 @@ test('cadastro: um síndico por mercadinho, só nome e telefone', async () => {
   })
   renderizar('/sindicos', { logadoComo: U })
   await userEvent.click(await screen.findByRole('tab', { name: 'Cadastro (1 sem telefone)' }))
+  expect(screen.getAllByRole('link', { name: /^Ligar para/ })).toHaveLength(1) // só o síndico que tem telefone salvo
   const form = screen.getByRole('form', { name: 'Síndico de Lago' })
   expect(within(screen.getByRole('form', { name: 'Síndico de Meridian' })).getByLabelText('Telefone (WhatsApp)')).toHaveValue('(61) 98888-7777')
   await userEvent.type(within(form).getByLabelText('Nome do síndico'), 'Dona Maria')

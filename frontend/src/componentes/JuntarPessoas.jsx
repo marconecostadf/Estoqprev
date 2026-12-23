@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Midia from './Midia'
 import CampoBusca from './CampoBusca'
+import Telefone from './Telefone'
 import { real } from '../formatos'
 
 function Cartao({ p, titulo }) {
@@ -13,7 +14,7 @@ function Cartao({ p, titulo }) {
       <strong>{titulo}</strong>
       {p.tem_foto ? <Midia pessoaId={p.id} /> : <div className="midia-vazia">Sem foto</div>}
       <strong>{p.rotulo}</strong>
-      <span className="sutil">{[p.apartamento && `apto ${p.apartamento}`, p.telefone].filter(Boolean).join(' · ') || 'sem dados'}</span>
+      <span className="sutil">{p.apartamento ? `apto ${p.apartamento}` : ''}{p.apartamento && p.telefone ? ' · ' : ''}<Telefone numero={p.telefone} de={p.rotulo} />{!p.apartamento && !p.telefone && 'sem dados'}</span>
       <span className="sutil">{p.ocorrencias ?? 0} ocorrência{p.ocorrencias === 1 ? '' : 's'} · deve {real(p.saldo_pendente || 0)}</span>
     </div>
   )

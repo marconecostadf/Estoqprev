@@ -5,6 +5,7 @@ import Aviso from '../componentes/Aviso'
 import { MidiaProtegida } from '../componentes/Midia'
 import { enviarAoSindico } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
+import Telefone, { IconesTelefone } from '../componentes/Telefone'
 import { dataHora } from '../formatos'
 
 const FILTROS = [['aguardando', 'Aguardando resposta'], ['respondido', 'Respondidos'], ['todos', 'Todos']]
@@ -91,7 +92,7 @@ function CartaoEnvio({ e, recarregar, setOk, setErro }) {
           <strong>{e.pessoa_existe ? <Link to={`/pessoas?id=${e.pessoa_id}`}>{e.pessoa_rotulo}</Link> : e.pessoa_rotulo}</strong>
           <span className="sutil">{e.mercadinho_nome}{e.ocorrencia_numero ? ` · Ocorrência #${e.ocorrencia_numero}` : ''}</span>
           <span>Enviado em <strong>{dataHora(e.data)}</strong> por {e.funcionario_nome}</span>
-          <span className="sutil">Para {e.sindico_nome || 'o síndico'}{e.sindico_telefone ? ` · ${telefoneBR(e.sindico_telefone)}` : ''}</span>
+          <span className="sutil">Para {e.sindico_nome || 'o síndico'}{e.sindico_telefone && <> · <Telefone numero={e.sindico_telefone} de={e.sindico_nome || 'síndico'} /></>}</span>
           {e.reenvios?.length > 0 && (
             <button type="button" className="link" aria-expanded={historico} onClick={() => setHistorico(!historico)}>
               Enviado {e.reenvios.length + 1} vezes · último em {dataHora(e.reenvios[e.reenvios.length - 1].data)}
@@ -115,7 +116,8 @@ function CartaoEnvio({ e, recarregar, setOk, setErro }) {
       {!aguardando && (
         <p className="sutil resposta">
           Baixa em {dataHora(e.respondido_em)} por {e.baixa_por_nome}
-          {e.identificado ? `: ${[e.identificado.nome, e.identificado.apartamento, e.identificado.telefone && telefoneBR(e.identificado.telefone)].filter(Boolean).join(' · ')}` : ''}
+          {e.identificado ? `: ${[e.identificado.nome, e.identificado.apartamento].filter(Boolean).join(' · ')}` : ''}
+          {e.identificado?.telefone && <> · <Telefone numero={e.identificado.telefone} de={e.identificado.nome} /></>}
           {e.observacao_resposta ? ` · ${e.observacao_resposta}` : ''}
         </p>
       )}
@@ -213,7 +215,11 @@ function LinhaSindico({ s, aoSalvar }) {
           <label>Telefone (WhatsApp)<input value={f.telefone} onChange={(e) => setF({ ...f, telefone: e.target.value })} inputMode="tel" placeholder="(61) 99999-9999" /></label>
         </div>
         <Aviso erro={erro} ok={ok} />
-        <div className="acoes"><button type="submit" disabled={!mudou}>Salvar</button></div>
+        <div className="acoes">
+          <button type="submit" disabled={!mudou}>Salvar</button>
+          {/* o telefone salvo; com o campo alterado, só depois de Salvar */}
+          {!mudou && <IconesTelefone numero={s.telefone} de={s.nome || 'síndico'} />}
+        </div>
       </form>
     </li>
   )

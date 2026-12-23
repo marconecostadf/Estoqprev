@@ -8,6 +8,7 @@ import SoltarArquivo from '../componentes/SoltarArquivo'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { ehPC, enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
+import Telefone from '../componentes/Telefone'
 import { dataHora, real, mascaraTelefone } from '../formatos'
 import { CANAL_CONTATO } from '../componentes/ContatoCobranca'
 import CampoBusca from '../componentes/CampoBusca'
@@ -110,7 +111,7 @@ function Sindico({ d, setOk, setErro, recarregar }) {
         <ul className="mini">
           {d.envios_sindico.map((e) => (
             <li key={e.id} className="sutil" data-testid="envio-sindico">
-              {dataHora(e.data)} · {e.funcionario_nome} enviou para {e.sindico_nome || 'o síndico'}{e.sindico_telefone ? ` (${e.sindico_telefone})` : ''} · {e.canal === 'compartilhar' ? 'celular' : 'PC'}{e.reenvios?.length ? ` · enviado ${e.reenvios.length + 1} vezes` : ''}
+              {dataHora(e.data)} · {e.funcionario_nome} enviou para {e.sindico_nome || 'o síndico'}{e.sindico_telefone && <> · <Telefone numero={e.sindico_telefone} de={e.sindico_nome || 'síndico'} /></>} · {e.canal === 'compartilhar' ? 'celular' : 'PC'}{e.reenvios?.length ? ` · enviado ${e.reenvios.length + 1} vezes` : ''}
               {' · '}{e.situacao === 'respondido' ? (e.resultado === 'identificado' ? `síndico identificou em ${dataHora(e.respondido_em)}` : `síndico não reconheceu (${dataHora(e.respondido_em)})`) : 'aguardando resposta'}
             </li>
           ))}
@@ -162,8 +163,8 @@ function Detalhe({ id, voltar, abrirOutra }) {
         <div className="pessoa-dados">
           <h3>{p.rotulo || p.nome || 'Pessoa não identificada'}</h3>
           {!p.nome && <p className="sutil">Ainda sem nome. Quando souber quem é, preencha os dados abaixo: todo o histórico fica junto.</p>}
-          <div className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}{p.telefone ? ` · ${mascaraTelefone(p.telefone)}` : ''}</div>
-          {p.responsavel_nome && <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone ? ` · ${mascaraTelefone(p.responsavel_telefone)}` : ''}</div>}
+          <div className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}{p.telefone && <> · <Telefone numero={p.telefone} de={p.rotulo || p.nome} /></>}</div>
+          {(p.responsavel_nome || p.responsavel_telefone) && <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone && <> · <Telefone numero={p.responsavel_telefone} de={p.responsavel_nome || 'responsável'} /></>}</div>}
           {p.observacao && <div className="sutil">{p.observacao}</div>}
           <div className="sutil">Cadastrada em {dataHora(p.criado_em)} por {p.criado_por_nome}</div>
           {p.tem_video && <Midia pessoaId={id} tipo="video" versao={versao} />}
