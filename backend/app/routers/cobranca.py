@@ -323,7 +323,7 @@ async def registrar_contato(dados: NovoContato, usuario: dict = Depends(pode)):
         raise HTTPException(422, "O contato é de uma pessoa por vez.")
     agora = datetime.now(timezone.utc)
     repetido = await db.contatos_cobranca.find_one(
-        {"pessoa_id": orcs[0]["pessoa_id"], "canal": dados.canal, "funcionario_id": usuario["_id"],
+        {"pessoa_id": orcs[0]["pessoa_id"], "canal": dados.canal, "funcionario_id": usuario["_id"], "origem": None,
          "orcamento_ids": {"$all": ids, "$size": len(ids)}, "data": {"$gte": agora - timedelta(minutes=2)}})
     if not repetido:
         cid = str(uuid.uuid4())

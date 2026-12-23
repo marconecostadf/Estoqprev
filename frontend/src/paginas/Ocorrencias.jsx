@@ -389,6 +389,9 @@ function DadosPessoa({ d, setD }) {
   )
 }
 
+// Envios do relatório de conferência: a marca aparece na hora na tela
+const mudarConferencias = (setD) => (conferencias) => setD((x) => ({ ...x, ocorrencia: { ...x.ocorrencia, conferencias } }))
+
 function Passo3({ d, setD, acao, concluir }) {
   return (
     <div className="cartao">
@@ -402,7 +405,7 @@ function Passo3({ d, setD, acao, concluir }) {
         <button type="button" className="secundario pequeno" onClick={() => acao(`/ocorrencias/${d.ocorrencia.id}/voltar`)}>← Trocar pessoa</button>
       </div>
       <DadosPessoa d={d} setD={setD} />
-      <MontarOrcamento orcamento={d.orcamento} ocorrencia={d.ocorrencia} pessoa={d.pessoa} aoMudar={(orc) => setD((x) => ({ ...x, orcamento: orc }))} aoFechar={concluir}
+      <MontarOrcamento orcamento={d.orcamento} ocorrencia={d.ocorrencia} pessoa={d.pessoa} aoMudarConferencias={mudarConferencias(setD)} aoMudar={(orc) => setD((x) => ({ ...x, orcamento: orc }))} aoFechar={concluir}
         rotuloFechar="Concluir ocorrência" rotuloConfirmar="Confirmar: vai para a Cobrança" />
     </div>
   )
@@ -593,7 +596,7 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
           }} />
       )}
       {['pendente', 'pago'].includes(orc.situacao) && (
-        <EnviarConferencia ocorrencia={d.ocorrencia} pessoa={d.pessoa} itens={orc.itens} total={orc.total} pago={orc.pago} quitado={orc.situacao === 'pago'} />
+        <EnviarConferencia ocorrencia={d.ocorrencia} pessoa={d.pessoa} itens={orc.itens} total={orc.total} pago={orc.pago} quitado={orc.situacao === 'pago'} aoMudarConferencias={mudarConferencias(setD)} />
       )}
       {orc.situacao === 'pendente' && (
         <div className="acoes">

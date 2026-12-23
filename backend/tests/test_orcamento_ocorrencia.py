@@ -154,3 +154,47 @@ async def test_permissao_so_ocorrencias(client, admin, base, criar_funcionario, 
     await itens(client, h, orc, [it(COCA, 2)])
     r = await client.put(f"/api/ocorrencias/{oc}/pessoa-dados", headers=h, json={"responsavel_nome": "Ana"})
     assert r.status_code == 200
+
+
+async def test_conferencia_enviada_marca_contato_na_pessoa(client, admin, base, db):
+    """Pedido 23/12/2026: enviar o relatório de conferência ao cliente marca "Entrado em contato" na pessoa."""
+    d = await nova_ocorrencia(client, admin, ("a.jpg", ASTRONAUTA, "image/jpeg"))
+    oc = d["ocorrencia"]["id"]
+    url = f"/api/ocorrencias/{oc}/conferencias"
+    assert (await client.post(url)).status_code == 401
+    assert (await client.post(url, headers=admin)).status_code == 422  # ainda sem pessoa
+    d = (await client.post(f"/api/ocorrencias/{oc}/pessoa", headers=admin, json={})).json()
+    pid, orc = d["pessoa"]["id"], d["orcamento"]["id"]
+    await itens(client, admin, orc, [it(COCA, 2)])
+
+    r = await client.post(url, headers=admin)
+    assert r.status_code == 201, r.text
+    assert len(r.json()["conferencias"]) == 1 and r.json()["conferencias"][0]["funcionario_nome"] == "Admin Teste"
+    assert len((await client.post(url, headers=admin)).json()["conferencias"]) == 1  # repetido não conta de novo
+
+    # trocar a pessoa escolhida tira a marca
+    assert (await client.post(f"/api/ocorrencias/{oc}/voltar", headers=admin)).status_code == 200
+    assert await db.contatos_cobranca.count_documents({}) == 0
+
+    d = (await client.post(f"/api/ocorrencias/{oc}/pessoa", headers=admin, json={})).json()
+    pid, orc = d["pessoa"]["id"], d["orcamento"]["id"]
+    await itens(client, admin, orc, [it(COCA, 2)])
+    await client.post(url, headers=admin)
+    d = (await client.post(f"/api/ocorrencias/{oc}/concluir", headers=admin)).json()
+    assert len(d["ocorrencia"]["conferencias"]) == 1  # continua depois de concluir
+
+    async def card():
+        return next(x for x in (await client.get("/api/pessoas", headers=admin)).json()["pessoas"] if x["id"] == pid)
+    p = await card()
+    assert (p["contatos"], p["contato_canal"], p["contato_origem"]) == (1, "whatsapp", "conferencia") and p["contato_em"]
+
+    # o contato da Cobrança logo depois é outro contato, e aparece nos dois lugares
+    r = await client.post("/api/cobranca/contatos", headers=admin, json={"orcamento_ids": [orc], "canal": "whatsapp"})
+    assert [c.get("origem") for c in r.json()["pendencias"][0]["contatos"]] == [None, "conferencia"]
+    assert (await card())["contato_origem"] is None
+    assert await db.contatos_cobranca.count_documents({"is_test": True}) == 2
+
+    cid = d["ocorrencia"]["conferencias"][0]["id"]
+    assert (await client.delete(f"{url}/{cid}", headers=admin)).json() == {"conferencias": []}
+    assert (await client.delete(f"{url}/{cid}", headers=admin)).status_code == 404
+    assert (await card())["contatos"] == 1

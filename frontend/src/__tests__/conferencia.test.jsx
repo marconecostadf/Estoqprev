@@ -21,8 +21,12 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks(); Object.assign(navigator, compartilhar) })
 
+const ENVIO = { id: 'ct1', data: '2026-12-23T18:00:00Z', funcionario_nome: 'Admin Teste', canal: 'whatsapp', origem: 'conferencia' }
+
 function abrir(orcamento = ORC, pessoa = ANA, ocorrencia = OC) {
-  simularApi({
+  const chamadas = simularApi({
+    'POST /ocorrencias/oc1/conferencias': () => [201, { conferencias: [ENVIO] }],
+    'DELETE /ocorrencias/oc1/conferencias/ct1': () => [200, { conferencias: [] }],
     'GET /auth/eu': () => [200, U],
     'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: [], reconhecimento: true }],
     'GET /ocorrencias/oc1': () => [200, { reconhecimento: true, semelhanca_minima: 75, sugestoes: {}, pessoas_do_mercadinho: [], ocorrencia, pessoa, orcamento }],
@@ -30,6 +34,7 @@ function abrir(orcamento = ORC, pessoa = ANA, ocorrencia = OC) {
     'PUT /orcamentos/o1/itens': (c) => [200, { ...orcamento, itens: c.itens.map((i) => ({ ...COCA, ...i })) }],
   })
   renderizar('/ocorrencias?id=oc1', { logadoComo: U })
+  return chamadas
 }
 
 test('PDF tem produtos, valores iguais aos da tela, data e hora, e indica o que foi pago', async () => {
@@ -61,11 +66,19 @@ test('mensagem: vai para o responsável quando há um, e nada pago não cita pag
 test('PC: abre o WhatsApp Web na conversa do cliente e baixa o PDF', async () => {
   const aba = { closed: false, location: { href: 'about:blank' }, document: { body: {} }, focus: vi.fn(), close: vi.fn() }
   vi.spyOn(window, 'open').mockReturnValue(aba)
-  abrir()
+  const chamadas = abrir()
+  await userEvent.click(await screen.findByRole('button', { name: 'Baixar PDF' }))
+  await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1))
+  expect(chamadas.some((c) => c.metodo === 'POST')).toBe(false) // só baixar não marca
   await userEvent.click(await screen.findByRole('button', { name: 'Enviar conferência pelo WhatsApp' }))
   expect(await screen.findByText(/WhatsApp Web aberto na conversa do cliente/)).toBeInTheDocument()
   expect(aba.location.href).toContain('https://web.whatsapp.com/send?phone=5561988881111&text=')
-  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1)
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2)
+  // marca o contato na pessoa, com Desfazer
+  expect(await screen.findByTestId('marca-conferencia')).toHaveTextContent('Relatório enviado em')
+  await userEvent.click(screen.getByRole('button', { name: 'Desfazer' }))
+  await waitFor(() => expect(screen.queryByTestId('marca-conferencia')).toBeNull())
+  expect(chamadas.some((c) => c.metodo === 'DELETE')).toBe(true)
 })
 
 test('celular: compartilha o PDF com o texto', async () => {
@@ -99,4 +112,15 @@ test('frase do extrato: valor, data e hora da ocorrência; com parte paga usa o 
   expect(limpa(mensagemConferencia(c)).endsWith(`Valor total: R$ 18,70.\n${frase('18,70')}`)).toBe(true)
   expect(limpa(pedidoExtrato(montarConferencia({ ...base, pago: 6.6 })))).toBe(frase('12,10'))
   expect(mensagemConferencia(montarConferencia({ ...base, pago: 18.7, quitado: true }))).not.toMatch(/extrato/)
+})
+
+test('celular: fechar o compartilhar sem enviar não marca o contato', async () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Android Mobile')
+  navigator.canShare = () => true
+  navigator.share = vi.fn().mockRejectedValue(Object.assign(new Error('x'), { name: 'AbortError' }))
+  const chamadas = abrir()
+  await userEvent.click(await screen.findByRole('button', { name: 'Enviar conferência pelo WhatsApp' }))
+  await waitFor(() => expect(navigator.share).toHaveBeenCalled())
+  expect(await screen.findByRole('button', { name: 'Enviar conferência pelo WhatsApp' })).toBeEnabled()
+  expect(chamadas.some((c) => c.metodo === 'POST')).toBe(false)
 })

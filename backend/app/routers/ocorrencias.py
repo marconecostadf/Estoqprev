@@ -109,11 +109,18 @@ async def _sugestoes(o: dict) -> dict[str, list]:
     return res
 
 
+async def _conferencias(oid: str) -> list[dict]:
+    """Envios do relatório de conferência ao cliente, do mais novo para o mais antigo."""
+    return [saida(c) async for c in get_db().contatos_cobranca.find(
+        {"ocorrencia_id": oid, "origem": "conferencia"}).sort("data", -1)]
+
+
 async def _detalhe(o: dict) -> dict:
     db = get_db()
     oc = saida(dict(o))
     oc["rostos"] = [{"id": r["id"], "vezes": r.get("vezes", 1), "tem_recorte": bool(r.get("recorte_id"))} for r in o.get("rostos", [])]
     oc.pop("recusadas", None)
+    oc["conferencias"] = await _conferencias(o["_id"])
     params = await ler_parametros()
     d = {"ocorrencia": oc, "reconhecimento": rostos.disponivel(), "semelhanca_minima": params["semelhanca_minima"],
          "sugestoes": {}, "pessoas_do_mercadinho": [], "pessoa": None, "orcamento": None}
@@ -268,6 +275,38 @@ async def dados_da_pessoa(oid: str, dados: PessoaEdicao, usuario: dict = Depends
     return await _detalhe(await _ocorrencia(oid))
 
 
+@router.post("/{oid}/conferencias", status_code=201)
+async def conferencia_enviada(oid: str, usuario: dict = Depends(pode)):
+    """Relatório de conferência enviado ao cliente pelo WhatsApp (23/12/2026): marca "Entrado em contato" na pessoa,
+    junto dos contatos da Cobrança. O envio repetido em até 2 minutos (o WhatsApp não abriu) não conta duas vezes."""
+    db = get_db()
+    o = await _ocorrencia(oid)
+    if not o.get("pessoa_id") or not o.get("orcamento_id"):
+        raise HTTPException(422, "Escolha quem é a pessoa antes de enviar o relatório.")
+    agora = datetime.now(timezone.utc)
+    repetido = await db.contatos_cobranca.find_one(
+        {"ocorrencia_id": oid, "origem": "conferencia", "funcionario_id": usuario["_id"], "data": {"$gte": agora - timedelta(minutes=2)}})
+    if not repetido:
+        cid = str(uuid.uuid4())
+        await db.contatos_cobranca.insert_one(marca_teste({
+            "_id": cid, "pessoa_id": o["pessoa_id"], "mercadinho_id": o["mercadinho_id"], "orcamento_ids": [o["orcamento_id"]],
+            "ocorrencia_id": oid, "origem": "conferencia", "canal": "whatsapp", "data": agora,
+            "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"]}))
+        await registrar("conferencia_enviada_cliente", usuario, "pessoa", o["pessoa_id"],
+                        {"ocorrencia": o.get("numero"), "contato_id": cid})
+    return {"conferencias": await _conferencias(oid)}
+
+
+@router.delete("/{oid}/conferencias/{cid}")
+async def desfazer_conferencia(oid: str, cid: str, usuario: dict = Depends(pode)):
+    """Não chegou a enviar: tira a marca (fica na Auditoria)."""
+    c = await get_db().contatos_cobranca.find_one_and_delete({"_id": cid, "ocorrencia_id": oid, "origem": "conferencia"})
+    if not c:
+        raise HTTPException(404, "Envio não encontrado.")
+    await registrar("conferencia_envio_desfeito", usuario, "pessoa", c["pessoa_id"], {"data": c["data"]})
+    return {"conferencias": await _conferencias(oid)}
+
+
 @router.post("/{oid}/recusar")
 async def recusar(oid: str, dados: Recusa, usuario: dict = Depends(pode)):
     """'Não é': a pessoa sai das sugestões desta ocorrência."""
@@ -341,6 +380,8 @@ async def _desfazer_pessoa(o: dict) -> None:
     if o.get("orcamento_id"):
         await db.orcamentos.delete_one({"_id": o["orcamento_id"], "situacao": "aberto"})
     await db.rostos.delete_many({"ocorrencia_id": o["_id"]})
+    # a conferência enviada era desta escolha: a marca não fica na pessoa errada (o envio continua na Auditoria)
+    await db.contatos_cobranca.delete_many({"ocorrencia_id": o["_id"], "origem": "conferencia"})
     if o.get("pessoa_criada_id"):
         p = await db.pessoas.find_one({"_id": o["pessoa_criada_id"]})
         if p:

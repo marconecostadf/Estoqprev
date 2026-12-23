@@ -54,7 +54,7 @@ function Caixa({ titulo, dica, tipo, itens, daConferencia = [], somar, excluir, 
   )
 }
 
-export default function MontarOrcamento({ orcamento, ocorrencia, pessoa, aoMudar, aoFechar, aoCancelar, rotuloFechar = 'Fechar orçamento', rotuloConfirmar = 'Confirmar e enviar para cobrança' }) {
+export default function MontarOrcamento({ orcamento, ocorrencia, pessoa, aoMudarConferencias, aoMudar, aoFechar, aoCancelar, rotuloFechar = 'Fechar orçamento', rotuloConfirmar = 'Confirmar e enviar para cobrança' }) {
   const o = orcamento
   const rascunho = o.situacao === 'pendente'
   const [produtos, setProdutos] = useState([])
@@ -194,7 +194,7 @@ export default function MontarOrcamento({ orcamento, ocorrencia, pessoa, aoMudar
           )}
         </dl>
         <Aviso erro={erro} />
-        {!rascunho && ocorrencia && <EnviarConferencia ocorrencia={ocorrencia} pessoa={pessoa} itens={[...daConferencia, ...manuais]} />}
+        {!rascunho && ocorrencia && <EnviarConferencia ocorrencia={ocorrencia} pessoa={pessoa} itens={[...daConferencia, ...manuais]} aoMudarConferencias={aoMudarConferencias} />}
         {rascunho ? (
           <div className="formulario">
             {mudou && <label>Motivo da alteração (opcional)<input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="ex.: a pipoca foi devolvida" /></label>}
