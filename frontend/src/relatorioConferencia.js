@@ -47,7 +47,7 @@ export function pedidoExtrato(c) {
   const valor = falta(c)
   if (valor < 0.005) return ''
   const { dia, hora } = partes(c.data_hora)
-  return `Peço que confira no extrato do seu cartão ou da sua conta se o valor de ${real(valor)}, da compra na data de ${dia}, às ${hora}, foi descontado. `
+  return `Peço que confira no extrato do seu cartão ou da sua conta se o valor de ${real(valor)}, na compra realizada na data de ${dia}, às ${hora}, foi descontado. `
     + 'Se localizar, peço que envie o comprovante para a devida baixa no nosso sistema.'
 }
 

@@ -92,7 +92,7 @@ test('orçamento em montagem: aparece só depois de lançar produto; sem telefon
 test('frase do extrato: valor, data e hora da ocorrência; com parte paga usa o que falta; quitada não pede', () => {
   const base = { ocorrencia: OC, pessoa: ANA, itens: [COCA, PIPOCA], total: 18.7 }
   const [dia, hora] = quando(OC.data_hora).split(' às ')
-  const frase = (v) => `Peço que confira no extrato do seu cartão ou da sua conta se o valor de R$ ${v}, da compra na data de ${dia}, às ${hora}, foi descontado. Se localizar, peço que envie o comprovante para a devida baixa no nosso sistema.`
+  const frase = (v) => `Peço que confira no extrato do seu cartão ou da sua conta se o valor de R$ ${v}, na compra realizada na data de ${dia}, às ${hora}, foi descontado. Se localizar, peço que envie o comprovante para a devida baixa no nosso sistema.`
   const limpa = (t) => t.replace(/\u00a0/g, ' ')
   const c = montarConferencia(base)
   expect(limpa(pedidoExtrato(c))).toBe(frase('18,70'))
