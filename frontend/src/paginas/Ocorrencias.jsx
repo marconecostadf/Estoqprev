@@ -14,6 +14,7 @@ import SoltarArquivo from '../componentes/SoltarArquivo'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import Telefone from '../componentes/Telefone'
+import { MarcaContato, desfazerContatoPessoa, registrarContatoPessoa } from '../componentes/ContatoCobranca'
 import { useAuth } from '../auth'
 import { dataBR, dataHora, real, mascaraTelefone } from '../formatos'
 import * as rascunho from '../rascunhoOcorrencia'
@@ -349,15 +350,21 @@ function DadosPessoa({ d, setD }) {
       setEditando(false); setOk('Dados salvos.')
     } catch (err) { setErro(err.message) } finally { setSalvando(false) }
   }
+  // tocar no WhatsApp ou na ligação marca "Entrado em contato" em quem está devendo (o servidor confere)
+  const setContatos = (contatos) => setD((x) => ({ ...x, contatos_cobranca: contatos }))
+  const contatar = (canal) => { setErro(''); return registrarContatoPessoa(p.id, canal).then(setContatos).catch((e) => setErro(`O contato não foi marcado: ${e.message}`)) }
+  // o relatório desta ocorrência já tem a marca dele no orçamento, com o próprio Desfazer
+  const contatos = (d.contatos_cobranca || []).filter((c) => !(c.origem === 'conferencia' && c.ocorrencia_id === d.ocorrencia.id))
   if (!editando) {
     return (
       <div className="dados-pessoa" data-testid="dados-pessoa">
-        <div className="sutil">{p.telefone && <>tel. <Telefone numero={p.telefone} de={p.rotulo || p.nome} /></>}{p.telefone && p.apartamento ? ' · ' : ''}{p.apartamento ? `apto ${p.apartamento}` : ''}{!p.telefone && !p.apartamento && 'Sem telefone nem apartamento.'}{p.observacao ? ` · ${p.observacao}` : ''}</div>
+        <div className="sutil">{p.telefone && <>tel. <Telefone numero={p.telefone} de={p.rotulo || p.nome} aoContatar={contatar} /></>}{p.telefone && p.apartamento ? ' · ' : ''}{p.apartamento ? `apto ${p.apartamento}` : ''}{!p.telefone && !p.apartamento && 'Sem telefone nem apartamento.'}{p.observacao ? ` · ${p.observacao}` : ''}</div>
         {p.responsavel_nome || p.responsavel_telefone
-          ? <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone && <> · tel. <Telefone numero={p.responsavel_telefone} de={p.responsavel_nome || 'responsável'} /></>} <span className="sutil">· a cobrança vai para o responsável</span></div>
+          ? <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone && <> · tel. <Telefone numero={p.responsavel_telefone} de={p.responsavel_nome || 'responsável'} aoContatar={contatar} /></>} <span className="sutil">· a cobrança vai para o responsável</span></div>
           : null}
+        <MarcaContato contatos={contatos} aoMudar={setContatos} aoErro={setErro} aoDesfazer={(cid) => desfazerContatoPessoa(p.id, cid)} />
         <button type="button" className="link" onClick={abrir}>Editar dados da pessoa</button>
-        <Aviso ok={ok} />
+        <Aviso erro={erro} ok={ok} />
       </div>
     )
   }

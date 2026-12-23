@@ -310,6 +310,7 @@ test('dados da pessoa: responsável maior (menor de idade na foto) e observaçã
     'GET /ocorrencias': () => [200, { ocorrencias: [], mercadinhos: MERCS, reconhecimento: true }],
     'GET /ocorrencias/oc1': () => [200, conc],
     'PUT /ocorrencias/oc1/pessoa-dados': (c) => [200, { ...conc, pessoa: { ...P, ...c, responsavel_telefone: '5561988881111' } }],
+    'POST /pessoas/p13/contatos': (c) => [201, { marcado: true, contatos: [{ id: 'k1', canal: c.canal, data: '2026-12-23T20:00:00Z', funcionario_nome: 'Ana' }] }],
     'GET /ocorrencias/oc1/midias/m1': () => [200, {}],
     ...arquivosGET,
   })
@@ -328,6 +329,8 @@ test('dados da pessoa: responsável maior (menor de idade na foto) e observaçã
   expect(dados).toHaveTextContent('Maria Souza (mãe) · tel. (61) 98888-1111')
   expect(within(dados).getByRole('link', { name: 'WhatsApp de Maria Souza' })).toHaveAttribute('href', 'https://wa.me/5561988881111')
   expect(within(dados).getByRole('link', { name: 'Ligar para Maria Souza' })).toHaveAttribute('href', 'tel:+5561988881111')
+  await userEvent.click(within(dados).getByRole('link', { name: 'Ligar para Maria Souza' }))
+  expect(await within(dados).findByTestId('marca-contato')).toHaveTextContent('Entrado em contato em')
   expect(dados).toHaveTextContent('a cobrança vai para o responsável')
 })
 

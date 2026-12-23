@@ -10,7 +10,7 @@ import { ehPC, enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import Telefone from '../componentes/Telefone'
 import { dataHora, real, mascaraTelefone } from '../formatos'
-import { meioDoContato } from '../componentes/ContatoCobranca'
+import { MarcaContato, desfazerContatoPessoa, meioDoContato, registrarContatoPessoa } from '../componentes/ContatoCobranca'
 import CampoBusca from '../componentes/CampoBusca'
 import JuntarPessoas from '../componentes/JuntarPessoas'
 import { MidiaProtegida } from '../componentes/Midia'
@@ -151,6 +151,9 @@ function Detalhe({ id, voltar, abrirOutra }) {
 
   if (!d) return <Aviso erro={erro} />
   const p = d.pessoa
+  // tocar no WhatsApp ou na ligação marca "Entrado em contato" em quem está devendo (o servidor confere)
+  const setContatos = (contatos) => setD((x) => ({ ...x, contatos_cobranca: contatos }))
+  const contatar = (canal) => registrarContatoPessoa(id, canal).then(setContatos).catch((e) => setErro(`O contato não foi marcado: ${e.message}`))
   const fechados = d.orcamentos.filter((o) => o.situacao !== 'aberto')
   return (
     <>
@@ -163,8 +166,11 @@ function Detalhe({ id, voltar, abrirOutra }) {
         <div className="pessoa-dados">
           <h3>{p.rotulo || p.nome || 'Pessoa não identificada'}</h3>
           {!p.nome && <p className="sutil">Ainda sem nome. Quando souber quem é, preencha os dados abaixo: todo o histórico fica junto.</p>}
-          <div className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}{p.telefone && <> · <Telefone numero={p.telefone} de={p.rotulo || p.nome} /></>}</div>
-          {(p.responsavel_nome || p.responsavel_telefone) && <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone && <> · <Telefone numero={p.responsavel_telefone} de={p.responsavel_nome || 'responsável'} /></>}</div>}
+          <div className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}{p.telefone && <> · <Telefone numero={p.telefone} de={p.rotulo || p.nome} aoContatar={contatar} /></>}</div>
+          {(p.responsavel_nome || p.responsavel_telefone) && <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone && <> · <Telefone numero={p.responsavel_telefone} de={p.responsavel_nome || 'responsável'} aoContatar={contatar} /></>}</div>}
+          {d.orcamentos.some((o) => o.situacao === 'pendente') && (
+            <MarcaContato contatos={d.contatos_cobranca} aoMudar={setContatos} aoErro={setErro} aoDesfazer={(cid) => desfazerContatoPessoa(id, cid)} />
+          )}
           {p.observacao && <div className="sutil">{p.observacao}</div>}
           <div className="sutil">Cadastrada em {dataHora(p.criado_em)} por {p.criado_por_nome}</div>
           {p.tem_video && <Midia pessoaId={id} tipo="video" versao={versao} />}

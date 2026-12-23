@@ -427,6 +427,23 @@ async def test_contato_de_cobranca_marca_na_cobranca_e_no_card_da_pessoa(client,
     assert (await client.delete(f"/api/cobranca/contatos/{cid}", headers=admin)).status_code == 404
     assert (await card(ana["id"]))["contato_canal"] == "whatsapp"
 
+    # pelos ícones em Pessoas e Ocorrências: vale para todas as cobranças pendentes, sem repetir, e só para quem deve
+    async def na_pessoa(pid, canal="telefone", h=admin):
+        return await client.post(f"/api/pessoas/{pid}/contatos", headers=h, json={"canal": canal})
+    assert (await na_pessoa(ana["id"], h={})).status_code == 401
+    assert (await na_pessoa("x")).status_code == 404
+    r = await na_pessoa(ana["id"])
+    assert r.status_code == 201 and r.json()["marcado"] and set(r.json()["contatos"][0]["orcamento_ids"]) == {o1["id"], o2["id"]}
+    assert len((await na_pessoa(ana["id"])).json()["contatos"]) == len(r.json()["contatos"]) == 2
+    assert (await card(ana["id"]))["contato_canal"] == "telefone"
+    cid = r.json()["contatos"][0]["id"]
+    assert (await client.delete(f"/api/pessoas/{outra['id']}/contatos/{cid}", headers=admin)).status_code == 404  # de outra pessoa
+    r = await client.delete(f"/api/pessoas/{ana['id']}/contatos/{cid}", headers=admin)
+    assert r.status_code == 200 and len(r.json()["contatos"]) == 1
+    await db.orcamentos.update_one({"_id": b["id"]}, {"$set": {"situacao": "pago", "saldo": 0}})
+    assert (await na_pessoa(outra["id"])).json() == {"marcado": False, "contatos": []}
+    await db.orcamentos.update_one({"_id": b["id"]}, {"$set": {"situacao": "pendente", "saldo": b["saldo"]}})
+
     # juntar pessoas leva os contatos
     r = await client.post("/api/pessoas/juntar", headers=admin, json={"fica_id": outra["id"], "sai_id": ana["id"]})
     assert r.status_code == 200 and (await card(outra["id"]))["contatos"] == 1

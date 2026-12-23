@@ -61,6 +61,10 @@ def whatsapp_web_url(telefone: str | None, texto: str) -> str:
     return f"https://web.whatsapp.com/send?{fone}text={quote(texto)}"
 
 
+class ContatoPessoa(BaseModel):
+    canal: Literal["whatsapp", "telefone"]
+
+
 class PessoaEdicao(BaseModel):
     nome: str | None = Field(default=None, max_length=120)
     telefone: str | None = Field(default=None, max_length=30)
@@ -236,6 +240,11 @@ async def saldo_pendente(pessoa_id: str) -> float:
     return round(sum([o.get("saldo", 0) async for o in get_db().orcamentos.find({"pessoa_id": pessoa_id, "situacao": "pendente"})]), 2)
 
 
+async def contatos_da_pessoa(pessoa_id: str) -> list[dict]:
+    """Contatos de cobrança da pessoa, do mais novo para o mais antigo."""
+    return [saida(c) async for c in get_db().contatos_cobranca.find({"pessoa_id": pessoa_id}).sort("data", -1)]
+
+
 # ---------- pessoas ----------
 
 async def pessoas_quitadas() -> dict[str, datetime | None]:
@@ -368,7 +377,7 @@ async def detalhe(pid: str, _: dict = Depends(pode_ver)):
     p = await _pessoa(pid)
     orcs = [saida(o) async for o in db.orcamentos.find({"pessoa_id": pid}).sort("criado_em", -1)]
     envios = [saida(e) async for e in db.envios_sindico.find({"pessoa_id": pid}).sort("data", -1)]
-    contatos = [saida(c) async for c in db.contatos_cobranca.find({"pessoa_id": pid}).sort("data", -1)]
+    contatos = await contatos_da_pessoa(pid)
     m = await db.mercadinhos.find_one({"_id": p["mercadinho_id"]}) or {}
     total_orc = {o["id"]: o.get("total") for o in orcs}
     ocorrencias = [{"id": o["_id"], "numero": o.get("numero"), "data_hora": o.get("data_hora"), "situacao": o.get("situacao"),
@@ -380,6 +389,39 @@ async def detalhe(pid: str, _: dict = Depends(pode_ver)):
     return {"pessoa": _pessoa_saida(p), "orcamentos": orcs, "envios_sindico": envios, "ocorrencias": ocorrencias,
             "contatos_cobranca": contatos,
             "sindico": {"nome": m.get("sindico_nome"), "telefone": m.get("sindico_telefone")}}
+
+
+@router.post("/pessoas/{pid}/contatos", status_code=201)
+async def registrar_contato_pessoa(pid: str, dados: ContatoPessoa, usuario: dict = Depends(pode_ver)):
+    """Tocou no WhatsApp ou na ligação em Pessoas ou Ocorrências (23/12/2026): marca "Entrado em contato" em quem está
+    devendo, ligado a todas as cobranças pendentes, como na Cobrança. Quem não deve não é marcado. O mesmo toque
+    repetido em até 2 minutos não conta duas vezes."""
+    db = get_db()
+    p = await _pessoa(pid)
+    ids = [o["_id"] async for o in db.orcamentos.find({"pessoa_id": pid, "situacao": "pendente"}, {"_id": 1}).sort("fechado_em", 1)]
+    if ids:
+        agora = datetime.now(timezone.utc)
+        repetido = await db.contatos_cobranca.find_one(
+            {"pessoa_id": pid, "canal": dados.canal, "funcionario_id": usuario["_id"], "origem": None,
+             "orcamento_ids": {"$all": ids, "$size": len(ids)}, "data": {"$gte": agora - timedelta(minutes=2)}})
+        if not repetido:
+            cid = str(uuid.uuid4())
+            await db.contatos_cobranca.insert_one(marca_teste({
+                "_id": cid, "pessoa_id": pid, "mercadinho_id": p["mercadinho_id"], "orcamento_ids": ids,
+                "canal": dados.canal, "data": agora, "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"]}))
+            await registrar("contato_cobranca", usuario, "pessoa", pid,
+                            {"canal": dados.canal, "cobrancas": len(ids), "contato_id": cid})
+    return {"marcado": bool(ids), "contatos": await contatos_da_pessoa(pid)}
+
+
+@router.delete("/pessoas/{pid}/contatos/{cid}")
+async def desfazer_contato_pessoa(pid: str, cid: str, usuario: dict = Depends(pode_ver)):
+    """Tocou sem querer ou não conseguiu falar: tira a marca (fica na Auditoria)."""
+    c = await get_db().contatos_cobranca.find_one_and_delete({"_id": cid, "pessoa_id": pid})
+    if not c:
+        raise HTTPException(404, "Contato não encontrado.")
+    await registrar("contato_cobranca_desfeito", usuario, "pessoa", pid, {"canal": c["canal"], "data": c["data"]})
+    return {"contatos": await contatos_da_pessoa(pid)}
 
 
 @router.put("/pessoas/{pid}")
