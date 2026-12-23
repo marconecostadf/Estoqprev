@@ -7,7 +7,9 @@ import Verificacao from '../componentes/Verificacao'
 import JanelaAncorada from '../componentes/JanelaAncorada'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
 import FotoAmpliada from '../componentes/FotoAmpliada'
+import EnviarConferencia from '../componentes/EnviarConferencia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
+import { contasOrcamento, valorReal } from '../orcamento'
 import SoltarArquivo from '../componentes/SoltarArquivo'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
@@ -400,7 +402,7 @@ function Passo3({ d, setD, acao, concluir }) {
         <button type="button" className="secundario pequeno" onClick={() => acao(`/ocorrencias/${d.ocorrencia.id}/voltar`)}>← Trocar pessoa</button>
       </div>
       <DadosPessoa d={d} setD={setD} />
-      <MontarOrcamento orcamento={d.orcamento} aoMudar={(orc) => setD((x) => ({ ...x, orcamento: orc }))} aoFechar={concluir}
+      <MontarOrcamento orcamento={d.orcamento} ocorrencia={d.ocorrencia} pessoa={d.pessoa} aoMudar={(orc) => setD((x) => ({ ...x, orcamento: orc }))} aoFechar={concluir}
         rotuloFechar="Concluir ocorrência" rotuloConfirmar="Confirmar: vai para a Cobrança" />
     </div>
   )
@@ -470,7 +472,7 @@ function PagarItem({ orc, item, ancora, aoFechar, aoPagar }) {
     <JanelaAncorada ancora={ancora} aoFechar={aoFechar} className="janela-pagar" role="dialog" aria-modal="true" aria-label="Marcar como pago">
       <h3>Marcar como pago</h3>
       <p className="janela-alvo">{item.produto_nome}</p>
-      <p className="sutil">{item.quantidade} un · {real(preco)} cada{item.quantidade_paga ? ` · já pago ${item.quantidade_paga}` : ''} · falta {falta}</p>
+      <p className="sutil">{item.quantidade} un · {real(preco)} cada{preco > item.preco_venda ? ', com a taxa de serviço' : ''}{item.quantidade_paga ? ` · já pago ${item.quantidade_paga}` : ''} · falta {falta}</p>
       <Aviso erro={erro} />
       <label htmlFor="pi-qtd">Quantidade paga</label>
       <div className="qtd-linha">
@@ -533,9 +535,7 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
   const levou = orc.itens.filter((i) => i.tipo !== 'pago')
   const pagos = orc.itens.filter((i) => i.tipo === 'pago')
   const alteracoes = orc.alteracoes || []
-  // valor original de venda (sem acréscimo), só nesta tela interna; o pago no caixa abate igual nos dois totais
-  const somaVenda = (lista) => lista.reduce((t, i) => t + i.quantidade * (i.preco_venda || 0), 0)
-  const totalOriginal = Math.max(Math.round((somaVenda(levou) - somaVenda(pagos)) * 100) / 100, 0)
+  const contas = contasOrcamento(orc.itens, orc.total)
   const [sit, cor] = SIT_ORC[orc.situacao] || [orc.situacao, 'cinza']
   if (alterando) {
     return (
@@ -555,7 +555,6 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
       </div>
       <Aviso ok={ok} />
       <table className="orc-tabela">
-        <thead><tr><th>Produto</th><th>Valor original</th><th>A cobrar</th></tr></thead>
         <tbody>
           {levou.map((i, k) => {
             const pagas = i.quantidade_paga || 0
@@ -564,23 +563,24 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
               <tr key={`r${k}`} data-testid="item-levou">
                 <td>{i.quantidade}x {pagavel
                   ? <button type="button" className="link" onClick={(ev) => { setOk(''); setPagando({ item: i, ancora: ev.currentTarget.getBoundingClientRect() }) }}>{i.produto_nome}</button>
-                  : i.produto_nome} <span className="sutil">({real(i.preco_cobrado ?? i.preco_venda)} cada)</span>
+                  : i.produto_nome} <span className="sutil">({real(i.preco_venda)} cada)</span>
                   {pagas > 0 && <span className={`etiqueta ${pagas >= i.quantidade ? 'verde' : 'amarelo'}`}>{pagas >= i.quantidade ? 'pago' : `${pagas} de ${i.quantidade} pago`}</span>}
                   {' '}<Verificacao situacao={i.verificacao} verificado={i.verificado} quantidade={i.quantidade} />
                 </td>
-                <td>{real(i.quantidade * (i.preco_venda || 0))}</td>
-                <td>{real(i.quantidade * (i.preco_cobrado ?? i.preco_venda))}</td>
+                <td>{real(valorReal(i))}</td>
               </tr>
             )
           })}
           {pagos.map((i, k) => (
-            <tr key={`p${k}`} className="pago"><td>{i.quantidade}x {i.produto_nome} <span className="etiqueta verde">pagou no caixa</span></td><td>−{real(i.quantidade * i.preco_venda)}</td><td>−{real(i.quantidade * i.preco_venda)}</td></tr>
+            <tr key={`p${k}`} className="pago"><td>{i.quantidade}x {i.produto_nome} <span className="etiqueta verde">pagou no caixa</span></td><td>−{real(valorReal(i))}</td></tr>
           ))}
         </tbody>
         <tfoot>
-          <tr className="destaque"><td>Total</td><td data-testid="total-original">{real(totalOriginal)}</td><td>{real(orc.total)}</td></tr>
-          {orc.pago > 0 && <tr><td colSpan={2}>Já pago</td><td>{real(orc.pago)}</td></tr>}
-          {orc.situacao === 'pendente' && <tr className="destaque"><td colSpan={2}>Falta pagar</td><td>{real(orc.saldo)}</td></tr>}
+          <tr data-testid="subtotal-orcamento"><td>Subtotal</td><td>{real(contas.subtotal)}</td></tr>
+          <tr data-testid="taxa-servico"><td>Taxa de serviço</td><td>{real(contas.taxa)}</td></tr>
+          <tr className="destaque" data-testid="total-orcamento"><td>Valor total</td><td>{real(orc.total)}</td></tr>
+          {orc.pago > 0 && <tr><td>Já pago</td><td>{real(orc.pago)}</td></tr>}
+          {orc.situacao === 'pendente' && <tr className="destaque"><td>Falta pagar</td><td>{real(orc.saldo)}</td></tr>}
         </tfoot>
       </table>
       {orc.situacao === 'pendente' && <p className="sutil">Toque no nome do produto para marcar como pago.</p>}
@@ -591,6 +591,9 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
             setD({ ...d, orcamento: novo })
             setOk(novo.situacao === 'pago' ? `${msg} Dívida quitada.` : msg)
           }} />
+      )}
+      {['pendente', 'pago'].includes(orc.situacao) && (
+        <EnviarConferencia ocorrencia={d.ocorrencia} pessoa={d.pessoa} itens={orc.itens} total={orc.total} pago={orc.pago} quitado={orc.situacao === 'pago'} />
       )}
       {orc.situacao === 'pendente' && (
         <div className="acoes">

@@ -365,18 +365,11 @@ a.botao:not(.secundario):not(.whatsapp) { background: var(--cor); color: #fff; }
 .orc-resumo div { display: flex; justify-content: space-between; gap: .5rem; }
 .orc-resumo dt, .orc-resumo dd { margin: 0; }
 .orc-resumo .orc-total { font-weight: 700; }
-.orc-resumo .orc-colunas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(5.6rem, auto) minmax(5.6rem, auto); align-items: baseline; }
-.orc-colunas dd { text-align: right; white-space: nowrap; }
-.orc-valores { display: flex; flex-wrap: wrap; gap: .1rem .8rem; font-size: .92rem; }
-.orc-valores > span { white-space: nowrap; }
-.orc-item.com-qtd .orc-valores { grid-column: 2 / -1; }
 .orc-documento { border: 1px solid var(--borda); border-radius: 12px; padding: .8rem; margin: .8rem 0; display: grid; gap: .5rem; }
 .orc-documento h4 { margin: 0; }
 .orc-tabela { width: 100%; border-collapse: collapse; }
 .orc-tabela td { padding: .3rem 0; border-bottom: 1px solid var(--borda); }
-.orc-tabela th { text-align: right; font-weight: 500; font-size: .85rem; color: var(--sutil); padding: 0 0 .3rem .6rem; }
-.orc-tabela th:first-child { text-align: left; padding-left: 0; }
-.orc-tabela td:not(:first-child) { text-align: right; white-space: nowrap; padding-left: .6rem; }
+.orc-tabela td:last-child { text-align: right; white-space: nowrap; padding-left: .6rem; }
 .orc-tabela td .link { text-align: left; padding-left: 0; }
 .orc-tabela tr.pago td { color: #166534; }
 .orc-tabela tfoot td { border-bottom: 0; }
@@ -600,3 +593,6 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .sem-telefone .icone-contato { background: #9ca3af; }
 .sem-telefone .cadastrar { font-size: .85rem; text-decoration: underline; }
 .marca-contato { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+/* Relatório de conferência para o cliente (23/12/2026) */
+.enviar-conferencia { background: #f0fdf4; border-radius: 10px; padding: .6rem .75rem; display: grid; gap: .4rem; }
+.enviar-conferencia p { margin: 0; }

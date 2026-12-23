@@ -20,7 +20,7 @@ async function copiarFoto(blob) {
   } catch { return false }
 }
 
-function baixar(blob, nome) {
+export function baixar(blob, nome) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob); a.download = nome; a.click()
 }
@@ -38,22 +38,36 @@ export const NOME_ABA_WHATSAPP = 'estoqprev_whatsapp'
 let abaWhatsApp = null
 export const esquecerAbaWhatsApp = () => { abaWhatsApp = null }
 
-function abrirAbaWhatsApp() {
+// Chamar NA HORA DO CLIQUE, antes de qualquer espera: aberta depois, o navegador bloqueia.
+export function abrirAbaWhatsApp() {
   if (abaWhatsApp && !abaWhatsApp.closed) return { aba: abaWhatsApp, reaproveitada: true }
   // com nome fixo: se a aba que o app abriu antes ainda existe (ex.: depois de recarregar a página), o navegador
   // devolve ela em vez de abrir outra
   const aba = window.open('', NOME_ABA_WHATSAPP)
   let vazia = false
   try { vazia = !!aba && aba.location.href === 'about:blank' } catch { /* é o WhatsApp (outro site): já existia */ }
+  if (vazia) {
+    try { aba.document.title = 'Abrindo o WhatsApp Web…'; aba.document.body.innerHTML = '<p style="font-family:sans-serif">Abrindo o WhatsApp Web…</p>' } catch { /* outra origem */ }
+  }
   return { aba, reaproveitada: !!aba && !vazia }
+}
+
+// Leva a aba aberta no clique para a conversa. Se o navegador bloqueou, tenta de novo; se não der, a tela mostra o link.
+export function irParaConversa({ aba, reaproveitada }, url) {
+  if (aba && !aba.closed) {
+    aba.location.href = url
+    try { aba.focus() } catch { /* ignora */ }
+    abaWhatsApp = aba
+    return { bloqueado: false, reaproveitada }
+  }
+  const nova = window.open(url, NOME_ABA_WHATSAPP)
+  if (nova) abaWhatsApp = nova
+  return { bloqueado: !nova, reaproveitada: false }
 }
 
 export async function enviarAoSindico({ caminhoFoto, nomeArquivo = 'foto.jpg', registrar }) {
   const celular = ehCelular()
   const { aba, reaproveitada } = celular ? { aba: null, reaproveitada: false } : abrirAbaWhatsApp()
-  if (aba && !reaproveitada) {
-    try { aba.document.title = 'Abrindo o WhatsApp Web…'; aba.document.body.innerHTML = '<p style="font-family:sans-serif">Abrindo o WhatsApp Web…</p>' } catch { /* outra origem */ }
-  }
   try {
     const blob = await apiArquivo(caminhoFoto)
     const arquivo = new File([blob], 'foto.jpg', { type: blob.type || 'image/jpeg' })
@@ -72,16 +86,7 @@ export async function enviarAoSindico({ caminhoFoto, nomeArquivo = 'foto.jpg', r
     const url = r.whatsapp_web_url || r.whatsapp_url
     const copiada = await copiarFoto(blob)
     baixar(blob, nomeArquivo)
-    if (aba && !aba.closed) {
-      aba.location.href = url
-      try { aba.focus() } catch { /* ignora */ }
-      abaWhatsApp = aba
-      return { ...r, copiada, bloqueado: false, reaproveitada }
-    }
-    // o navegador bloqueou a aba nova: tenta de novo (às vezes passa); se não, a tela mostra o link
-    const nova = window.open(url, NOME_ABA_WHATSAPP)
-    if (nova) abaWhatsApp = nova
-    return { ...r, copiada, bloqueado: !nova, reaproveitada: false }
+    return { ...r, copiada, ...irParaConversa({ aba, reaproveitada }, url) }
   } catch (e) {
     if (aba && !aba.closed && !reaproveitada) aba.close()
     throw e
