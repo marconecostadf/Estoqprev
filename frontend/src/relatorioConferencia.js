@@ -42,13 +42,22 @@ export function montarConferencia({ ocorrencia, pessoa, itens, total, pago = 0, 
 
 const falta = (c) => Math.max(c.contas.total - c.pago, 0)
 
+/** Pedido ao cliente (texto do Marcone, 23/12/2026). Com parte já paga, o valor é o que falta; quitado, não há o que pedir. */
+export function pedidoExtrato(c) {
+  const valor = falta(c)
+  if (valor < 0.005) return ''
+  const { dia, hora } = partes(c.data_hora)
+  return `Peço que confira no extrato do seu cartão ou da sua conta se o valor de ${real(valor)}, na compra realizada na data de ${dia}, às ${hora}, foi descontado. `
+    + 'Se localizar, peço que envie o comprovante para a devida baixa no nosso sistema.'
+}
+
 export function mensagemConferencia(c) {
+  const pedido = pedidoExtrato(c)
   const ola = c.responsavel || c.nome
   return `Olá${ola ? `, ${ola}` : ''}! Segue o relatório para sua conferência${c.responsavel && c.nome ? `, sobre ${c.nome}` : ''}.\n`
     + `Ocorrência de ${quando(c.data_hora)} (${c.mercadinho}):\n`
     + `${c.itens.map((i) => `• ${i.quantidade}x ${i.produto_nome}${i.situacao ? ` (${i.situacao.toLowerCase()})` : ''}`).join('\n')}\n`
-    + `Valor total: ${real(c.contas.total)}.${c.pago > 0 ? ` Já pago: ${real(c.pago)}. Falta pagar: ${real(falta(c))}.` : ''}\n`
-    + 'Se algo não estiver certo, responda esta mensagem.'
+    + `Valor total: ${real(c.contas.total)}.${c.pago > 0 ? ` Já pago: ${real(c.pago)}. Falta pagar: ${real(falta(c))}.` : ''}${pedido ? `\n${pedido}` : ''}`
 }
 
 export const linksWhatsApp = (telefone, texto) => {
@@ -102,11 +111,14 @@ export async function pdfConferencia(c, geradoEm = new Date()) {
     columnStyles: { 1: { cellWidth: 38 }, 2: { halign: 'right', cellWidth: 13 }, 3: { halign: 'right', cellWidth: 25 }, 4: { halign: 'right', cellWidth: 28 } },
     margin: { left: 14, right: 14 },
   })
-  y = doc.lastAutoTable.finalY + 8
-  if (y > doc.internal.pageSize.getHeight() - 20) { doc.addPage(); y = 20 }
+  y = doc.lastAutoTable.finalY + 9
+  doc.setFontSize(11)
+  const pedido = pedidoExtrato(c)
+  const linhas = pedido ? doc.splitTextToSize(pedido, larg - 28) : []
+  if (y + linhas.length * 5.5 + 8 > doc.internal.pageSize.getHeight() - 14) { doc.addPage(); y = 20 }
+  if (linhas.length) { doc.text(linhas, 14, y, { lineHeightFactor: 1.4 }); y += linhas.length * 5.5 + 3 }
   doc.setFontSize(9); doc.setTextColor(90)
-  doc.text('Documento somente para conferência. Se algo não estiver certo, responda pelo WhatsApp.', 14, y)
-  doc.text(`Gerado em ${quando(geradoEm)}`, 14, y + 5)
+  doc.text(`Documento somente para conferência. Gerado em ${quando(geradoEm)}`, 14, y)
   const arquivo = `conferencia${c.numero ? `-${c.numero}` : ''}-${partes(c.data_hora).dia.split('/').reverse().join('-')}.pdf`
   return { doc, arquivo }
 }
