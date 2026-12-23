@@ -326,6 +326,8 @@ test('dados da pessoa: responsável maior (menor de idade na foto) e observaçã
   expect(put).toMatchObject({ responsavel_nome: 'Maria Souza', responsavel_telefone: '(61) 98888-1111', responsavel_parentesco: 'mãe', observacao: 'menor de idade', nome: '' })
   const dados = await screen.findByTestId('dados-pessoa')
   expect(dados).toHaveTextContent('Maria Souza (mãe) · tel. (61) 98888-1111')
+  expect(within(dados).getByRole('link', { name: 'WhatsApp de Maria Souza' })).toHaveAttribute('href', 'https://wa.me/5561988881111')
+  expect(within(dados).getByRole('link', { name: 'Ligar para Maria Souza' })).toHaveAttribute('href', 'tel:+5561988881111')
   expect(dados).toHaveTextContent('a cobrança vai para o responsável')
 })
 

@@ -13,6 +13,7 @@ import { contasOrcamento, valorReal } from '../orcamento'
 import SoltarArquivo from '../componentes/SoltarArquivo'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
+import Telefone from '../componentes/Telefone'
 import { useAuth } from '../auth'
 import { dataBR, dataHora, real, mascaraTelefone } from '../formatos'
 import * as rascunho from '../rascunhoOcorrencia'
@@ -349,12 +350,11 @@ function DadosPessoa({ d, setD }) {
     } catch (err) { setErro(err.message) } finally { setSalvando(false) }
   }
   if (!editando) {
-    const contato = [p.telefone && `tel. ${mascaraTelefone(p.telefone)}`, p.apartamento && `apto ${p.apartamento}`].filter(Boolean).join(' · ')
     return (
       <div className="dados-pessoa" data-testid="dados-pessoa">
-        <div className="sutil">{contato || 'Sem telefone nem apartamento.'}{p.observacao ? ` · ${p.observacao}` : ''}</div>
+        <div className="sutil">{p.telefone && <>tel. <Telefone numero={p.telefone} de={p.rotulo || p.nome} /></>}{p.telefone && p.apartamento ? ' · ' : ''}{p.apartamento ? `apto ${p.apartamento}` : ''}{!p.telefone && !p.apartamento && 'Sem telefone nem apartamento.'}{p.observacao ? ` · ${p.observacao}` : ''}</div>
         {p.responsavel_nome || p.responsavel_telefone
-          ? <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone ? ` · tel. ${mascaraTelefone(p.responsavel_telefone)}` : ''} <span className="sutil">· a cobrança vai para o responsável</span></div>
+          ? <div><span className="etiqueta amarelo">Responsável</span> {p.responsavel_nome}{p.responsavel_parentesco ? ` (${p.responsavel_parentesco})` : ''}{p.responsavel_telefone && <> · tel. <Telefone numero={p.responsavel_telefone} de={p.responsavel_nome || 'responsável'} /></>} <span className="sutil">· a cobrança vai para o responsável</span></div>
           : null}
         <button type="button" className="link" onClick={abrir}>Editar dados da pessoa</button>
         <Aviso ok={ok} />
