@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { ADMIN, renderizar, simularApi } from './apoio'
 import { esquecerAbaWhatsApp } from '../componentes/enviarSindico'
-import { linksWhatsApp, mensagemConferencia, montarConferencia, pdfConferencia, quando } from '../relatorioConferencia'
+import { linksWhatsApp, mensagemConferencia, montarConferencia, pdfConferencia, pedidoExtrato, quando } from '../relatorioConferencia'
 
 const U = { ...ADMIN, permissoes: [...ADMIN.permissoes, 'ocorrencias'] }
 const OC = { id: 'oc1', numero: 7, situacao: 'concluida', mercadinho_id: 'P', mercadinho_nome: 'Meridian', data_hora: '2026-12-01T17:20:00Z', midias: [], rostos: [], pessoa_id: 'p13', orcamento_id: 'o1' }
@@ -39,7 +39,8 @@ test('PDF tem produtos, valores iguais aos da tela, data e hora, e indica o que 
   expect(arquivo).toBe('conferencia-7-2026-12-01.pdf')
   const texto = doc.output()
   for (const t of ['Coca-Cola 350ml', 'Pipoca Bacon', 'Agua', 'Meridian', quando(OC.data_hora).slice(0, 10), quando(OC.data_hora).slice(-5),
-    '1 de 2 foi pago', 'Foi pago no caixa', 'Subtotal', '14,00', '1,70', 'Valor total', '15,70', 'Falta pagar', '9,10']) expect(texto).toContain(t)
+    '1 de 2 foi pago', 'Foi pago no caixa', 'Subtotal', '14,00', '1,70', 'Valor total', '15,70', 'Falta pagar', '9,10', 'extrato do seu', 'comprovante']) expect(texto).toContain(t)
+  expect(texto).not.toContain('Se algo')
 })
 
 test('dívida quitada: todos os produtos saem como pagos', () => {
@@ -86,4 +87,16 @@ test('orçamento em montagem: aparece só depois de lançar produto; sem telefon
   await userEvent.click(screen.getByRole('button', { name: 'Tirar um Coca-Cola 350ml' }))
   await userEvent.click(screen.getByRole('button', { name: 'Tirar um Coca-Cola 350ml' }))
   await waitFor(() => expect(screen.queryByTestId('enviar-conferencia')).toBeNull())
+})
+
+test('frase do extrato: valor, data e hora da ocorrência; com parte paga usa o que falta; quitada não pede', () => {
+  const base = { ocorrencia: OC, pessoa: ANA, itens: [COCA, PIPOCA], total: 18.7 }
+  const [dia, hora] = quando(OC.data_hora).split(' às ')
+  const frase = (v) => `Peço que confira no extrato do seu cartão ou da sua conta se o valor de R$ ${v}, da compra na data de ${dia}, às ${hora}, foi descontado. Se localizar, peço que envie o comprovante para a devida baixa no nosso sistema.`
+  const limpa = (t) => t.replace(/\u00a0/g, ' ')
+  const c = montarConferencia(base)
+  expect(limpa(pedidoExtrato(c))).toBe(frase('18,70'))
+  expect(limpa(mensagemConferencia(c)).endsWith(`Valor total: R$ 18,70.\n${frase('18,70')}`)).toBe(true)
+  expect(limpa(pedidoExtrato(montarConferencia({ ...base, pago: 6.6 })))).toBe(frase('12,10'))
+  expect(mensagemConferencia(montarConferencia({ ...base, pago: 18.7, quitado: true }))).not.toMatch(/extrato/)
 })
