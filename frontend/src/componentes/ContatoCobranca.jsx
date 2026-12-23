@@ -5,6 +5,8 @@ import { dataHora, mascaraTelefone, real } from '../formatos'
 import { IconeTelefone, IconeWhatsApp } from './IconesTelefone'
 
 export const CANAL_CONTATO = { whatsapp: 'WhatsApp', telefone: 'telefone' }
+// "WhatsApp", "telefone" ou "WhatsApp (relatório de conferência)", quando o contato foi o envio do relatório
+export const meioDoContato = (canal, origem) => `${CANAL_CONTATO[canal]}${origem === 'conferencia' ? ' (relatório de conferência)' : ''}`
 
 // Grava o contato na hora do toque. keepalive: no celular o app sai da tela (abre o WhatsApp ou a ligação).
 export const registrarContato = (ids, canal) =>
@@ -64,7 +66,7 @@ export function MarcaContato({ contatos, aoMudar, aoErro }) {
   }
   return (
     <div className="marca-contato" data-testid="marca-contato">
-      <span className="etiqueta verde">✓ Entrado em contato em {dataHora(c.data)} · {CANAL_CONTATO[c.canal]}</span>
+      <span className="etiqueta verde">✓ Entrado em contato em {dataHora(c.data)} · {meioDoContato(c.canal, c.origem)}</span>
       <span className="sutil">{c.funcionario_nome}{contatos.length > 1 ? ` · ${contatos.length} contatos` : ''}</span>
       <button type="button" className="secundario pequeno" onClick={desfazer} disabled={desfazendo}>Desfazer</button>
     </div>

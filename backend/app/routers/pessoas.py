@@ -284,7 +284,7 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None,
     # 22/12/2026: o card mostra "Entrado em contato" com a data e o meio do último contato de cobrança
     contatos: dict = {}
     async for c in db.contatos_cobranca.find({"pessoa_id": {"$in": [p["_id"] for p in docs]}},
-                                            {"pessoa_id": 1, "data": 1, "canal": 1}).sort("data", -1):
+                                            {"pessoa_id": 1, "data": 1, "canal": 1, "origem": 1}).sort("data", -1):
         contatos.setdefault(c["pessoa_id"], []).append(c)
     # 19/12/2026: o card mostra a quantidade de eventos (ocorrências concluídas) e o valor total deles,
     # com o mesmo valor que aparece em cada ocorrência ao abrir a pessoa (total do orçamento da ocorrência)
@@ -307,6 +307,7 @@ async def listar(mercadinho_id: str | None = None, busca: str | None = None,
         d["contatos"] = len(feitos)
         d["contato_em"] = feitos[0]["data"] if feitos else None
         d["contato_canal"] = feitos[0]["canal"] if feitos else None
+        d["contato_origem"] = feitos[0].get("origem") if feitos else None
         d["saldo_pendente"] = await saldo_pendente(p["_id"])
         d["ocorrencias"] = await db.ocorrencias.count_documents({"pessoa_id": p["_id"]})
         d["reincidente"] = d["ocorrencias"] >= 2
