@@ -7,6 +7,7 @@ import Verificacao from '../componentes/Verificacao'
 import JanelaAncorada from '../componentes/JanelaAncorada'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
 import FotoAmpliada from '../componentes/FotoAmpliada'
+import EnviarConferencia from '../componentes/EnviarConferencia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { contasOrcamento, valorReal } from '../orcamento'
 import SoltarArquivo from '../componentes/SoltarArquivo'
@@ -401,7 +402,7 @@ function Passo3({ d, setD, acao, concluir }) {
         <button type="button" className="secundario pequeno" onClick={() => acao(`/ocorrencias/${d.ocorrencia.id}/voltar`)}>← Trocar pessoa</button>
       </div>
       <DadosPessoa d={d} setD={setD} />
-      <MontarOrcamento orcamento={d.orcamento} aoMudar={(orc) => setD((x) => ({ ...x, orcamento: orc }))} aoFechar={concluir}
+      <MontarOrcamento orcamento={d.orcamento} ocorrencia={d.ocorrencia} pessoa={d.pessoa} aoMudar={(orc) => setD((x) => ({ ...x, orcamento: orc }))} aoFechar={concluir}
         rotuloFechar="Concluir ocorrência" rotuloConfirmar="Confirmar: vai para a Cobrança" />
     </div>
   )
@@ -590,6 +591,9 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
             setD({ ...d, orcamento: novo })
             setOk(novo.situacao === 'pago' ? `${msg} Dívida quitada.` : msg)
           }} />
+      )}
+      {['pendente', 'pago'].includes(orc.situacao) && (
+        <EnviarConferencia ocorrencia={d.ocorrencia} pessoa={d.pessoa} itens={orc.itens} total={orc.total} pago={orc.pago} quitado={orc.situacao === 'pago'} />
       )}
       {orc.situacao === 'pendente' && (
         <div className="acoes">

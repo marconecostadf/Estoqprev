@@ -593,3 +593,6 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .sem-telefone .icone-contato { background: #9ca3af; }
 .sem-telefone .cadastrar { font-size: .85rem; text-decoration: underline; }
 .marca-contato { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+/* Relatório de conferência para o cliente (23/12/2026) */
+.enviar-conferencia { background: #f0fdf4; border-radius: 10px; padding: .6rem .75rem; display: grid; gap: .4rem; }
+.enviar-conferencia p { margin: 0; }

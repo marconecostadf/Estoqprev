@@ -4,6 +4,7 @@ import Aviso from './Aviso'
 import { real } from '../formatos'
 import { contasOrcamento, valorReal } from '../orcamento'
 import CampoBusca from './CampoBusca'
+import EnviarConferencia from './EnviarConferencia'
 
 // Orçamento: arrastar o produto para uma das caixas (PC) ou tocar nos botões (celular). Preço de venda do mercadinho.
 // Duas caixas: "Levou sem pagar" (é cobrado) e "Pagou no caixa" (abate do valor não pago).
@@ -15,7 +16,7 @@ import CampoBusca from './CampoBusca'
 // dos Parâmetros) e Valor total. A Cobrança, a mensagem e o PDF não mudam.
 // Em montagem (situação "aberto"), cada toque grava na hora. Depois de fechado (pendente), as mudanças ficam num
 // rascunho e só valem ao tocar "Salvar alterações" (com motivo opcional), entrando no histórico do orçamento.
-// Na ocorrência, `aoFechar` troca o "Fechar orçamento" por "Concluir ocorrência".
+// Na ocorrência, `ocorrencia` e `pessoa` ligam o relatório de conferência para o cliente, e `aoFechar` troca o "Fechar orçamento" por "Concluir ocorrência".
 
 const LIMITE = 100 // a lista do Estoque central é grande: mostra os 100 primeiros e a busca filtra o resto
 const pago = (i) => i.tipo === 'pago'
@@ -53,7 +54,7 @@ function Caixa({ titulo, dica, tipo, itens, daConferencia = [], somar, excluir, 
   )
 }
 
-export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancelar, rotuloFechar = 'Fechar orçamento', rotuloConfirmar = 'Confirmar e enviar para cobrança' }) {
+export default function MontarOrcamento({ orcamento, ocorrencia, pessoa, aoMudar, aoFechar, aoCancelar, rotuloFechar = 'Fechar orçamento', rotuloConfirmar = 'Confirmar e enviar para cobrança' }) {
   const o = orcamento
   const rascunho = o.situacao === 'pendente'
   const [produtos, setProdutos] = useState([])
@@ -193,6 +194,7 @@ export default function MontarOrcamento({ orcamento, aoMudar, aoFechar, aoCancel
           )}
         </dl>
         <Aviso erro={erro} />
+        {!rascunho && ocorrencia && <EnviarConferencia ocorrencia={ocorrencia} pessoa={pessoa} itens={[...daConferencia, ...manuais]} />}
         {rascunho ? (
           <div className="formulario">
             {mudou && <label>Motivo da alteração (opcional)<input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="ex.: a pipoca foi devolvida" /></label>}
