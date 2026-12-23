@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { ADMIN, renderizar, simularApi } from './apoio'
+import { contasOrcamento } from '../orcamento'
 import { esquecerAbaWhatsApp } from '../componentes/enviarSindico'
 
 beforeEach(() => esquecerAbaWhatsApp())
@@ -196,7 +197,7 @@ test('passo 3: preço já com o acréscimo; o produto pago no caixa é arrastado
   })
   renderizar('/ocorrencias?id=oc1', { logadoComo: U })
   expect(await screen.findByText('Orçamento')).toBeInTheDocument()
-  expect(await screen.findByText('R$ 6,60')).toBeInTheDocument() // Coca 6,00 + 10% na lista de produtos
+  expect(await screen.findByText('R$ 6,00')).toBeInTheDocument() // valor real na lista de produtos
   await userEvent.click(await screen.findByRole('button', { name: 'Adicionar Coca' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Mais um Coca' }))
   const caixaPago = screen.getByTestId('caixa-pago')
@@ -213,13 +214,12 @@ test('passo 3: preço já com o acréscimo; o produto pago no caixa é arrastado
     { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
   expect(within(screen.getByTestId('caixa-pago')).getByTestId('item-pago')).toHaveTextContent('Pipoca Bacon')
   const resumo = screen.getByTestId('resumo-orcamento')
-  expect(resumo).toHaveTextContent('Levou (2 un)R$ 12,00R$ 13,20')
-  expect(resumo).toHaveTextContent('Pagou no caixa−R$ 5,00−R$ 5,00')
-  // 23/12: o valor original de venda (sem o acréscimo) vem antes do valor a cobrar, no produto e no total
-  expect(resumo).toHaveTextContent('Valor originalA cobrar')
-  expect(resumo).toHaveTextContent('TotalR$ 7,00R$ 8,20')
-  expect(screen.getByTestId('item-orcamento')).toHaveTextContent('Original R$ 12,00A cobrar R$ 13,20')
-  expect(screen.getAllByTestId('produto-orcamento')[0]).toHaveTextContent('Original R$ 6,00A cobrar R$ 6,60')
+  expect(resumo).toHaveTextContent('LevouR$ 12,00')
+  expect(resumo).toHaveTextContent('Pagou no caixa−R$ 5,00')
+  // 23/12: produto pelo valor real × quantidade; no fim Subtotal + Taxa de serviço = Valor total (o mesmo cobrado)
+  expect(resumo).toHaveTextContent('Subtotal (2 un)R$ 7,00Taxa de serviçoR$ 1,20Valor totalR$ 8,20')
+  expect(screen.getByTestId('item-orcamento')).toHaveTextContent('R$ 12,00')
+  expect(screen.getByTestId('item-orcamento')).not.toHaveTextContent('13,20')
   expect(screen.getByTestId('caixa-orcamento').closest('.orcamento')).not.toHaveTextContent(/acréscimo/i)
   await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
@@ -229,6 +229,13 @@ test('passo 3: preço já com o acréscimo; o produto pago no caixa é arrastado
     { produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }, { produto_codigo: '2001', quantidade: 1, tipo: 'pago' }])
   await userEvent.click(screen.getByRole('button', { name: 'Excluir Pipoca Bacon pago' }))
   expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1).corpo.itens).toEqual([{ produto_codigo: '1001', quantidade: 2, tipo: 'retirado' }])
+})
+
+test('contas do orçamento: total é o cobrado, e o desconto do caixa nunca deixa o subtotal negativo', () => {
+  const agua = { quantidade: 3, preco_venda: 3.99, preco_cobrado: 4.39 }
+  expect(contasOrcamento([agua])).toEqual({ valorLevou: 11.97, abatido: 0, subtotal: 11.97, taxa: 1.2, total: 13.17 })
+  const pago = { tipo: 'pago', quantidade: 1, preco_venda: 20, preco_cobrado: 20 }
+  expect(contasOrcamento([agua, pago])).toMatchObject({ subtotal: 0, taxa: 0, total: 0 })
 })
 
 test('concluída: alterar orçamento (excluir item) com motivo, e o histórico aparece', async () => {
@@ -248,16 +255,18 @@ test('concluída: alterar orçamento (excluir item) com motivo, e o histórico a
   renderizar('/ocorrencias?id=oc1', { logadoComo: U })
   const doc = await screen.findByTestId('orcamento-concluido')
   expect(doc).toHaveTextContent('Falta pagar')
-  expect(doc).toHaveTextContent('Total')
+  expect(doc).toHaveTextContent('Valor total')
   expect(doc).toHaveTextContent('R$ 18,70')
-  expect(within(doc).getByTestId('total-original')).toHaveTextContent('R$ 17,00')
-  expect(within(doc).getAllByTestId('item-levou')[0]).toHaveTextContent('R$ 12,00R$ 13,20')
+  expect(within(doc).getByTestId('subtotal-orcamento')).toHaveTextContent('R$ 17,00')
+  expect(within(doc).getByTestId('taxa-servico')).toHaveTextContent('R$ 1,70')
+  expect(within(doc).getByTestId('total-orcamento')).toHaveTextContent('R$ 18,70')
+  expect(within(doc).getAllByTestId('item-levou')[0]).toHaveTextContent('(R$ 6,00 cada)')
   expect(doc).not.toHaveTextContent(/acréscimo/i) // o percentual já está no preço; nada de "Acréscimo (10%)" na tela
   await userEvent.click(within(doc).getByRole('button', { name: 'Alterar orçamento' }))
   expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeDisabled()
   await userEvent.click(await screen.findByRole('button', { name: 'Excluir Pipoca Bacon' }))
   expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(false) // rascunho: só grava ao salvar
-  expect(screen.getByTestId('resumo-orcamento')).toHaveTextContent('TotalR$ 12,00R$ 13,20')
+  expect(screen.getByTestId('resumo-orcamento')).toHaveTextContent('Subtotal (2 un)R$ 12,00Taxa de serviçoR$ 1,20Valor totalR$ 13,20')
   await userEvent.type(screen.getByLabelText('Motivo da alteração (opcional)'), 'pipoca devolvida')
   await userEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }))
   const put = chamadas.find((c) => c.metodo === 'PUT')
