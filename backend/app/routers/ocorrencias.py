@@ -26,7 +26,7 @@ from ..verificacao import marcar_itens
 from ..util import saida
 from .parametros import ler_parametros
 from .pesquisa import exige_dia_para_ocorrencia
-from .pessoas import (PessoaEdicao, _pessoa, _pessoa_saida, alterar_pessoa, apagar_midias_ocorrencia, assinaturas_do_mercadinho, fechar_orcamento,
+from .pessoas import (PessoaEdicao, _pessoa, _pessoa_saida, alterar_pessoa, apagar_midias_ocorrencia, assinaturas_do_mercadinho, contatos_da_pessoa, fechar_orcamento,
                       guardar_assinaturas, inserir_numerado, recalcula, rotulo, saldo_pendente)
 
 router = APIRouter(prefix="/ocorrencias", tags=["ocorrências"])
@@ -139,6 +139,8 @@ async def _detalhe(o: dict) -> dict:
     if o.get("pessoa_id"):
         p = await db.pessoas.find_one({"_id": o["pessoa_id"]})
         d["pessoa"] = _pessoa_saida(p) if p else None
+        # "Entrado em contato" só interessa enquanto a pessoa deve
+        d["contatos_cobranca"] = await contatos_da_pessoa(o["pessoa_id"]) if await saldo_pendente(o["pessoa_id"]) > 0 else []
     if o.get("orcamento_id"):
         orc = await db.orcamentos.find_one({"_id": o["orcamento_id"]})
         if orc:

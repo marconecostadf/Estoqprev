@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import Telefone from '../componentes/Telefone'
 import { ADMIN, renderizar, simularApi } from './apoio'
 
@@ -17,7 +18,7 @@ test('telefone: número na máscara e os dois ícones; sem número não mostra n
   expect(container).toBeEmptyDOMElement()
 })
 
-test('Pessoas: ícones no telefone da pessoa, do responsável e do síndico, sem marcar contato de cobrança', async () => {
+test('Pessoas: ícones no telefone da pessoa, do responsável e do síndico; o toque marca o contato, com Desfazer', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /pessoas/p3': () => [200, {
@@ -25,6 +26,8 @@ test('Pessoas: ícones no telefone da pessoa, do responsável e do síndico, sem
         mercadinho_id: 'P', mercadinho_nome: 'Meridian', tem_foto: false, criado_em: '2026-12-01T10:00:00Z', criado_por_nome: 'Ana', outras_fotos: [] },
       orcamentos: [{ id: 'o1', situacao: 'pendente', unidades: 1, total: 5, saldo: 5 }], ocorrencias: [], sindico: { nome: 'João', telefone: '5561955556666' },
       envios_sindico: [{ id: 'e1', data: '2026-12-02T10:00:00Z', funcionario_nome: 'Ana', sindico_nome: 'João', sindico_telefone: '5561955556666', situacao: 'aguardando' }] }],
+    'POST /pessoas/p3/contatos': (c) => [201, { marcado: true, contatos: [{ id: 'k1', canal: c.canal, data: '2026-12-23T20:00:00Z', funcionario_nome: 'Ana' }] }],
+    'DELETE /pessoas/p3/contatos/k1': () => [200, { contatos: [] }],
     'GET /pessoas/p3/orcamento': () => [200, { id: 'o2', situacao: 'aberto', itens: [], total: 0 }],
   })
   renderizar('/pessoas?id=p3', { logadoComo: U })
@@ -32,8 +35,17 @@ test('Pessoas: ícones no telefone da pessoa, do responsável e do síndico, sem
   conferir(document.body, 'Bia', '5561911112222')
   conferir(document.body, 'Maria', '5561933334444')
   conferir(screen.getByTestId('envio-sindico'), 'João', '5561955556666')
-  screen.getByRole('link', { name: 'Ligar para Bia' }).click()
-  expect(chamadas.some((c) => c.caminho === '/cobranca/contatos')).toBe(false)
+  // o do síndico só abre: ele não é devedor
+  await userEvent.click(within(screen.getByTestId('envio-sindico')).getByRole('link', { name: 'Ligar para João' }))
+  expect(chamadas.some((c) => c.metodo === 'POST')).toBe(false)
+  await userEvent.click(screen.getByRole('link', { name: 'Ligar para Bia' }))
+  const marca = await screen.findByTestId('marca-contato')
+  expect(marca).toHaveTextContent('Entrado em contato em')
+  expect(marca).toHaveTextContent('telefone')
+  await userEvent.click(within(marca).getByRole('button', { name: 'Desfazer' }))
+  await waitFor(() => expect(screen.queryByTestId('marca-contato')).not.toBeInTheDocument())
+  await userEvent.click(screen.getByRole('link', { name: 'WhatsApp de Maria' }))
+  expect(await screen.findByTestId('marca-contato')).toHaveTextContent('WhatsApp')
 })
 
 test('Mercadinhos: ícones no telefone do síndico', async () => {

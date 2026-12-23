@@ -6,15 +6,17 @@ import { api } from '../api'
 import Midia from './Midia'
 import CampoBusca from './CampoBusca'
 import Telefone from './Telefone'
+import { registrarContatoPessoa } from './ContatoCobranca'
 import { real } from '../formatos'
 
-function Cartao({ p, titulo }) {
+function Cartao({ p, titulo, aoErro }) {
   return (
     <div className="comparar-item" data-testid="juntar-lado">
       <strong>{titulo}</strong>
       {p.tem_foto ? <Midia pessoaId={p.id} /> : <div className="midia-vazia">Sem foto</div>}
       <strong>{p.rotulo}</strong>
-      <span className="sutil">{p.apartamento ? `apto ${p.apartamento}` : ''}{p.apartamento && p.telefone ? ' · ' : ''}<Telefone numero={p.telefone} de={p.rotulo} />{!p.apartamento && !p.telefone && 'sem dados'}</span>
+      <span className="sutil">{p.apartamento ? `apto ${p.apartamento}` : ''}{p.apartamento && p.telefone ? ' · ' : ''}<Telefone numero={p.telefone} de={p.rotulo}
+        aoContatar={(canal) => registrarContatoPessoa(p.id, canal).catch((e) => aoErro(`O contato não foi marcado: ${e.message}`))} />{!p.apartamento && !p.telefone && 'sem dados'}</span>
       <span className="sutil">{p.ocorrencias ?? 0} ocorrência{p.ocorrencias === 1 ? '' : 's'} · deve {real(p.saldo_pendente || 0)}</span>
     </div>
   )
@@ -79,8 +81,8 @@ export default function JuntarPessoas({ pessoa, aoJuntar, aoFechar }) {
       {outra && (
         <>
           <div className="comparar-grade">
-            <Cartao p={ficaP} titulo="Fica" />
-            <Cartao p={saiP} titulo="Sai (vai para dentro da outra)" />
+            <Cartao p={ficaP} titulo="Fica" aoErro={setErro} />
+            <Cartao p={saiP} titulo="Sai (vai para dentro da outra)" aoErro={setErro} />
           </div>
           <fieldset className="linha-campos">
             <legend>Qual fica com o número e a foto principal?</legend>

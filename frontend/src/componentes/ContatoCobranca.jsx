@@ -12,6 +12,12 @@ export const meioDoContato = (canal, origem) => `${CANAL_CONTATO[canal]}${origem
 export const registrarContato = (ids, canal) =>
   api('/cobranca/contatos', { metodo: 'POST', corpo: { orcamento_ids: ids, canal }, keepalive: true }).then((r) => r.pendencias)
 
+// Em Pessoas e Ocorrências (23/12/2026): o servidor só marca quem está devendo, em todas as cobranças pendentes.
+export const registrarContatoPessoa = (pessoaId, canal) =>
+  api(`/pessoas/${pessoaId}/contatos`, { metodo: 'POST', corpo: { canal }, keepalive: true }).then((r) => r.contatos)
+export const desfazerContatoPessoa = (pessoaId, contatoId) =>
+  api(`/pessoas/${pessoaId}/contatos/${contatoId}`, { metodo: 'DELETE' }).then((r) => r.contatos)
+
 // Mensagem de todas as cobranças da pessoa, para o ícone do grupo. Sem valor unitário, como a mensagem do servidor
 // (mensagem_grupo em cobranca.py). Montada aqui com o que está na tela, para não cobrar o que acabou de ser pago.
 export function urlDoGrupo(itens) {
@@ -55,14 +61,15 @@ export function IconesContato({ o, url, aoContatar }) {
   )
 }
 
-// Marca do último contato, com Desfazer para o toque sem querer.
-export function MarcaContato({ contatos, aoMudar, aoErro }) {
+// Marca do último contato, com Desfazer para o toque sem querer. aoDesfazer(id) troca a rota da Cobrança por outra;
+// o que ele devolve vai para aoMudar.
+export function MarcaContato({ contatos, aoMudar, aoErro, aoDesfazer }) {
   const [desfazendo, setDesfazendo] = useState(false)
   const c = contatos?.[0]
   if (!c) return null
   async function desfazer() {
     setDesfazendo(true)
-    try { aoMudar((await api(`/cobranca/contatos/${c.id}`, { metodo: 'DELETE' })).pendencias) } catch (e) { aoErro(e.message) } finally { setDesfazendo(false) }
+    try { aoMudar(aoDesfazer ? await aoDesfazer(c.id) : (await api(`/cobranca/contatos/${c.id}`, { metodo: 'DELETE' })).pendencias) } catch (e) { aoErro(e.message) } finally { setDesfazendo(false) }
   }
   return (
     <div className="marca-contato" data-testid="marca-contato">
