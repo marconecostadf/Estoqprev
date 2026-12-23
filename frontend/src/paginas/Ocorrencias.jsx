@@ -533,6 +533,9 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
   const levou = orc.itens.filter((i) => i.tipo !== 'pago')
   const pagos = orc.itens.filter((i) => i.tipo === 'pago')
   const alteracoes = orc.alteracoes || []
+  // valor original de venda (sem acréscimo), só nesta tela interna; o pago no caixa abate igual nos dois totais
+  const somaVenda = (lista) => lista.reduce((t, i) => t + i.quantidade * (i.preco_venda || 0), 0)
+  const totalOriginal = Math.max(Math.round((somaVenda(levou) - somaVenda(pagos)) * 100) / 100, 0)
   const [sit, cor] = SIT_ORC[orc.situacao] || [orc.situacao, 'cinza']
   if (alterando) {
     return (
@@ -552,6 +555,7 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
       </div>
       <Aviso ok={ok} />
       <table className="orc-tabela">
+        <thead><tr><th>Produto</th><th>Valor original</th><th>A cobrar</th></tr></thead>
         <tbody>
           {levou.map((i, k) => {
             const pagas = i.quantidade_paga || 0
@@ -564,18 +568,19 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
                   {pagas > 0 && <span className={`etiqueta ${pagas >= i.quantidade ? 'verde' : 'amarelo'}`}>{pagas >= i.quantidade ? 'pago' : `${pagas} de ${i.quantidade} pago`}</span>}
                   {' '}<Verificacao situacao={i.verificacao} verificado={i.verificado} quantidade={i.quantidade} />
                 </td>
+                <td>{real(i.quantidade * (i.preco_venda || 0))}</td>
                 <td>{real(i.quantidade * (i.preco_cobrado ?? i.preco_venda))}</td>
               </tr>
             )
           })}
           {pagos.map((i, k) => (
-            <tr key={`p${k}`} className="pago"><td>{i.quantidade}x {i.produto_nome} <span className="etiqueta verde">pagou no caixa</span></td><td>−{real(i.quantidade * i.preco_venda)}</td></tr>
+            <tr key={`p${k}`} className="pago"><td>{i.quantidade}x {i.produto_nome} <span className="etiqueta verde">pagou no caixa</span></td><td>−{real(i.quantidade * i.preco_venda)}</td><td>−{real(i.quantidade * i.preco_venda)}</td></tr>
           ))}
         </tbody>
         <tfoot>
-          <tr className="destaque"><td>Total</td><td>{real(orc.total)}</td></tr>
-          {orc.pago > 0 && <tr><td>Já pago</td><td>{real(orc.pago)}</td></tr>}
-          {orc.situacao === 'pendente' && <tr className="destaque"><td>Falta pagar</td><td>{real(orc.saldo)}</td></tr>}
+          <tr className="destaque"><td>Total</td><td data-testid="total-original">{real(totalOriginal)}</td><td>{real(orc.total)}</td></tr>
+          {orc.pago > 0 && <tr><td colSpan={2}>Já pago</td><td>{real(orc.pago)}</td></tr>}
+          {orc.situacao === 'pendente' && <tr className="destaque"><td colSpan={2}>Falta pagar</td><td>{real(orc.saldo)}</td></tr>}
         </tfoot>
       </table>
       {orc.situacao === 'pendente' && <p className="sutil">Toque no nome do produto para marcar como pago.</p>}
