@@ -15,7 +15,7 @@ async def test_parametros_padrao(client, admin):
     assert r.json() == {"percentual_custo": 60.0, "prazo_alerta_validade_dias": 30, "dias_alerta_importacao": 2,
                        "percentual_acrescimo_cobranca": 10.0, "dias_apagar_midia": 90, "endereco_cameras": "",
                        "semelhanca_minima": 75, "dias_apagar_nao_identificado": 180, "usar_vencidos_central": True,
-                           "pix_chave": "", "pix_nome": "", "pix_cidade": ""}
+                           "pix_chave": "", "pix_nome": "", "pix_cidade": "", "modelo_prevencao": "novo"}
 
 
 async def test_alterar_parametros_e_persistir(client, admin):
@@ -25,7 +25,7 @@ async def test_alterar_parametros_e_persistir(client, admin):
     assert r.json() == {"percentual_custo": 55.0, "prazo_alerta_validade_dias": 40, "dias_alerta_importacao": 2,
                        "percentual_acrescimo_cobranca": 10.0, "dias_apagar_midia": 90, "endereco_cameras": "",
                        "semelhanca_minima": 75, "dias_apagar_nao_identificado": 180, "usar_vencidos_central": True,
-                           "pix_chave": "", "pix_nome": "", "pix_cidade": ""}
+                           "pix_chave": "", "pix_nome": "", "pix_cidade": "", "modelo_prevencao": "novo"}
 
 
 async def test_custo_exemplo_usa_percentual_salvo(client, admin):

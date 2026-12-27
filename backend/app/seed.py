@@ -25,6 +25,8 @@ PARAMETROS_PADRAO = {
     "pix_chave": "",
     "pix_nome": "",
     "pix_cidade": "",
+    # 27/12/2026: "novo" ou "anterior" (ponto de restauração, ver modelo.py)
+    "modelo_prevencao": "novo",
 }
 
 

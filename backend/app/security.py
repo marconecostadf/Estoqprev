@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .config import settings
 from .db import get_db
+from .modelo import NOVO, modelo_prevencao
 from .permissoes import PERFIL_ADMIN, PERMISSOES
 
 _bearer = HTTPBearer(auto_error=False)
@@ -86,3 +87,20 @@ def exige_alguma(*permissoes: str):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Seu perfil não tem acesso a esta tela.")
         return usuario
     return _dep
+
+
+def exige_no_modelo(anteriores: tuple[str, ...], novas: tuple[str, ...] = ()):
+    """Dependência: libera quem tem uma das permissões `anteriores`; no modelo novo da prevenção de perdas
+    (27/12/2026), também quem tem uma das `novas`. Voltar ao modelo anterior devolve os acessos de antes."""
+    async def _dep(usuario: dict = Depends(usuario_atual)) -> dict:
+        tem = set(usuario["permissoes"])
+        if set(anteriores) & tem or (set(novas) & tem and await modelo_prevencao() == NOVO):
+            return usuario
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Seu perfil não tem acesso a esta tela.")
+    return _dep
+
+
+async def so_administrador(usuario: dict = Depends(usuario_atual)) -> dict:
+    if usuario.get("perfil_id") != PERFIL_ADMIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Só o administrador pode fazer isto.")
+    return usuario

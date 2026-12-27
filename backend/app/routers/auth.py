@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from ..auditoria import registrar
 from ..db import get_db, marca_teste
+from ..modelo import modelo_prevencao
 from .funcionarios import SENHA_MIN, email_livre, limpa_email, valida_nascimento
 from ..security import confere_senha, cria_token, hash_senha, permissoes_do_perfil, usuario_atual
 
@@ -27,6 +28,7 @@ async def _dados_usuario(func: dict) -> dict:
         "perfil_id": func["perfil_id"],
         "perfil_nome": perfil["nome"] if perfil else func["perfil_id"],
         "permissoes": func.get("permissoes") or await permissoes_do_perfil(func["perfil_id"]),
+        "modelo_prevencao": await modelo_prevencao(),
     }
 
 
