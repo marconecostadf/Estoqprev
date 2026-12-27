@@ -336,6 +336,32 @@ test('lotes numerados; lote vencido tem Retirar e Transferir', async () => {
   expect(chamadas.find((c) => c.caminho === '/central/lotes/l1/transferir').corpo).toEqual({ mercadinho_id: 'M1', quantidade: 1 })
 })
 
+test.each([['Retirar', 'Retirar lote vencido'], ['Transferir', 'Transferir lote vencido']])('%s abre janela sobreposta logo abaixo do botão; fecha tocando fora ou com Esc', async (rotulo, titulo) => {
+  const chamadas = backend()
+  renderizar('/estoque-central', { logadoComo: U })
+  await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
+  const botao = screen.getAllByRole('button', { name: rotulo })[0]
+  botao.getBoundingClientRect = () => ({ top: 200, bottom: 240, left: 100, right: 180, width: 80, height: 40 })
+  await userEvent.click(botao)
+  const form = screen.getByRole('form', { name: titulo })
+  const janela = form.closest('.janela')
+  expect(janela.style.top).toBe('246px') // 6px abaixo do botão
+  expect(janela.style.left).toBe('100px')
+  expect(within(form).getByLabelText('Quantidade')).toHaveFocus()
+  // erro aparece dentro da janela e nada é enviado
+  await userEvent.clear(within(form).getByLabelText('Quantidade'))
+  if (rotulo === 'Transferir') form.noValidate = true
+  await userEvent.click(within(form).getByRole('button', { name: /^Confirmar/ }))
+  expect(within(form).getByRole('alert')).toHaveTextContent('Informe a quantidade.')
+  expect(chamadas.some((c) => c.metodo === 'POST')).toBe(false)
+  await userEvent.click(screen.getByTestId('janela-fundo'))
+  expect(screen.queryByRole('form', { name: titulo })).not.toBeInTheDocument()
+  await userEvent.click(botao)
+  expect(within(screen.getByRole('form', { name: titulo })).queryByRole('alert')).not.toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('form', { name: titulo })).not.toBeInTheDocument()
+})
+
 test('produto vencido ou vencendo mostra a validade na própria linha, sem abrir', async () => {
   const lote = (id, validade, situacao) => ({ id, validade, quantidade: 2, custo_unitario: 8, situacao, dias_para_vencer: 5, valor_total: 16 })
   backend({ 'GET /central/saldo': () => [200, { ...SALDO, produtos: [
