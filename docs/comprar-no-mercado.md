@@ -105,8 +105,8 @@ transferências e os abastecimentos do estoque central; na lista ficam só os n�
   MongoDB em `compras_finalizadas.finalizada_em` e limpeza ao abrir a aba).
 - Aba **Histórico**: data, operador, produtos, total; abrindo, cada produto com quantidade, valor e para onde foi
   (cada mercadinho e estoque central) e os abastecimentos.
-- Os mercadinhos que receberam algo na compra ganham a marca de finalização (as ocorrências registradas depois entram
-  na próxima lista). Assumido: um mercadinho que não recebeu nada não é marcado.
+- Os mercadinhos que receberam algo na compra ganham a marca de finalização. As quebras das ocorrências não dependem
+  mais dela (27/12/2026): cada unidade levada conta até ser reposta. Assumido: um mercadinho que não recebeu nada não é marcado.
 - API: `GET /api/compras/minha-compra`, `POST /api/compras/finalizar {outros_cientes}`, `GET /api/compras/historico`.
   Coleção nova `compras_finalizadas`.
 

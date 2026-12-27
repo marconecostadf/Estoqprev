@@ -160,3 +160,37 @@ test('vencido do central entra na lista com aviso de VENCIDO', async () => {
   await userEvent.click(screen.getByRole('tab', { name: /Separa/ }))
   expect(await screen.findByTestId('vencido-sep')).toHaveTextContent('PRODUTO VENCIDO')
 })
+
+test('mostra as ocorrências que ficaram fora da lista, com o motivo', async () => {
+  const fora = [
+    { mercadinho_id: 'P', mercadinho_nome: 'Mercadinho P', produto_codigo: '9', produto_nome: 'TESTE Bala', quantidade: 4, motivo: 'fora_planograma' },
+    { mercadinho_id: 'A', mercadinho_nome: 'Mercadinho A', produto_codigo: '1001', produto_nome: 'TESTE Coca', quantidade: 2, motivo: 'sem_levantamento' },
+  ]
+  simularApi({ 'GET /auth/eu': () => [200, U],
+    'GET /lista-compra/atual': () => [200, { ...RESULTADO, geracao: { ...RESULTADO.geracao, ocorrencias_fora: fora } }] })
+  renderizar('/lista-compra', { logadoComo: U })
+  const quadro = await screen.findByTestId('ocorrencias-fora')
+  expect(quadro).toHaveTextContent('6 un de ocorrências ficaram fora desta lista')
+  expect(quadro).toHaveTextContent('Produto fora do planograma do mercadinhoMercadinho P: TESTE Bala, 4 un')
+  expect(quadro).toHaveTextContent('sem nenhum levantamento de quebras concluídoMercadinho A: TESTE Coca, 2 un')
+})
+
+test('sem ocorrência de fora, o quadro não aparece', async () => {
+  simularApi({ 'GET /auth/eu': () => [200, U], 'GET /lista-compra/atual': () => [200, RESULTADO] })
+  renderizar('/lista-compra', { logadoComo: U })
+  await screen.findByTestId('item-compra')
+  expect(screen.queryByTestId('ocorrencias-fora')).not.toBeInTheDocument()
+})
+
+test('inclui na lista um produto que ficou fora', async () => {
+  const item = { mercadinho_id: 'A', mercadinho_nome: 'Mercadinho A', produto_codigo: '1001', produto_nome: 'TESTE Coca', quantidade: 3, motivo: 'sem_levantamento' }
+  const com = (i) => ({ ...RESULTADO, geracao: { ...RESULTADO.geracao, ocorrencias_fora: [i] } })
+  const chamadas = simularApi({ 'GET /auth/eu': () => [200, U], 'GET /lista-compra/atual': () => [200, com(item)],
+    'POST /lista-compra/ocorrencias-fora/incluir': () => [200, com({ ...item, incluida_em: '2026-12-27T17:00:00Z', do_central: 1, para_comprar: 2 })] })
+  renderizar('/lista-compra', { logadoComo: U })
+  await userEvent.click(await screen.findByText(/ficaram fora desta lista/))
+  await userEvent.click(screen.getByRole('button', { name: /Incluir na lista: TESTE Coca/ }))
+  expect(await screen.findByText('Incluído: 1 do central e 2 para comprar')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Incluir na lista/ })).not.toBeInTheDocument()
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({ geracao_id: 'g1', mercadinho_id: 'A', produto_codigo: '1001', motivo: 'sem_levantamento' })
+})

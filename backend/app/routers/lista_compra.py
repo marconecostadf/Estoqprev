@@ -2,7 +2,8 @@
 
 Regras (especificação + respostas do Marcone, 29/11/2026, "pode seguir" nas recomendações):
 - necessidade = "Quantidade" do picklist (desejada − atual; desde 04/12/2026 alimentado pelo planograma) − enviado ao mercadinho depois do picklist
-  (com quebras das ocorrências vale o maior entre o pedido e as quebras, sem passar da desejada, 13/12/2026)
+  (com quebras das ocorrências vale o maior entre o pedido que falta enviar e as quebras que faltam repor, sem
+  passar da desejada, 13 e 27/12/2026; o que não entra aparece na lista com o motivo)
   − separações ainda não enviadas para ele (para não reservar em dobro); arredondada para cima, só > 0;
 - disponível no central = saldo do lote do produto − reservas ativas; lote vencido entra quando o parâmetro
   "Usar produtos vencidos do estoque central" está marcado (padrão, 13/12/2026), saindo primeiro e marcado como
@@ -122,6 +123,46 @@ async def gerar(dados: Geracao | None = None, usuario: dict = Depends(pode)):
         await db.travas.delete_one({"_id": "gerar_lista", "dono": geracao_id})
 
 
+def _lotes_disponiveis(lotes: list[dict], reservado: dict[str, int], params: dict) -> tuple[list, list[dict]]:
+    """([lote, situação, dias, quanto ainda dá para reservar] na ordem de saída, vencidos retidos pelo parâmetro)."""
+    disponiveis, retidos = [], []
+    for lote in sorted(lotes, key=ordem_fefo):
+        sit, dias = situacao_validade(lote.get("validade"), params["prazo_alerta_validade_dias"])
+        if sit == "vencido" and not params["usar_vencidos_central"]:
+            retidos.append({"produto_codigo": lote["produto_codigo"], "validade": lote.get("validade"),
+                            "quantidade": lote["quantidade"]})
+            continue
+        livre = max(0, lote["quantidade"] - reservado.get(lote["_id"], 0))
+        if livre:
+            disponiveis.append([lote, sit, dias, livre])
+    return disponiveis, retidos
+
+
+def _separar_dos_lotes(geracao_id: str, m: dict, e: dict, codigo: str, necessidade: int, disponiveis: list,
+                       usuario: dict, agora: datetime) -> tuple[list[dict], int]:
+    """Reserva do central o que der para o mercadinho (desconta de `disponiveis`). Devolve as separações e o que falta."""
+    seps, atende = [], 0
+    for d in disponiveis:
+        if atende >= necessidade:
+            break
+        lote, sit, dias, livre = d
+        q = min(necessidade - atende, livre)
+        if q <= 0:
+            continue
+        d[3] -= q
+        atende += q
+        seps.append(marca_teste({
+            "_id": str(uuid.uuid4()), "geracao_id": geracao_id, "situacao": "reservada",
+            "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "prioritario": bool(m.get("prioritario")),
+            "produto_codigo": codigo, "produto_nome": e.get("nome"), "codigo_barras": e.get("codigo_barras"),
+            "lote_id": lote["_id"], "lote_numero": lote.get("numero") or 1, "validade": lote.get("validade"),
+            "situacao_validade": sit, "dias_para_vencer": dias, "quantidade": q,
+            "custo_unitario": lote["custo_unitario"],
+            "criado_em": agora, "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"],
+        }))
+    return seps, necessidade - atende
+
+
 async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -> dict:
     agora = datetime.now(timezone.utc)
     params = await ler_parametros()
@@ -154,32 +195,40 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     enviados = await enviados_por_produto(mercadinhos)
     # quebras: produtos levados sem pagar nas ocorrências depois do último levantamento de cada mercadinho.
     # Desde 07/12/2026 (decisão do Marcone) só as ocorrências somam; as faltas do levantamento não entram mais.
-    de_ocorrencias = await quebras_ocorrencias(db, mercadinhos)
+    # Desde 27/12/2026 cada unidade levada conta até ser reposta, e o que fica de fora sai na lista com o motivo.
+    estoques = [e async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}})]
+    de_ocorrencias, fora, nomes_ocorrencia = await quebras_ocorrencias(
+        db, mercadinhos, {(e["mercadinho_id"], e["produto_codigo"]): e.get("estoque_desejado") for e in estoques})
+    no_planograma = {(e["mercadinho_id"], e["produto_codigo"]) for e in estoques}
+    fora += [{"mercadinho_id": mid, "produto_codigo": cod, "produto_nome": nomes_ocorrencia.get(cod), "quantidade": q,
+              "motivo": "fora_planograma"}
+             for (mid, cod), q in de_ocorrencias.items() if (mid, cod) not in no_planograma]
     linhas = []
-    async for e in db.estoque_mercadinho.find({"ativo": True, "mercadinho_id": {"$in": list(mercadinhos)}}):
+    for e in estoques:
         m = mercadinhos[e["mercadinho_id"]]
         # necessidade = "Quantidade" do picklist do TouchPay (desejada − atual), menos o que já foi mandado depois dele
-        if modo == "critico" and not no_critico(e):
-            continue
         q_ocorr = de_ocorrencias.get((m["_id"], e["produto_codigo"]), 0)
-        pedido_planograma = e.get("quantidade_pedida") or 0
-        # 13/12/2026 (Marcone): as quebras mostram que o estoque do planograma está a mais; o estoque considerado é
-        # o menor entre o do planograma e (desejada − quebras). Assim a quantidade é o maior entre o pedido do
-        # planograma e as quebras, sem passar da desejada. Ex.: desejada 10, planograma 5, quebras 7 -> 7.
-        pedida = max(pedido_planograma, q_ocorr)
         desejada = e.get("estoque_desejado")
-        if desejada is not None and pedida > desejada:
-            pedida = max(0, desejada)
-        # quebra que de fato entrou: o que ela acrescentou além do pedido do planograma
-        q_ocorr = max(0, pedida - pedido_planograma)
-        quebra = q_ocorr
-        if pedida <= 0:
+        fora_por = ("critico" if modo == "critico" and not no_critico(e)
+                    else "par_zero" if desejada is not None and desejada <= 0 else None)
+        if fora_por:
+            if q_ocorr:
+                fora.append({"mercadinho_id": m["_id"], "produto_codigo": e["produto_codigo"],
+                             "produto_nome": e.get("nome"), "quantidade": q_ocorr, "motivo": fora_por})
             continue
         enviado = enviados.get((m["_id"], e["produto_codigo"]), 0)
         pend = pendentes.get((m["_id"], e["produto_codigo"]), 0)
-        nec = math.ceil(pedida - enviado - pend - 1e-9)
+        # 13/12/2026 (Marcone): as quebras mostram que o estoque do planograma está a mais; o estoque considerado é
+        # o menor entre o do planograma e (desejada − quebras). Assim a quantidade é o maior entre o pedido do
+        # planograma e as quebras, sem passar da desejada. Ex.: desejada 10, planograma 5, quebras 7 -> 7.
+        # 27/12/2026: o já enviado desconta só do pedido; as quebras já vêm sem o que foi reposto depois delas.
+        limite = desejada if desejada is not None else math.inf
+        do_planograma = max(0, math.ceil(min(e.get("quantidade_pedida") or 0, limite) - enviado - pend - 1e-9))
+        nec = max(do_planograma, math.ceil(min(q_ocorr, limite) - 1e-9))
         if nec <= 0:
             continue
+        # quebra que de fato entrou: o que ela acrescentou além do pedido do planograma
+        quebra = q_ocorr = nec - do_planograma
         # preço de venda: tabela de preços do mercadinho; senão o do planograma; senão o cadastro geral.
         # compra = venda x percentual dos parâmetros
         e["preco_venda"] = precos.get((m["_id"], e["produto_codigo"])) or e.get("preco_planograma")
@@ -212,44 +261,17 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     async for l in db.lotes_central.find({"produto_codigo": {"$in": list(necessidades)}, "quantidade": {"$gt": 0}}):
         lotes.setdefault(l["produto_codigo"], []).append(l)
 
-    usar_vencidos = params["usar_vencidos_central"]
     separacoes, itens, vencidos_retidos = [], [], []
     for codigo, lista in necessidades.items():
         # prioritário primeiro; depois maior necessidade; empate pelo nome
         lista.sort(key=lambda n: (not n["mercadinho"].get("prioritario"), -n["necessidade"], n["mercadinho"]["nome"]))
-        disponiveis = []  # [lote, situação, dias, quanto ainda dá para reservar] na ordem de saída
-        for lote in sorted(lotes.get(codigo, []), key=ordem_fefo):
-            sit, dias = situacao_validade(lote.get("validade"), params["prazo_alerta_validade_dias"])
-            if sit == "vencido" and not usar_vencidos:
-                vencidos_retidos.append({"produto_codigo": codigo, "validade": lote.get("validade"),
-                                         "quantidade": lote["quantidade"]})
-                continue
-            livre = max(0, lote["quantidade"] - reservado.get(lote["_id"], 0))
-            if livre:
-                disponiveis.append([lote, sit, dias, livre])
+        disponiveis, retidos = _lotes_disponiveis(lotes.get(codigo, []), reservado, params)
+        vencidos_retidos += retidos
         destinos_compra = []
         for n in lista:
             e, m = n["estoque"], n["mercadinho"]
-            atende = 0
-            for d in disponiveis:
-                if atende >= n["necessidade"]:
-                    break
-                lote, sit, dias, livre = d
-                q = min(n["necessidade"] - atende, livre)
-                if q <= 0:
-                    continue
-                d[3] -= q
-                atende += q
-                separacoes.append(marca_teste({
-                    "_id": str(uuid.uuid4()), "geracao_id": geracao_id, "situacao": "reservada",
-                    "mercadinho_id": m["_id"], "mercadinho_nome": m["nome"], "prioritario": bool(m.get("prioritario")),
-                    "produto_codigo": codigo, "produto_nome": e.get("nome"), "codigo_barras": e.get("codigo_barras"),
-                    "lote_id": lote["_id"], "lote_numero": lote.get("numero") or 1, "validade": lote.get("validade"),
-                    "situacao_validade": sit, "dias_para_vencer": dias, "quantidade": q,
-                    "custo_unitario": lote["custo_unitario"],
-                    "criado_em": agora, "criado_por_id": usuario["_id"], "criado_por_nome": usuario["nome"],
-                }))
-            falta = n["necessidade"] - atende
+            seps, falta = _separar_dos_lotes(geracao_id, m, e, codigo, n["necessidade"], disponiveis, usuario, agora)
+            separacoes += seps
             if falta > 0:
                 destinos_compra.append({"mercadinho_id": m["_id"], "mercadinho_nome": m["nome"],
                                         "prioritario": bool(m.get("prioritario")), "quantidade": falta,
@@ -267,6 +289,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
                 "criado_em": agora,
             }))
 
+    await _nomes_do_que_ficou_fora(db, fora, mercadinhos)
     separacoes = seps_pausa + separacoes
     if separacoes:
         await db.separacoes.insert_many(separacoes)
@@ -293,6 +316,7 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
         "produtos_estoque_critico_central": para_central,
         "unidades_quebra": sum(n["estoque"].get("quebra", 0) for lista in necessidades.values() for n in lista),
         "unidades_quebra_ocorrencia": sum(n["estoque"].get("quebra_ocorrencia", 0) for lista in necessidades.values() for n in lista),
+        "unidades_ocorrencia_fora": sum(f["quantidade"] for f in fora),
         "itens_para_comprar": len(itens), "unidades_para_comprar": sum(i["quantidade"] for i in itens),
         "separacoes": len(separacoes), "unidades_do_central": sum(s["quantidade"] for s in separacoes),
         "pausas_enviadas": len(seps_pausa), "unidades_pausa": sum(s["quantidade"] for s in seps_pausa),
@@ -304,11 +328,25 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     geracao = marca_teste({
         "_id": geracao_id, "ativa": True, "data": agora, "funcionario_id": usuario["_id"],
         "funcionario_nome": usuario["nome"], "resumo": resumo, "modo": modo, "modo_nome": MODOS[modo], "vencidos_retidos": vencidos_retidos,
-        "prazo_alerta_dias": params["prazo_alerta_validade_dias"], "mudancas": mudancas,
+        "prazo_alerta_dias": params["prazo_alerta_validade_dias"], "mudancas": mudancas, "ocorrencias_fora": fora,
     })
     await db.geracoes_lista.insert_one(geracao)
     await registrar("lista_compra_gerada", usuario, "geracao_lista", geracao_id, resumo)
     return await _montar(db, geracao)
+
+
+async def _nomes_do_que_ficou_fora(db, fora: list[dict], mercadinhos: dict[str, dict]) -> None:
+    """Completa o nome do mercadinho e do produto nas quebras de ocorrências que não entraram na lista e ordena."""
+    codigos = list({f["produto_codigo"] for f in fora if not f.get("produto_nome")})
+    nomes: dict[str, str] = {}
+    if codigos:
+        for colecao, campo in ((db.produtos, "codigo"), (db.produtos_central, "produto_codigo")):
+            async for p in colecao.find({campo: {"$in": codigos}}, {campo: 1, "nome": 1}):
+                nomes[p[campo]] = p.get("nome") or nomes.get(p[campo])
+    for f in fora:
+        f["mercadinho_nome"] = mercadinhos[f["mercadinho_id"]]["nome"]
+        f["produto_nome"] = f.get("produto_nome") or nomes.get(f["produto_codigo"]) or f["produto_codigo"]
+    fora.sort(key=lambda f: (f["mercadinho_nome"], f["produto_nome"]))
 
 
 async def _para_transferir_pela_validade(db, prazo: int) -> dict:
@@ -357,6 +395,107 @@ async def evolucao(db, geracao_id: str) -> dict:
     separacao = await db.separacoes.count_documents({"geracao_id": geracao_id, "origem": {"$ne": "compra"},
                                                      "situacao": {"$in": ["separada", *JA_ENVIADA]}})
     return {"compra": compra, "separacao": separacao}
+
+
+class IncluirFora(BaseModel):
+    geracao_id: str
+    mercadinho_id: str
+    produto_codigo: str
+    motivo: str
+
+
+@router.post("/ocorrencias-fora/incluir")
+async def incluir_ocorrencia_fora(dados: IncluirFora, usuario: dict = Depends(pode)):
+    """Botão "Incluir na lista" do aviso de ocorrências que ficaram fora (Marcone, 27/12/2026). Segue a mesma ordem
+    da lista: o estoque central atende primeiro e o que faltar vai para o Comprar no mercado."""
+    db = get_db()
+    dono = str(uuid.uuid4())
+    await _lock(db, dono)  # não deixa gerar outra lista (nem reservar o mesmo saldo) no meio
+    try:
+        return await _incluir_fora(db, dados, usuario)
+    finally:
+        await db.travas.delete_one({"_id": "gerar_lista", "dono": dono})
+
+
+async def _incluir_fora(db, dados: IncluirFora, usuario: dict) -> dict:
+    from .compras import _avisar
+    agora = datetime.now(timezone.utc)
+    mid, codigo = dados.mercadinho_id, dados.produto_codigo
+    g = await db.geracoes_lista.find_one({"_id": dados.geracao_id, "ativa": True})
+    if not g:
+        raise HTTPException(409, "Esta lista já foi substituída. Atualize a tela.")
+    pos = next((n for n, f in enumerate(g.get("ocorrencias_fora") or [])
+                if (f["mercadinho_id"], f["produto_codigo"], f["motivo"]) == (mid, codigo, dados.motivo)), None)
+    if pos is None:
+        raise HTTPException(404, "Produto não encontrado no aviso desta lista.")
+    fora = g["ocorrencias_fora"][pos]
+    if fora.get("incluida_em"):
+        raise HTTPException(409, "Este produto já foi incluído na lista.")
+    m = await db.mercadinhos.find_one({"_id": mid, "ativo": True})
+    if not m:
+        raise HTTPException(422, "Este mercadinho não está mais ativo.")
+
+    params = await ler_parametros()
+    e = await db.estoque_mercadinho.find_one({"mercadinho_id": mid, "produto_codigo": codigo}) or {}
+    produto = await db.produtos.find_one({"codigo": codigo}) or {}
+    central = await db.produtos_central.find_one({"produto_codigo": codigo}) or {}
+    preco = await db.precos_mercadinho.find_one({"mercadinho_id": mid, "produto_codigo": codigo}) or {}
+    venda = next((v for v in (preco.get("preco_venda"), e.get("preco_planograma"), produto.get("preco_venda"),
+                              central.get("preco_venda")) if v is not None), None)
+    compra, _ = custo_de_compra(None, venda, params["percentual_custo"])
+    ref = {"nome": e.get("nome") or fora["produto_nome"],
+           "codigo_barras": e.get("codigo_barras") or produto.get("codigo_barras") or central.get("codigo_barras"),
+           "categoria": e.get("categoria") or produto.get("categoria") or central.get("categoria")}
+
+    reservado: dict[str, int] = {}
+    async for s in db.separacoes.find({"produto_codigo": codigo, "situacao": {"$in": list(RESERVA_ATIVA)}}):
+        reservado[s["lote_id"]] = reservado.get(s["lote_id"], 0) + s["quantidade"]
+    lotes = [l async for l in db.lotes_central.find({"produto_codigo": codigo, "quantidade": {"$gt": 0}})]
+    disponiveis, _ = _lotes_disponiveis(lotes, reservado, params)
+    seps, falta = _separar_dos_lotes(g["_id"], m, ref, codigo, fora["quantidade"], disponiveis, usuario, agora)
+    if seps:
+        await db.separacoes.insert_many(seps)
+    if falta > 0:
+        destino = {"mercadinho_id": mid, "mercadinho_nome": m["nome"], "prioritario": bool(m.get("prioritario")),
+                   "quantidade": falta, "preco_compra": compra, "preco_venda": venda,
+                   "quebra": falta, "quebra_ocorrencia": falta}
+        await _avisar(await _somar_na_compra(db, g["_id"], codigo, ref, destino, agora))
+    await db.geracoes_lista.update_one({"_id": g["_id"]}, {"$set": {
+        f"ocorrencias_fora.{pos}.incluida_em": agora, f"ocorrencias_fora.{pos}.incluida_por_nome": usuario["nome"],
+        f"ocorrencias_fora.{pos}.do_central": fora["quantidade"] - falta, f"ocorrencias_fora.{pos}.para_comprar": falta}})
+    await registrar("ocorrencia_incluida_na_lista", usuario, "geracao_lista", g["_id"],
+                    {"mercadinho": m["nome"], "produto": codigo, "motivo": dados.motivo,
+                     "do_central": fora["quantidade"] - falta, "para_comprar": falta})
+    return await _montar(db, await db.geracoes_lista.find_one({"_id": g["_id"]}))
+
+
+async def _somar_na_compra(db, geracao_id: str, codigo: str, ref: dict, destino: dict, agora: datetime) -> dict:
+    """Soma o destino no item "A comprar" do produto; se não houver (ou alguém já estiver buscando), cria outro item."""
+    item = await db.itens_compra.find_one({"geracao_id": geracao_id, "ativa": True, "situacao": "a_comprar",
+                                           "produto_codigo": codigo, "destinos.0": {"$exists": True}})
+    if item:
+        destinos = [dict(d) for d in item["destinos"]]
+        igual = next((d for d in destinos if d["mercadinho_id"] == destino["mercadinho_id"]), None)
+        if igual:
+            for campo in ("quantidade", "quebra", "quebra_ocorrencia"):
+                igual[campo] = (igual.get(campo) or 0) + destino[campo]
+        else:
+            destinos.append(destino)
+        muda = {"destinos": destinos, "quantidade": item["quantidade"] + destino["quantidade"]}
+        for campo in ("preco_compra", "preco_venda"):
+            valores = [v for v in (item.get(campo), destino[campo]) if v is not None]
+            muda[campo] = max(valores) if valores else None
+        r = await db.itens_compra.update_one({"_id": item["_id"], "ativa": True, "situacao": "a_comprar",
+                                              "quantidade": item["quantidade"], "destinos": item["destinos"]}, {"$set": muda})
+        if r.modified_count:
+            return {**item, **muda}
+    novo = marca_teste({
+        "_id": str(uuid.uuid4()), "geracao_id": geracao_id, "ativa": True, "situacao": "a_comprar",
+        "produto_codigo": codigo, "produto_nome": ref["nome"], "codigo_barras": ref["codigo_barras"],
+        "categoria": ref["categoria"], "preco_compra": destino["preco_compra"], "preco_venda": destino["preco_venda"],
+        "quantidade": destino["quantidade"], "destinos": [destino], "criado_em": agora})
+    await db.itens_compra.insert_one(novo)
+    return novo
 
 
 @router.delete("/atual")
