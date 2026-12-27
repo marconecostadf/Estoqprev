@@ -353,3 +353,40 @@ test('contato: ícones ao lado do nome da pessoa, também no grupo; sem telefone
   // sem telefone: os ícones aparecem e levam ao cadastro da pessoa
   expect(within(caio).getByRole('link', { name: 'Cadastrar telefone de Caio' })).toHaveAttribute('href', '/pessoas?id=p4')
 })
+
+test('observação livre em cada ocorrência, também dentro do grupo; se falhar, o texto digitado fica', async () => {
+  const p = (id, extra = {}) => ({ ...PEND, id, tem_foto: false, pix: null, contatos: [], ...extra })
+  const LISTA = [p('o1', { observacao_cobranca: { texto: 'Pediu prazo', em: '2026-12-26T13:00:00Z', por_nome: 'Admin Teste' } }), p('o2')]
+  let falhar = true
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /cobranca/pendencias': () => [200, { pendencias: LISTA, total_pendente: 26.4, mercadinhos: MERCS }],
+    'GET /cobranca/indicadores': () => [200, { recuperado: 0, pendente: 26.4, por_mercadinho: [] }],
+    'PUT /cobranca/orcamentos/o2/observacao': (c) => (falhar ? [500, null]
+      : [200, { ...LISTA[1], observacao_cobranca: { texto: c.texto, em: '2026-12-27T13:00:00Z', por_nome: 'Admin Teste' } }]),
+    'PUT /cobranca/orcamentos/o1/observacao': () => [200, { ...LISTA[0], observacao_cobranca: null }],
+  })
+  renderizar('/cobranca', { logadoComo: U })
+  const [um, dois] = await screen.findAllByTestId('observacao-cobranca')
+  const campo1 = within(um).getByLabelText('Observação da ocorrência')
+  const campo2 = within(dois).getByLabelText('Observação da ocorrência')
+  expect(campo1).toHaveValue('Pediu prazo')
+  expect(um).toHaveTextContent('Admin Teste')
+  expect(campo2).toHaveValue('')
+  expect(screen.queryByRole('button', { name: 'Salvar observação' })).not.toBeInTheDocument()
+
+  await userEvent.type(campo2, 'Paga na sexta')
+  await userEvent.click(within(dois).getByRole('button', { name: 'Salvar observação' }))
+  expect(await within(dois).findByRole('alert')).toHaveTextContent('A observação não foi salva')
+  expect(campo2).toHaveValue('Paga na sexta')
+  falhar = false
+  await userEvent.click(within(dois).getByRole('button', { name: 'Salvar observação' }))
+  expect(await within(dois).findByRole('status')).toHaveTextContent('Observação salva.')
+  expect(chamadas.at(-1).corpo).toEqual({ texto: 'Paga na sexta' })
+  expect(campo2).toHaveValue('Paga na sexta')
+  expect(campo1).toHaveValue('Pediu prazo')
+
+  await userEvent.clear(campo1)
+  await userEvent.click(within(um).getByRole('button', { name: 'Salvar observação' }))
+  expect(await within(um).findByRole('status')).toHaveTextContent('Observação apagada.')
+})

@@ -464,3 +464,40 @@ async def test_contato_de_cobranca_marca_na_cobranca_e_no_card_da_pessoa(client,
     # juntar pessoas leva os contatos
     r = await client.post("/api/pessoas/juntar", headers=admin, json={"fica_id": outra["id"], "sai_id": ana["id"]})
     assert r.status_code == 200 and (await card(outra["id"]))["contatos"] == 1
+
+
+async def test_observacao_livre_por_ocorrencia(client, admin, base, criar_funcionario, db):
+    """Pedido 27/12/2026: cada ocorrência tem a sua anotação, interna (não vai na mensagem do WhatsApp)."""
+    ana = await nova_pessoa(client, admin, nome="Ana", telefone="61 99999-1234")
+    o1 = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "1001", "quantidade": 2}])
+    o2 = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "2001", "quantidade": 1}])
+
+    async def salvar(oid, texto, h=admin):
+        return await client.put(f"/api/cobranca/orcamentos/{oid}/observacao", headers=h, json={"texto": texto})
+
+    async def salvas():
+        ps = (await client.get("/api/cobranca/pendencias", headers=admin)).json()["pendencias"]
+        return {x["id"]: (x.get("observacao_cobranca") or {}).get("texto") for x in ps}
+
+    _, sem = await criar_funcionario("operador_mercadinho")
+    assert (await salvar(o1["id"], "x", {})).status_code == 401
+    assert (await salvar(o1["id"], "x", sem)).status_code == 403
+    assert (await salvar("nao-existe", "x")).status_code == 404
+    assert (await salvar(o1["id"], "x" * 1001)).status_code == 422
+
+    r = await salvar(o1["id"], "  Prometeu pagar\nna sexta  ")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["observacao_cobranca"]["texto"] == "Prometeu pagar\nna sexta"
+    assert d["observacao_cobranca"]["por_nome"] == "Admin Teste" and d["observacao_cobranca"]["em"]
+    assert "Prometeu" not in d["whatsapp_texto"] and d["saldo"] == o1["saldo"]
+    await salvar(o2["id"], "Outra anotação")
+    assert await salvas() == {o1["id"]: "Prometeu pagar\nna sexta", o2["id"]: "Outra anotação"}
+
+    # continua depois de um pagamento parcial; vazia apaga; a Auditoria guarda o antes e o depois
+    await client.post(f"/api/cobranca/orcamentos/{o1['id']}/pagamentos", headers=admin, json={"valor": 1, "forma": "pix"})
+    assert (await salvas())[o1["id"]] == "Prometeu pagar\nna sexta"
+    assert (await salvar(o1["id"], "   ")).json()["observacao_cobranca"] is None
+    assert await salvas() == {o1["id"]: None, o2["id"]: "Outra anotação"}
+    regs = [a["detalhes"] async for a in db.auditoria.find({"acao": "observacao_cobranca", "entidade_id": o1["id"]}).sort("data", 1)]
+    assert regs == [{"antes": None, "depois": "Prometeu pagar\nna sexta"}, {"antes": "Prometeu pagar\nna sexta", "depois": None}]
