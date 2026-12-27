@@ -5,6 +5,7 @@ import Aviso from '../componentes/Aviso'
 import Midia from '../componentes/Midia'
 import { dataHora, numeroBR, real } from '../formatos'
 import { IconesContato, MarcaContato, registrarContato, urlDoGrupo } from '../componentes/ContatoCobranca'
+import ObservacaoCobranca from '../componentes/ObservacaoCobranca'
 import { baixarRelatorioCobranca } from '../relatorioCobranca'
 
 const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix direto', cartao: 'Cartão', outro: 'Outro' }
@@ -126,6 +127,7 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
       {o.pix && !(o.pix.grupo_id && !o.pix.desatualizado) && (
         <PixBloco px={o.pix} titulo="Pix copia e cola" aoDarBaixa={darBaixaPix} />
       )}
+      <ObservacaoCobranca o={o} aoMudar={aoMudar} />
       <Aviso erro={erro} ok={ok} />
       <div className="acoes">
         <a className="botao whatsapp" href={o.whatsapp_url} target="_blank" rel="noreferrer" onClick={() => contatar('whatsapp')}>Enviar no WhatsApp</a>

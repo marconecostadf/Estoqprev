@@ -594,6 +594,9 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 .sem-telefone .cadastrar { font-size: .85rem; text-decoration: underline; }
 .telefone-contato { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; vertical-align: middle; }
 .marca-contato { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+/* Observação livre por ocorrência na Cobrança (27/12/2026) */
+.observacao-cobranca { display: grid; gap: .3rem; }
+.observacao-cobranca textarea { width: 100%; min-height: 64px; resize: vertical; font: inherit; color: inherit; padding: .6rem .75rem; border: 1px solid #e5e7eb; border-radius: 10px; }
 /* Relatório de conferência para o cliente (23/12/2026) */
 .enviar-conferencia { background: #f0fdf4; border-radius: 10px; padding: .6rem .75rem; display: grid; gap: .4rem; }
 .enviar-conferencia p { margin: 0; }

@@ -50,6 +50,11 @@ class NovoContato(BaseModel):
     canal: Literal["whatsapp", "telefone"]
 
 
+class ObservacaoCobranca(BaseModel):
+    """Anotação livre da ocorrência na Cobrança (27/12/2026). Vazia apaga a anotação."""
+    texto: str = Field(default="", max_length=1000)
+
+
 class PagamentoItem(BaseModel):
     """Pagamento de um produto da lista (05/12/2026): total (todas as unidades que faltam) ou parcial."""
     produto_codigo: str
@@ -344,6 +349,20 @@ async def desfazer_contato(cid: str, usuario: dict = Depends(pode)):
         raise HTTPException(404, "Contato não encontrado.")
     await registrar("contato_cobranca_desfeito", usuario, "pessoa", c["pessoa_id"], {"canal": c["canal"], "data": c["data"]})
     return {"pendencias": [await _montar(o) async for o in db.orcamentos.find({"_id": {"$in": c["orcamento_ids"]}})]}
+
+
+@router.put("/cobranca/orcamentos/{oid}/observacao")
+async def salvar_observacao(oid: str, dados: ObservacaoCobranca, usuario: dict = Depends(pode)):
+    """Observação livre de cada ocorrência (27/12/2026). É interna: não vai no WhatsApp nem no relatório em PDF."""
+    db = get_db()
+    o = await _orcamento(oid)
+    antes = (o.get("observacao_cobranca") or {}).get("texto")
+    texto = dados.texto.strip() or None
+    if texto != antes:
+        nova = {"texto": texto, "em": datetime.now(timezone.utc), "por_id": usuario["_id"], "por_nome": usuario["nome"]} if texto else None
+        await db.orcamentos.update_one({"_id": oid}, {"$set": {"observacao_cobranca": nova}})
+        await registrar("observacao_cobranca", usuario, "orcamento", oid, {"antes": antes, "depois": texto})
+    return await _montar(await _orcamento(oid))
 
 
 async def aplicar_pagamento(o: dict, valor_pago: float, origem: str, ref: str, extra: dict) -> bool:

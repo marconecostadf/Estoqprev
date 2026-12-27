@@ -38,6 +38,7 @@ export const ACOES = {
   sindico_envio_excluido: 'Registro de envio ao síndico excluído',
   midia_apagada_prazo: 'Foto e vídeo apagados pelo prazo',
   contato_cobranca: 'Contato de cobrança (WhatsApp ou telefone)',
+  observacao_cobranca: 'Observação da ocorrência na cobrança',
   contato_cobranca_desfeito: 'Contato de cobrança desfeito',
   conferencia_enviada_cliente: 'Relatório de conferência enviado ao cliente',
   conferencia_envio_desfeito: 'Envio do relatório de conferência desfeito',
