@@ -41,6 +41,46 @@ function ResumoGeracao({ g, separacoes }) {
   )
 }
 
+const MOTIVOS_FORA = {
+  sem_levantamento: 'Mercadinho sem nenhum levantamento de quebras concluído',
+  antes_levantamento: 'Aconteceu antes do último levantamento de quebras',
+  fora_planograma: 'Produto fora do planograma do mercadinho',
+  par_zero: 'Nível de par zero no planograma',
+  critico: 'Acima do Mínimo crítico (lista gerada só com o Estoque crítico)',
+}
+
+// Produtos levados nas ocorrências que não entraram na lista, agrupados pelo motivo (27/12/2026)
+// Cada produto pode ser incluído na lista: o central atende primeiro, o resto vai para o Comprar no mercado
+function OcorrenciasFora({ itens, incluir, ocupado }) {
+  if (!itens?.length) return null
+  const total = itens.filter((i) => !i.incluida_em).reduce((n, i) => n + i.quantidade, 0)
+  return (
+    <details className="cartao" data-testid="ocorrencias-fora">
+      <summary>{total > 0
+        ? <><strong>{total} un de ocorrências ficaram fora desta lista</strong> · toque para ver o motivo e incluir</>
+        : <strong>As ocorrências que ficaram fora já foram incluídas na lista</strong>}</summary>
+      {Object.entries(MOTIVOS_FORA).map(([motivo, texto]) => {
+        const grupo = itens.filter((i) => i.motivo === motivo)
+        return grupo.length > 0 && (
+          <div key={motivo}>
+            <h4>{texto}</h4>
+            <ul className="mini">{grupo.map((i) => (
+              <li key={`${i.mercadinho_id}-${i.produto_codigo}`} className="item">
+                <span>{i.mercadinho_nome}: {i.produto_nome}, {i.quantidade} un</span>
+                {i.incluida_em
+                  ? <span className="etiqueta cinza">Incluído: {[i.do_central ? `${i.do_central} do central` : null,
+                    i.para_comprar ? `${i.para_comprar} para comprar` : null].filter(Boolean).join(' e ')}</span>
+                  : <button className="secundario nao-imprimir" disabled={ocupado} onClick={() => incluir(i)}
+                    aria-label={`Incluir na lista: ${i.produto_nome}, ${i.mercadinho_nome}`}>Incluir na lista</button>}
+              </li>
+            ))}</ul>
+          </div>
+        )
+      })}
+    </details>
+  )
+}
+
 export default function ListaCompra() {
   const [dados, setDados] = useState(null)
   const [aba, setAba] = useState('comprar')
@@ -49,6 +89,7 @@ export default function ListaCompra() {
   const [excluindo, setExcluindo] = useState(false)
   const [modo, setModo] = useState('planograma')
   const [gerando, setGerando] = useState(false)
+  const [incluindo, setIncluindo] = useState(false)
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
 
@@ -62,6 +103,15 @@ export default function ListaCompra() {
       const s = r.geracao.resumo
       setOk(`Lista gerada: ${s.itens_para_comprar} produto(s) para comprar (${s.unidades_para_comprar} un) e ${s.unidades_do_central} un separadas do estoque central.`)
     } catch (e) { setErro(e.message) } finally { setGerando(false) }
+  }
+
+  async function incluirFora(i) {
+    setErro(''); setOk(''); setIncluindo(true)
+    try {
+      setDados(await api('/lista-compra/ocorrencias-fora/incluir', { metodo: 'POST', corpo: {
+        geracao_id: dados.geracao.id, mercadinho_id: i.mercadinho_id, produto_codigo: i.produto_codigo, motivo: i.motivo } }))
+      setOk(`${i.produto_nome} (${i.quantidade} un) incluído na lista para ${i.mercadinho_nome}.`)
+    } catch (e) { setErro(e.message) } finally { setIncluindo(false) }
   }
 
   // Excluir lista (13/12/2026): apaga a lista de compra e os produtos a separar, para gerar outra (ex.: pelo planograma)
@@ -140,6 +190,7 @@ export default function ListaCompra() {
               {g.resumo.vencidos_produtos} produto(s) vencido(s) do central entraram na lista ({g.resumo.vencidos_unidades} un). Na Separação e envio estão marcados como VENCIDO.
             </p>
           )}
+          <OcorrenciasFora itens={g.ocorrencias_fora} incluir={incluirFora} ocupado={incluindo || gerando} />
           <div className="abas" role="tablist">
             <button role="tab" aria-selected={aba === 'comprar'} className={aba === 'comprar' ? 'aba ativa' : 'aba'} onClick={() => setAba('comprar')}>
               Comprar ({dados.itens_compra.length})

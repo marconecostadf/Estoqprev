@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.config import settings
-from app.quebras import corte
+from app.quebras import corte, pendentes_de_reposicao
 
 from .test_lista_compra import cenario, gerar  # noqa: F401
 
@@ -86,6 +86,13 @@ async def test_aviso_de_produto_acabando_com_80_por_cento(client, admin, cenario
     assert [(a["produto_codigo"], a["comprado"], a["quebras"], a["percentual"]) for a in cards["produtos_acabando"]] == [("1001", 10, 8, 80)]
 
 
+async def envio(db, merc, quantidade, quando=None, codigo="1001"):
+    quando = quando or datetime.now(timezone.utc)
+    await db.separacoes.insert_one({"_id": f"env-{merc}-{codigo}-{quando.isoformat()}", "mercadinho_id": merc,
+                                    "produto_codigo": codigo, "lote_id": None, "quantidade": quantidade,
+                                    "situacao": "enviada", "enviado_em": quando, "is_test": True})
+
+
 async def ocorrencia(db, merc, data_hora, itens, criado_em=None, situacao_orc="pendente", oid=None):
     oid = oid or f"oc-{merc}-{data_hora.isoformat()}"
     await db.ocorrencias.insert_one({"_id": oid, "mercadinho_id": merc, "data_hora": data_hora, "situacao": "concluida",
@@ -119,11 +126,11 @@ async def test_ocorrencias_depois_do_ultimo_levantamento_entram_na_lista(client,
     d = next(x for x in res["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
     assert (d["quantidade"], d["quebra"], d["quebra_ocorrencia"]) == (2, 2, 2)
     assert res["geracao"]["resumo"]["unidades_quebra_ocorrencia"] == 2
-    # compra do P finalizada: as ocorrências registradas antes dela já foram para aquela lista
-    await marca_fim(db, "P")
+    # as 2 foram mandadas ao P: já repostas, não entram de novo
+    await envio(db, "P", 2)
     res = await gerar(client, admin)
     assert all(x["mercadinho_id"] != "P" for i in res["itens_compra"] for x in i["destinos"])
-    # registrada depois da finalização (mesmo com data anterior, achada nas câmeras depois): entra
+    # registrada depois do envio (mesmo com data anterior, achada nas câmeras depois): entra
     await ocorrencia(db, "P", agora - timedelta(minutes=90), [("1001", 1, "levou")],
                      criado_em=datetime.now(timezone.utc) + timedelta(seconds=1))
     d = next(x for x in (await gerar(client, admin))["itens_compra"][0]["destinos"] if x["mercadinho_id"] == "P")
@@ -150,3 +157,129 @@ async def test_quebras_mais_pedido_nao_passam_da_quantidade_desejada(client, adm
     await ocorrencia(db, "P", agora - timedelta(minutes=30), [("1001", 6, "levou")])   # 13 quebras
     d = (await gerar(client, admin))["itens_compra"][0]["destinos"][0]
     assert (d["quantidade"], d["quebra"]) == (10, 1)
+
+
+def test_pendentes_de_reposicao():
+    d = lambda h: datetime(2026, 12, 20, h, tzinfo=timezone.utc)  # noqa: E731
+    assert pendentes_de_reposicao([(d(8), 3)], []) == 3
+    assert pendentes_de_reposicao([(d(8), 3)], [(d(7), 5)]) == 3            # envio antes da quebra não repõe
+    assert pendentes_de_reposicao([(d(8), 3)], [(d(9), 2)]) == 1
+    assert pendentes_de_reposicao([(d(8), 3), (d(10), 2)], [(d(9), 9)]) == 2  # a sobra não vale para a próxima
+    assert pendentes_de_reposicao([(d(8), 13)], [(d(9), 10)], 10) == 0      # limitada à desejada
+
+
+def destino(res, merc, codigo="1001"):
+    return next((x["quantidade"] for i in res["itens_compra"] if i["produto_codigo"] == codigo
+                 for x in i["destinos"] if x["mercadinho_id"] == merc), 0)
+
+
+async def test_levado_depois_do_abastecimento_entra(client, admin, cenario, db):  # noqa: F811
+    estoque, _ = cenario
+    agora = datetime.now(timezone.utc)
+    await estoque("P", minimo=10, local=5)
+    await levantamento(db, "P", agora - timedelta(hours=20), {})
+    await envio(db, "P", 5, agora - timedelta(hours=10))
+    assert destino(await gerar(client, admin), "P") == 0
+    await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 3, "levou")])
+    res = await gerar(client, admin)
+    assert destino(res, "P") == 3 and res["geracao"]["resumo"]["unidades_quebra_ocorrencia"] == 3
+
+
+async def test_finalizar_compra_nao_perde_quebra_que_nao_foi_comprada(client, admin, cenario, db):  # noqa: F811
+    estoque, _ = cenario
+    agora = datetime.now(timezone.utc)
+    for cod, local in (("1001", 5), ("2002", 10), ("3003", 10)):
+        await estoque("P", minimo=10, local=local, codigo=cod)
+    await levantamento(db, "P", agora - timedelta(hours=3), {})
+    await ocorrencia(db, "P", agora - timedelta(hours=2), [("2002", 3, "levou")])
+    res = await gerar(client, admin)
+    assert destino(res, "P", "2002") == 3
+    # outra ocorrência registrada com a lista já gerada; só o 1001 é comprado
+    await ocorrencia(db, "P", agora - timedelta(hours=1), [("3003", 4, "levou")])
+    item = next(i for i in res["itens_compra"] if i["produto_codigo"] == "1001")
+    r = await client.post(f"/api/compras/itens/{item['id']}/comprado", headers=admin,
+                          json={"quantidade_comprada": 5, "valor_real_unitario": 5, "sem_validade": True})
+    assert r.status_code == 200, r.text
+    assert (await client.post("/api/compras/finalizar", headers=admin, json={})).status_code == 201
+    res = await gerar(client, admin)
+    assert [destino(res, "P", c) for c in ("1001", "2002", "3003")] == [0, 3, 4]
+
+
+async def test_reposta_pelo_central_nao_repete_com_planograma_novo(client, admin, cenario, db):  # noqa: F811
+    estoque, central = cenario
+    agora = datetime.now(timezone.utc)
+    await estoque("P", minimo=10, local=10)
+    await central(20)
+    await levantamento(db, "P", agora - timedelta(hours=3), {})
+    await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 2, "levou")])
+    res = await gerar(client, admin)
+    sep = res["separacoes"][0]["itens"][0]
+    assert sep["quantidade"] == 2 and res["itens_compra"] == []
+    await db.separacoes.update_one({"_id": sep["id"]}, {"$set": {"situacao": "separada"}})
+    assert (await gerar(client, admin))["separacoes"] == []   # separada, ainda não enviada
+    await db.separacoes.update_one({"_id": sep["id"]}, {"$set": {"situacao": "enviada", "enviado_em": datetime.now(timezone.utc)}})
+    novo = datetime.now(timezone.utc)
+    await db.mercadinhos.update_one({"_id": "P"}, {"$set": {"ultima_importacao_em": novo, "data_picklist": novo}})
+    assert (await gerar(client, admin))["separacoes"] == []
+
+
+async def test_lista_mostra_o_que_ficou_de_fora_e_o_motivo(client, admin, cenario, db):  # noqa: F811
+    estoque, _ = cenario
+    agora = datetime.now(timezone.utc)
+    await estoque("P", minimo=10, local=10)
+    await estoque("P", minimo=0, local=0, codigo="2002")
+    await db.estoque_mercadinho.update_one({"_id": "P-1001"}, {"$set": {"minimo_critico": 3}})
+    await levantamento(db, "P", agora - timedelta(hours=5), {})
+    await ocorrencia(db, "P", agora - timedelta(hours=1), [("1001", 2, "levou"), ("2002", 1, "levou"), ("9999", 4, "levou")])
+    await ocorrencia(db, "P", agora - timedelta(hours=6), [("1001", 5, "levou")])   # registrada agora, fato antes
+    await ocorrencia(db, "P", agora - timedelta(hours=9), [("1001", 7, "levou")], criado_em=agora - timedelta(hours=8))
+    await ocorrencia(db, "A", agora - timedelta(hours=1), [("1001", 6, "levou")])   # A sem levantamento
+    await db.orcamentos.update_many({"itens.produto_codigo": "9999"}, {"$set": {"itens.2.produto_nome": "TESTE Bala"}})
+    res = await gerar(client, admin)
+    assert next(f for f in res["geracao"]["ocorrencias_fora"] if f["produto_codigo"] == "9999")["produto_nome"] == "TESTE Bala"
+    fora = {(f["mercadinho_id"], f["produto_codigo"], f["motivo"], f["quantidade"]) for f in res["geracao"]["ocorrencias_fora"]}
+    comuns = {("P", "2002", "par_zero", 1), ("P", "9999", "fora_planograma", 4),
+              ("P", "1001", "antes_levantamento", 5), ("A", "1001", "sem_levantamento", 6)}
+    assert fora == comuns and destino(res, "P") == 2
+    assert res["geracao"]["resumo"]["unidades_ocorrencia_fora"] == 16
+    assert {f["mercadinho_nome"] for f in res["geracao"]["ocorrencias_fora"]} == {"Mercadinho P", "Mercadinho A"}
+    r = await client.post("/api/lista-compra/gerar", headers=admin, json={"modo": "critico"})
+    fora = {(f["mercadinho_id"], f["produto_codigo"], f["motivo"], f["quantidade"]) for f in r.json()["geracao"]["ocorrencias_fora"]}
+    assert ("P", "1001", "critico", 2) in fora
+
+
+async def test_incluir_na_lista_o_que_ficou_de_fora(client, admin, cenario, db, criar_funcionario):  # noqa: F811
+    estoque, central = cenario
+    agora = datetime.now(timezone.utc)
+    await estoque("P", minimo=10, local=6)                       # planograma pede 4 para o P
+    await estoque("A", minimo=10, local=10)                      # A sem levantamento
+    await levantamento(db, "P", agora - timedelta(hours=5), {})
+    await ocorrencia(db, "A", agora - timedelta(hours=1), [("1001", 3, "levou"), ("9999", 2, "levou")])
+    res = await gerar(client, admin)
+    gid = res["geracao"]["id"]
+    assert destino(res, "P") == 4 and destino(res, "A") == 0
+
+    async def incluir(codigo, h=admin, **k):
+        return await client.post("/api/lista-compra/ocorrencias-fora/incluir", headers=h, json={
+            "geracao_id": gid, "mercadinho_id": "A", "produto_codigo": codigo, "motivo": "sem_levantamento", **k})
+    _, h = await criar_funcionario("operador_mercadinho")
+    assert (await incluir("1001", h)).status_code == 403
+    await central(1)                                             # 1 no central: o resto vai para a compra
+    r = await incluir("1001")
+    assert r.status_code == 200, r.text
+    res = r.json()
+    itens = [i for i in res["itens_compra"] if i["produto_codigo"] == "1001"]
+    assert len(itens) == 1 and itens[0]["quantidade"] == 6       # soma no mesmo item: 4 do P + 2 do A
+    assert destino(res, "P") == 4 and destino(res, "A") == 2
+    assert [(m["mercadinho_id"], s["quantidade"]) for m in res["separacoes"] for s in m["itens"]] == [("A", 1)]
+    f = next(x for x in res["geracao"]["ocorrencias_fora"] if x["produto_codigo"] == "1001")
+    assert f["incluida_em"] and (f["do_central"], f["para_comprar"]) == (1, 2)
+    assert (await incluir("1001")).status_code == 409            # não inclui duas vezes
+    assert (await incluir("1001", motivo="critico")).status_code == 404
+    # produto fora do planograma vira item novo e aparece no Comprar no mercado
+    assert destino((await incluir("9999")).json(), "A", "9999") == 2
+    assert "9999" in (await client.get("/api/compras/lista", headers=admin)).text
+    # lista nova: o que não foi comprado nem separado volta para o aviso
+    res = await gerar(client, admin)
+    assert {(x["produto_codigo"], x["quantidade"]) for x in res["geracao"]["ocorrencias_fora"]} == {("1001", 3), ("9999", 2)}
+    assert (await incluir("1001")).status_code == 409            # lista antiga
