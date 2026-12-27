@@ -20,7 +20,7 @@ export function simularApi(rotas) {
       const [m, c] = k.split(' ')
       return m === metodo && (c === caminho || caminho.startsWith(c + '?'))
     })
-    const [status, json] = chave ? rotas[chave](corpo, caminho) : [404, { detail: 'não encontrado' }]
+    const [status, json] = chave ? await rotas[chave](corpo, caminho) : [404, { detail: 'não encontrado' }]
     return { ok: status < 400, status, json: async () => json, blob: async () => new Blob(['img'], { type: 'image/png' }) }
   })
   return chamadas

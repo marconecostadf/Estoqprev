@@ -1,4 +1,5 @@
 """Fase 4 — pessoas, orçamento, cobrança (Asaas simulada), pendências e síndico."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote
 
@@ -367,7 +368,9 @@ async def test_grupo_da_pessoa_pix_unico_ou_individual_e_baixa(client, admin, ba
     # gera o grupo de novo e dá baixa de uma: as duas são quitadas
     await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": [o1["id"], o2["id"]]})
     r = (await client.post("/api/cobranca/baixa-pix", headers=admin, json={"orcamento_ids": [o2["id"], o1["id"]]})).json()
-    assert r["baixados"] == 2 and r["erros"] == []
+    assert r["baixados"] == 2 and r["erros"] == [] and r["valor"] == 18.7
+    assert {x["situacao"] for x in r["pendencias"]} == {"pago"} and {x["pessoa_nome"] for x in r["pendencias"]} == {"Ana"}
+    assert await db.auditoria.count_documents({"acao": "baixa_pix"}) == 2
     for oid in (o1["id"], o2["id"]):
         o = await db.orcamentos.find_one({"_id": oid})
         assert o["situacao"] == "pago" and o["saldo"] == 0
@@ -379,6 +382,20 @@ async def test_grupo_da_pessoa_pix_unico_ou_individual_e_baixa(client, admin, ba
     sem = await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "1001", "quantidade": 1}])
     r = (await client.post("/api/cobranca/baixa-pix", headers=admin, json={"orcamento_ids": [sem["id"]]})).json()
     assert r["baixados"] == 0 and r["erros"][0]["erro"] == "Não há Pix pendente para dar baixa."
+
+
+async def test_baixa_do_pix_dois_toques_juntos_registra_uma_vez(client, admin, base, db):
+    """27/12/2026: a baixa demorava e o segundo toque não pode registrar o pagamento de novo."""
+    await client.put("/api/parametros", headers=admin, json={"pix_chave": "loja@teste.com", "pix_nome": "Mercadinhos Prev", "pix_cidade": "Brasilia"})
+    ana = await nova_pessoa(client, admin, nome="Ana")
+    ids = [(await orcamento_fechado(client, admin, ana["id"], [{"produto_codigo": "1001", "quantidade": 2}]))["id"] for _ in range(2)]
+    await client.post("/api/cobranca/pix-lote", headers=admin, json={"orcamento_ids": ids})
+    rs = await asyncio.gather(*[client.post("/api/cobranca/baixa-pix", headers=admin, json={"orcamento_ids": [i]}) for i in ids + ids])
+    assert [r.status_code for r in rs] == [200] * 4 and sum(r.json()["baixados"] for r in rs) == 2
+    assert await db.pagamentos.count_documents({"orcamento_id": {"$in": ids}}) == 2
+    for i in ids:
+        o = await db.orcamentos.find_one({"_id": i})
+        assert o["situacao"] == "pago" and o["saldo"] == 0 and o["pago"] == 13.2
 
 
 async def test_contato_de_cobranca_marca_na_cobranca_e_no_card_da_pessoa(client, admin, base, db):

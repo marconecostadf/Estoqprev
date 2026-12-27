@@ -8,6 +8,7 @@
 - pagamento feito por fora (dinheiro ou Pix direto) é registrado à mão;
 - indicador de valor recuperado e pendente por período e por mercadinho.
 """
+import asyncio
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
@@ -285,7 +286,10 @@ async def gerar_pix_lote(dados: PixLote, usuario: dict = Depends(pode)):
 async def baixa_pix(dados: BaixaPix, usuario: dict = Depends(pode)):
     """Baixa manual do Pix copia e cola (15/12/2026): quita o saldo de cada cobrança do Pix, como pagamento em Pix.
 
-    Num Pix de grupo (várias cobranças da mesma pessoa), dar baixa de uma dá baixa de todas as do mesmo Pix."""
+    Num Pix de grupo (várias cobranças da mesma pessoa), dar baixa de uma dá baixa de todas as do mesmo Pix.
+    27/12/2026: as cobranças do grupo são gravadas ao mesmo tempo e a resposta traz só o necessário para tirá-las da
+    lista (montar links, contatos e texto de cada uma deixava a baixa lenta). O pagamento tem referência fixa por
+    Pix gerado: dois toques seguidos não registram duas vezes."""
     db = get_db()
     feitos, erros, vistos = [], [], set()
     for oid in dict.fromkeys(dados.orcamento_ids):
@@ -301,13 +305,23 @@ async def baixa_pix(dados: BaixaPix, usuario: dict = Depends(pode)):
         if not _pix_vale(membros):
             erros.append({"orcamento_id": oid, "pessoa_nome": nome, "erro": "O saldo mudou depois do Pix. Gere um Pix novo ou registre o pagamento à mão."})
             continue
-        for m in membros:
-            await aplicar_pagamento(m, m["saldo"], "manual", f"pix-{uuid.uuid4()}",
-                                    {"forma": "pix", "observacao": f"Pix copia e cola {m['pix']['identificador']}",
-                                     "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"]})
-            await registrar("baixa_pix", usuario, "orcamento", m["_id"], {"valor": m["saldo"], "identificador": m["pix"]["identificador"]})
-            feitos.append(m["_id"])
-    return {"baixados": len(feitos), "erros": erros, "pendencias": [await _montar(await _orcamento(i)) for i in feitos]}
+        aplicados = await asyncio.gather(*[_baixar_pix(m, usuario) for m in membros])
+        if not any(aplicados):
+            erros.append({"orcamento_id": oid, "pessoa_nome": nome, "erro": "Este Pix já recebeu baixa."})
+            continue
+        feitos += [{"id": m["_id"], "pessoa_id": m["pessoa_id"], "pessoa_nome": m.get("pessoa_nome"), "situacao": "pago",
+                    "valor": round(m["saldo"], 2), "saldo": 0} for m, ok in zip(membros, aplicados) if ok]
+    return {"baixados": len(feitos), "valor": round(sum(f["valor"] for f in feitos), 2), "erros": erros, "pendencias": feitos}
+
+
+async def _baixar_pix(o: dict, usuario: dict) -> bool:
+    px = o["pix"]
+    ok = await aplicar_pagamento(o, o["saldo"], "manual", f"pix-{o['_id']}-{px['gerado_em'].isoformat()}",
+                                 {"forma": "pix", "observacao": f"Pix copia e cola {px['identificador']}",
+                                  "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"]})
+    if ok:
+        await registrar("baixa_pix", usuario, "orcamento", o["_id"], {"valor": o["saldo"], "identificador": px["identificador"]})
+    return ok
 
 
 @router.post("/cobranca/contatos", status_code=201)
