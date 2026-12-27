@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import AgendaPesquisa from '../componentes/AgendaPesquisa'
 import Aviso from '../componentes/Aviso'
@@ -10,6 +10,7 @@ import FotoAmpliada from '../componentes/FotoAmpliada'
 import EnviarConferencia from '../componentes/EnviarConferencia'
 import MontarOrcamento from '../componentes/MontarOrcamento'
 import { contasOrcamento, valorReal } from '../orcamento'
+import Identificar from '../componentes/Identificar'
 import SoltarArquivo from '../componentes/SoltarArquivo'
 import { enviarFotoDaPessoa } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
@@ -34,7 +35,7 @@ function paraCampo(iso) {
 }
 
 /** Linha "mercadinho · data e hora" com o botão para corrigir a data e a hora (cadastro errado). */
-function DataHora({ o, setD, extra }) {
+function DataHora({ o, setD, extra, podeTrocar = true }) {
   const [editando, setEditando] = useState(false)
   const [valor, setValor] = useState('')
   const [salvando, setSalvando] = useState(false)
@@ -54,10 +55,10 @@ function DataHora({ o, setD, extra }) {
   }
   return (
     <div className="data-hora-ocorrencia">
-      {!editando ? (
+      {!editando || !podeTrocar ? (
         <p className="sutil">
           {o.mercadinho_nome} · <strong>{dataHora(o.data_hora)}</strong>{extra}{' '}
-          <button type="button" className="link" onClick={abrir}>Trocar data e hora</button>
+          {podeTrocar && <button type="button" className="link" onClick={abrir}>Trocar data e hora</button>}
         </p>
       ) : (
         <form className="acoes" onSubmit={salvar} aria-label="Trocar data e hora">
@@ -436,10 +437,11 @@ function Galeria({ o }) {
 }
 
 function EnviarSindico({ pessoa, ocorrenciaId }) {
-  const { pode } = useAuth()
+  const { pode, novo } = useAuth()
   const [erro, setErro] = useState('')
   const [res, setRes] = useState(null)
   if (!pessoa.tem_foto || pessoa.nome) return null
+  if (novo && !pode(['ocorrencias', 'sindicos'])) return null // quem cobra não envia a foto
   async function enviar() {
     setErro(''); setRes(null)
     try { setRes(await enviarFotoDaPessoa(pessoa, ocorrenciaId)) } catch (e) { setErro(e.message) }
@@ -449,7 +451,7 @@ function EnviarSindico({ pessoa, ocorrenciaId }) {
       <p className="sutil">Ainda não se sabe quem é. Peça ao síndico o reconhecimento pela foto.</p>
       <div className="acoes">
         <button type="button" onClick={enviar}>Enviar foto ao síndico</button>
-        {pode('sindicos') && <Link to="/sindicos">Acompanhar envios</Link>}
+        {novo ? <Link to="/ocorrencias?aba=identificar">Ver quem falta identificar</Link> : pode('sindicos') && <Link to="/sindicos">Acompanhar envios</Link>}
       </div>
       <Aviso erro={erro} />
       <ResultadoWhatsApp r={res} />
@@ -536,9 +538,9 @@ function TrocarFotoOrcamento({ d, setD, versao, aoTrocar }) {
   )
 }
 
-function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }) {
+function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {}, alterando, setAlterando }) {
+  const { novo, pode } = useAuth()
   const orc = d.orcamento
-  const [alterando, setAlterando] = useState(false)
   const [ok, setOk] = useState('')
   const [pagando, setPagando] = useState(null)
   if (!orc) return null
@@ -546,21 +548,27 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
   const pagos = orc.itens.filter((i) => i.tipo === 'pago')
   const alteracoes = orc.alteracoes || []
   const contas = contasOrcamento(orc.itens, orc.total)
-  const [sit, cor] = SIT_ORC[orc.situacao] || [orc.situacao, 'cinza']
-  if (alterando) {
+  const [sit, cor] = orc.desistida ? ['Cobrança desistida', 'cinza'] : SIT_ORC[orc.situacao] || [orc.situacao, 'cinza']
+  if (alterando && orc.situacao === 'pendente') {
     return (
       <div className="orc-documento">
-        <h4>Alterar orçamento</h4>
+        <h4>{novo ? 'Alterar os produtos' : 'Alterar orçamento'}</h4>
         <TrocarFotoOrcamento d={d} setD={setD} versao={versaoFoto} aoTrocar={aoTrocarFoto} />
         <MontarOrcamento orcamento={orc} aoCancelar={() => setAlterando(false)}
-          aoMudar={(novo) => { setD({ ...d, orcamento: novo, ocorrencia: { ...d.ocorrencia, total: novo.total } }); setAlterando(false); setOk('Orçamento alterado. A Cobrança já está com o valor novo.') }} />
+          aoMudar={(alterado) => {
+            // o relatório de conferência enviado antes não vale mais para os produtos novos (o servidor também tira a marca)
+            const reenviar = d.ocorrencia.conferencias?.length > 0
+            setD({ ...d, orcamento: alterado, ocorrencia: { ...d.ocorrencia, total: alterado.total, conferencias: [] } })
+            setAlterando(false)
+            setOk(novo ? `Ocorrência alterada. A cobrança já está com o valor novo.${reenviar ? ' Envie a conferência de novo.' : ''}` : 'Orçamento alterado. A Cobrança já está com o valor novo.')
+          }} />
       </div>
     )
   }
   return (
     <div className="orc-documento" data-testid="orcamento-concluido">
       <div className="cabecalho">
-        <h4>Orçamento</h4>
+        <h4>{novo ? 'O que levou' : 'Orçamento'}</h4>
         <span className={`etiqueta ${cor}`}>{sit}</span>
       </div>
       <Aviso ok={ok} />
@@ -596,10 +604,10 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
       {orc.situacao === 'pendente' && <p className="sutil">Toque no nome do produto para marcar como pago.</p>}
       {pagando && (
         <PagarItem orc={orc} item={pagando.item} ancora={pagando.ancora} aoFechar={() => setPagando(null)}
-          aoPagar={(novo, msg) => {
+          aoPagar={(pago, msg) => {
             setPagando(null)
-            setD({ ...d, orcamento: novo })
-            setOk(novo.situacao === 'pago' ? `${msg} Dívida quitada.` : msg)
+            setD({ ...d, orcamento: pago })
+            setOk(pago.situacao === 'pago' ? `${msg} Dívida quitada.` : msg)
           }} />
       )}
       {['pendente', 'pago'].includes(orc.situacao) && (
@@ -607,8 +615,9 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
       )}
       {orc.situacao === 'pendente' && (
         <div className="acoes">
-          <button type="button" className="secundario" onClick={() => { setOk(''); setAlterando(true) }}>Alterar orçamento</button>
-          <Link to="/cobranca">Ir para a Cobrança</Link>
+          {!novo && <button type="button" className="secundario" onClick={() => { setOk(''); setAlterando(true) }}>Alterar orçamento</button>}
+          {!novo && <Link to="/cobranca">Ir para a Cobrança</Link>}
+          {novo && pode('cobranca') && d.pessoa && <Link to={`/pessoas?cobrar=${d.pessoa.id}`}>Ir para a cobrança</Link>}
         </div>
       )}
       {alteracoes.length > 0 && (
@@ -625,33 +634,50 @@ function OrcamentoConcluido({ d, setD, versaoFoto = 0, aoTrocarFoto = () => {} }
   )
 }
 
-function Concluida({ d, setD, novaOcorrencia }) {
+function Concluida({ d, setD, novaOcorrencia, aoSair }) {
+  const { novo, pode } = useAuth()
   const o = d.ocorrencia
   const [versaoFoto, setVersaoFoto] = useState(0)
+  // no modelo novo, produtos e data/hora mudam no mesmo lugar: "Alterar ocorrência"
+  const [alterando, setAlterando] = useState(false)
+  const pendente = d.orcamento?.situacao === 'pendente'
   return (
     <div className="cartao">
       <h3>Ocorrência #{o.numero}</h3>
-      <DataHora o={o} setD={setD} extra={o.observacao ? ` · ${o.observacao}` : ''} />
+      <DataHora o={o} setD={setD} extra={o.observacao ? ` · ${o.observacao}` : ''} podeTrocar={!novo || alterando} />
       {d.pessoa && (
         <div className="pessoa-escolhida">
           {d.pessoa.tem_foto ? <Midia pessoaId={d.pessoa.id} versao={versaoFoto} className="mini" /> : null}
           <Parecida valor={o.semelhanca_confirmada} minima={d.semelhanca_minima} />
           <div>
             <Link to={`/pessoas?id=${d.pessoa.id}`}><strong>{d.pessoa.rotulo}</strong></Link>
-            <DadosPessoa d={d} setD={setD} />
+            {novo ? <div className="sutil">{d.pessoa.apartamento ? `apto ${d.pessoa.apartamento} · ` : ''}toque no nome para ver a ficha</div> : <DadosPessoa d={d} setD={setD} />}
           </div>
         </div>
       )}
-      <OrcamentoConcluido d={d} setD={setD} versaoFoto={versaoFoto} aoTrocarFoto={() => setVersaoFoto((v) => v + 1)} />
+      {novo && !alterando && <div className="acoes"><button type="button" className="secundario" onClick={() => setAlterando(true)}>Alterar ocorrência</button></div>}
+      {novo && alterando && !pendente && (
+        <div className="acoes">
+          <span className="sutil">A cobrança já foi encerrada: dá para corrigir a data e a hora, os produtos não mudam mais.</span>
+          <button type="button" className="secundario" onClick={() => setAlterando(false)}>Pronto</button>
+        </div>
+      )}
+      <OrcamentoConcluido d={d} setD={setD} versaoFoto={versaoFoto} aoTrocarFoto={() => setVersaoFoto((v) => v + 1)} alterando={alterando} setAlterando={setAlterando} />
       {d.pessoa && <EnviarSindico pessoa={d.pessoa} ocorrenciaId={o.id} />}
       <Galeria o={o} />
-      {novaOcorrencia && <div className="acoes"><button type="button" onClick={novaOcorrencia}>Nova ocorrência</button></div>}
+      {!novo && novaOcorrencia && <div className="acoes"><button type="button" onClick={novaOcorrencia}>Nova ocorrência</button></div>}
+      {novo && pode('ocorrencias') && (
+        <div className="acoes">
+          <button type="button" onClick={novaOcorrencia}>Registrar outra ocorrência</button>
+          <button type="button" className="secundario" onClick={aoSair}>Voltar para as câmeras</button>
+        </div>
+      )}
     </div>
   )
 }
 
-function Assistente({ id, meuDia, aoTrocarId, aoSair, rotuloVoltar = 'Agenda e ocorrências' }) {
-  const { usuario } = useAuth()
+function Assistente({ id, meuDia, aoTrocarId, aoSair, rotuloVoltar }) {
+  const { usuario, novo } = useAuth()
   const uid = usuario?.id
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
@@ -680,7 +706,9 @@ function Assistente({ id, meuDia, aoTrocarId, aoSair, rotuloVoltar = 'Agenda e o
   async function concluir() {
     const r = await api(`/ocorrencias/${d.ocorrencia.id}/concluir`, { metodo: 'POST' })
     setD(r)
-    setOk(`Ocorrência concluída. ${real(r.ocorrencia.total)} foi para a Cobrança de ${r.pessoa?.rotulo}.`)
+    setOk(novo && !r.pessoa?.nome
+      ? `Ocorrência concluída: ${real(r.ocorrencia.total)}. Falta saber quem é: envie a foto ao síndico.`
+      : `Ocorrência concluída. ${real(r.ocorrencia.total)} foi para a Cobrança de ${r.pessoa?.rotulo}.`)
   }
   async function confirmarDescarte() {
     setErro('')
@@ -695,7 +723,7 @@ function Assistente({ id, meuDia, aoTrocarId, aoSair, rotuloVoltar = 'Agenda e o
     <>
       <div className="cabecalho">
         <h2>{o ? `Ocorrência #${o.numero}` : 'Nova ocorrência'}</h2>
-        <button type="button" className="secundario" onClick={aoSair}>← {rotuloVoltar}</button>
+        <button type="button" className="secundario" onClick={aoSair}>← {rotuloVoltar || (novo ? 'Voltar' : 'Agenda e ocorrências')}</button>
       </div>
       {passo <= 3 && <Passos atual={passo} />}
       {passo > 1 && passo <= 3 && (
@@ -706,7 +734,7 @@ function Assistente({ id, meuDia, aoTrocarId, aoSair, rotuloVoltar = 'Agenda e o
       <div className={ocupado ? 'ocupado' : ''}>
         {passo === 2 && <Passo2 key={o.id} d={d} acao={acao} />}
         {passo === 3 && <Passo3 d={d} setD={setD} acao={acao} concluir={concluir} />}
-        {passo === 4 && <Concluida d={d} setD={setD} novaOcorrencia={() => aoTrocarId(null)} />}
+        {passo === 4 && <Concluida d={d} setD={setD} novaOcorrencia={() => aoTrocarId(null)} aoSair={aoSair} />}
       </div>
       {passo > 1 && passo <= 3 && (
         <div className="descartar">
@@ -729,6 +757,7 @@ const SITUACAO = { aberta: ['Em andamento', 'amarelo'], concluida: ['Concluída'
 const FILTROS = [['', 'Todas'], ['aberta', 'Em andamento'], ['concluida', 'Concluídas']]
 
 function Pagamento({ o }) {
+  if (o.orcamento_situacao === 'cancelado') return <span className="etiqueta cinza">Cobrança desistida</span>
   if (o.orcamento_situacao === 'pago') return <span className="etiqueta verde">Pago</span>
   if (o.orcamento_situacao === 'pendente' && o.saldo > 0) return <span className="etiqueta vermelho">Falta {real(o.saldo)}</span>
   return null
@@ -738,7 +767,8 @@ export default function Ocorrencias() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const { usuario } = useAuth()
+  const { usuario, novo, pode } = useAuth()
+  const cameras = pode('ocorrencias') // no modelo novo, quem cobra também abre uma ocorrência por aqui
   const uid = usuario?.id
   const [dados, setDados] = useState(null)
   const rolagem = useRef(0) // onde a lista estava quando a ocorrência foi aberta
@@ -749,18 +779,22 @@ export default function Ocorrencias() {
   const id = params.get('id')
   const nova = params.get('nova') === '1'
   // saiu da tela no meio do registro: volta para onde estava
-  const [voltando] = useState(() => (!id && !nova ? rascunho.ondeEstava(uid) : null))
+  const [voltando] = useState(() => (cameras && !id && !nova && !params.get('aba') ? rascunho.ondeEstava(uid) : null))
   useEffect(() => {
     if (voltando) setParams(voltando.onde === 'id' && voltando.id ? { id: voltando.id } : { nova: '1' }, { replace: true })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (id || nova) return
+    if (id || nova || !cameras) return
     api(`/ocorrencias${merc ? `?mercadinho_id=${merc}` : ''}`).then(setDados).catch((e) => setErro(e.message))
-  }, [merc, id, nova])
+  }, [merc, id, nova, cameras])
+  // modelo novo: quem ainda ninguém sabe quem é, para a aba Identificar
+  const [ident, setIdent] = useState(null)
+  const carregarIdent = useCallback(() => { api('/prevencao/identificar').then(setIdent).catch((e) => setErro(e.message)) }, [])
+  useEffect(() => { if (novo && !id && !nova && pode(['ocorrencias', 'sindicos'])) carregarIdent() }, [novo, id, nova, carregarIdent]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!dados && (id || nova)) api('/ocorrencias?situacao=aberta').then(setDados).catch((e) => setErro(e.message))
-  }, [dados, id, nova])
+    if (cameras && !dados && (id || nova)) api('/ocorrencias?situacao=aberta').then(setDados).catch((e) => setErro(e.message))
+  }, [dados, id, nova, cameras])
   useEffect(() => {  // a Nova ocorrência é do dia que o operador pegou na agenda
     if (nova && !id) { setMeuDia(undefined); api('/pesquisa/meu-dia').then(setMeuDia).catch((e) => setErro(e.message)) }
   }, [nova, id])
@@ -786,7 +820,7 @@ export default function Ocorrencias() {
   }
 
   if (id || nova) {
-    if (!dados || (nova && !id && meuDia === undefined)) return <section><Aviso erro={erro} /></section>
+    if ((cameras && !dados) || (nova && !id && meuDia === undefined)) return <section><Aviso erro={erro} /></section>
     return (
       <section>
         <Assistente id={id} meuDia={meuDia}
@@ -796,14 +830,24 @@ export default function Ocorrencias() {
       </section>
     )
   }
+  if (novo && !pode(['ocorrencias', 'sindicos'])) return <Navigate to="/pessoas" replace />
+  const aba = !novo ? '' : !cameras || params.get('aba') === 'identificar' ? 'identificar' : 'pesquisa'
+  const abas = novo && (
+    <>
+      <div className="cabecalho"><h2>Câmeras</h2></div>
+      <div className="abas" role="tablist">
+        {cameras && <button type="button" role="tab" aria-selected={aba === 'pesquisa'} className={aba === 'pesquisa' ? 'aba ativa' : 'aba'} onClick={() => setParams({}, { replace: true })}>Pesquisa</button>}
+        <button type="button" role="tab" aria-selected={aba === 'identificar'} className={aba === 'identificar' ? 'aba ativa' : 'aba'} onClick={() => setParams({ aba: 'identificar' }, { replace: true })}>Identificar{ident ? ` (${ident.pessoas.length})` : ''}</button>
+      </div>
+    </>
+  )
+  if (aba === 'identificar') return <section>{abas}<Aviso erro={erro} /><Identificar d={ident} recarregar={carregarIdent} /></section>
   return (
     <section>
-      <div className="cabecalho">
-        <h2>Pesquisa nas câmeras e ocorrências</h2>
-      </div>
-      <p className="sutil">Pegue um dia de um mercadinho na agenda, assista às gravações desse dia e registre cada evento visto: fotos, vídeos, quem foi e o orçamento do que levou. O sistema sugere quem é pelo rosto, e você confirma.</p>
-      <AgendaPesquisa aoNovaOcorrencia={() => setParams({ nova: '1' })} />
-      <h3>Ocorrências registradas</h3>
+      {abas || <div className="cabecalho"><h2>Pesquisa nas câmeras e ocorrências</h2></div>}
+      <p className="sutil">Pegue um dia de um mercadinho na agenda, assista às gravações desse dia e {novo ? 'registre cada ocorrência: fotos, vídeos, quem foi e o que levou.' : 'registre cada evento visto: fotos, vídeos, quem foi e o orçamento do que levou.'} O sistema sugere quem é pelo rosto, e você confirma.</p>
+      <AgendaPesquisa aoNovaOcorrencia={() => setParams({ nova: '1' })} rotuloNova={novo ? 'Registrar ocorrência' : undefined} />
+      <h3>{novo ? 'Últimas ocorrências' : 'Ocorrências registradas'}</h3>
       <Aviso erro={erro} />
       <div className="filtros">
         <div>
@@ -820,7 +864,7 @@ export default function Ocorrencias() {
         </div>
       </div>
       {dados && dados.ocorrencias.length > 0 && dados.ocorrencias.every((o) => sit && o.situacao !== sit) && <p className="sutil">Nenhuma ocorrência nesta situação.</p>}
-      {dados && dados.ocorrencias.length === 0 && <p className="cartao">Nenhuma ocorrência ainda. Pegue um dia na agenda e toque em "Nova ocorrência" para registrar a primeira.</p>}
+      {dados && dados.ocorrencias.length === 0 && <p className="cartao">Nenhuma ocorrência ainda. Pegue um dia na agenda e toque em "{novo ? 'Registrar ocorrência' : 'Nova ocorrência'}" para registrar a primeira.</p>}
       <ul className="lista">
         {(dados?.ocorrencias || []).filter((o) => !sit || o.situacao === sit).map((o) => (
           <li key={o.id}>

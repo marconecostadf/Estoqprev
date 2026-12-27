@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
-import { TELAS } from '../telas'
+import { telasDoModelo } from '../telas'
 import { dataBR, dataHora, doisNomes, real } from '../formatos'
 
 const TIPOS_MOV = {
@@ -32,10 +32,10 @@ function Numero({ valor, rotulo }) {
 }
 
 export default function Inicio() {
-  const { usuario, pode } = useAuth()
+  const { usuario, pode, novo } = useAuth()
   const [d, setD] = useState(null)
   useEffect(() => { api('/dashboard').then(setD).catch(() => setD({})) }, [])
-  const telas = TELAS.filter((t) => pode(t.permissao))
+  const telas = telasDoModelo(novo).filter((t) => pode(t.permissao))
 
   return (
     <section>

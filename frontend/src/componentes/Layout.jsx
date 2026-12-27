@@ -2,15 +2,15 @@ import { useEffect, useState } from 'react'
 import { doisNomes } from '../formatos'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth'
-import { TELAS, montarGrupos } from '../telas'
+import { montarGrupos, telasDoModelo } from '../telas'
 import { useGruposSalvos } from '../ordemMenu'
 
 export default function Layout({ children }) {
-  const { usuario, sair, pode } = useAuth()
+  const { usuario, sair, pode, novo } = useAuth()
   const [aberto, setAberto] = useState(false)
   const local = useLocation()
   const salvos = useGruposSalvos()
-  const grupos = montarGrupos(salvos, TELAS.filter((t) => pode(t.permissao)))
+  const grupos = montarGrupos(salvos, telasDoModelo(novo).filter((t) => pode(t.permissao)), { novo })
   const [abertos, setAbertos] = useState(() => new Set())
   const grupoAtual = grupos.find((g) => g.telas.some((t) => local.pathname.startsWith(t.caminho)))?.nome
 

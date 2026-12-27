@@ -13,7 +13,8 @@ button:hover { background: var(--cor-escura); }
 button:disabled { opacity: .5; cursor: default; }
 button.secundario, a.botao.secundario { background: #fff; color: var(--cor); border: 1px solid var(--cor); }
 input, select { width: 100%; padding: .6rem; font-size: 1rem; border: 1px solid var(--borda); border-radius: 8px; margin-top: .25rem; min-height: 44px; background: #fff; }
-input[type=checkbox] { width: 1.2rem; min-height: auto; margin: 0; }
+input[type=checkbox], input[type=radio] { width: 1.2rem; min-height: auto; margin: 0; }
+input[type=radio] { flex: none; }
 label { display: block; font-weight: 500; }
 label.linha { display: flex; gap: .5rem; align-items: center; font-weight: 400; padding: .3rem 0; }
 .cartao { background: #fff; border: 1px solid var(--borda); border-radius: 12px; padding: 1rem; }
@@ -604,3 +605,30 @@ div.resumo-linha, .resumo-linha > summary { display: flex; justify-content: spac
 /* Mensagem de sucesso que aparece onde a pessoa estiver na lista (baixa do Pix, 27/12/2026) */
 .aviso-flutuante { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 1000; width: min(480px, calc(100vw - 2rem)); pointer-events: none; }
 .aviso-flutuante .aviso { margin: 0; text-align: center; font-weight: 600; border: 1px solid var(--ok); box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
+
+/* Prevenção de perdas, modelo novo (27/12/2026) */
+.linha-etiquetas { display: flex; flex-wrap: wrap; gap: .3rem; }
+.linha-pessoa { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: .75rem; align-items: center; padding: .7rem; }
+.linha-pessoa.com-marca { grid-template-columns: auto 72px minmax(0, 1fr) auto; }
+.linha-pessoa .mini-foto { width: 72px; }
+.linha-pessoa-fim { display: grid; gap: .4rem; justify-items: end; }
+.linha-pessoa-fim .valor { font-size: 1.3rem; }
+.barra-marcadas { margin-bottom: .75rem; }
+.ficha-topo { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 1rem; margin-bottom: .75rem; }
+.linha-link { text-decoration: none; color: var(--texto); }
+.linha-link:hover { background: #fffbeb; }
+button.perigo { background: #b91c1c; }
+button.perigo:hover { background: #991b1b; }
+.resultado-conta { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; }
+.resultado-conta .sinal { font-size: 1.4rem; color: var(--sutil); }
+.tabela-rolagem th.num-dir { text-align: right; }
+@media (max-width: 640px) {
+  .linha-pessoa { grid-template-columns: 56px minmax(0, 1fr); }
+  .linha-pessoa.com-marca { grid-template-columns: auto 56px minmax(0, 1fr); }
+  .linha-pessoa .mini-foto { width: 56px; }
+  .linha-pessoa-fim { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+  .ficha-topo { grid-template-columns: 1fr; }
+  .ficha-topo > :first-child { max-width: 220px; }
+  .resultado-conta { display: grid; gap: .5rem; }
+  .resultado-conta .sinal { display: none; }
+}

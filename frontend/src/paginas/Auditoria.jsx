@@ -44,6 +44,8 @@ export const ACOES = {
   conferencia_envio_desfeito: 'Envio do relatório de conferência desfeito',
   orcamento_fechado: 'Orçamento fechado (evento/pendente)',
   orcamento_cancelado: 'Orçamento cancelado',
+  cobranca_desistida: 'Desistiu da cobrança',
+  cobranca_retomada: 'Desistência da cobrança desfeita',
   link_pagamento_gerado: 'Link de pagamento gerado',
   pagamento_registrado: 'Pagamento registrado à mão',
   pagamento_asaas: 'Pagamento confirmado pela Asaas',

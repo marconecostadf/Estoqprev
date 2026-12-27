@@ -38,7 +38,7 @@ function diasDoMes(mes) {
 }
 
 /** Painel do dia que o operador está segurando: os botões mudam conforme a situação (um depende do outro). */
-export function MeuDia({ dia, aoMudar, aoNovaOcorrencia }) {
+export function MeuDia({ dia, aoMudar, aoNovaOcorrencia, rotuloNova = 'Nova ocorrência' }) {
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [terminar, setTerminar] = useState(null) // 'terminar' ou 'sem-quebra' esperando confirmação
@@ -93,7 +93,7 @@ export function MeuDia({ dia, aoMudar, aoNovaOcorrencia }) {
       <div className="acoes">
         {s === 'em_andamento' && !pausa && (
           <>
-            <button type="button" onClick={aoNovaOcorrencia}>Nova ocorrência</button>
+            <button type="button" onClick={aoNovaOcorrencia}>{rotuloNova}</button>
             <button type="button" className="secundario" disabled={ocupado} onClick={() => { setPausa('almoco'); setTerminar(null) }}>Saí para o almoço</button>
             <button type="button" className="secundario" disabled={ocupado} onClick={() => { setPausa('fim-expediente'); setTerminar(null) }}>Fim do expediente</button>
             {!terminar
@@ -273,7 +273,7 @@ function ConfirmarPegar({ pegar, aoConfirmar, aoSemQuebra, aoCancelar }) {
   )
 }
 
-export default function AgendaPesquisa({ aoNovaOcorrencia }) {
+export default function AgendaPesquisa({ aoNovaOcorrencia, rotuloNova }) {
   const [mes, setMes] = useState(null)
   const [a, setA] = useState(null)
   const [erro, setErro] = useState('')
@@ -312,7 +312,7 @@ export default function AgendaPesquisa({ aoNovaOcorrencia }) {
   const [ano, mm] = a.mes.split('-').map(Number)
   return (
     <div className="pesquisa">
-      {a.meu_dia && <MeuDia dia={a.meu_dia} aoMudar={carregar} aoNovaOcorrencia={aoNovaOcorrencia} />}
+      {a.meu_dia && <MeuDia dia={a.meu_dia} aoMudar={carregar} aoNovaOcorrencia={aoNovaOcorrencia} rotuloNova={rotuloNova} />}
       <div className="abas-filtro" role="group" aria-label="Pesquisa nas câmeras">
         <button type="button" className={`pequeno ${aba === 'agenda' ? '' : 'secundario'}`} aria-pressed={aba === 'agenda'} onClick={() => setAba('agenda')}>Agenda da pesquisa</button>
         <button type="button" className={`pequeno ${aba === 'historico' ? '' : 'secundario'}`} aria-pressed={aba === 'historico'} onClick={() => setAba('historico')}>Histórico</button>

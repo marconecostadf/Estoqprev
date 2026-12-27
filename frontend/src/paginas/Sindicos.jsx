@@ -21,7 +21,7 @@ function esperando(dias) {
   return `esperando há ${dias} dia${dias === 1 ? '' : 's'}`
 }
 
-function FormBaixa({ e, aoSalvar, aoCancelar }) {
+export function FormBaixa({ e, aoSalvar, aoCancelar, rotulo = 'Confirmar baixa' }) {
   const [resultado, setResultado] = useState('identificado')
   const [f, setF] = useState({ nome: e.pessoa_nome || '', apartamento: e.pessoa_apartamento || '', telefone: e.pessoa_telefone ? telefoneBR(e.pessoa_telefone) : '', observacao: '' })
   const [erro, setErro] = useState('')
@@ -52,7 +52,7 @@ function FormBaixa({ e, aoSalvar, aoCancelar }) {
       <label>Observação (opcional)<input value={f.observacao} onChange={campo('observacao')} /></label>
       <Aviso erro={erro} />
       <div className="acoes">
-        <button type="submit">Confirmar baixa</button>
+        <button type="submit">{rotulo}</button>
         <button type="button" className="secundario" onClick={aoCancelar}>Cancelar</button>
       </div>
     </form>
@@ -155,8 +155,8 @@ function CartaoEnvio({ e, recarregar, setOk, setErro }) {
   )
 }
 
-function Acompanhamento({ mercadinhos }) {
-  const [filtro, setFiltro] = useState('aguardando')
+export function Acompanhamento({ mercadinhos, inicial = 'aguardando' }) {
+  const [filtro, setFiltro] = useState(inicial)
   const [merc, setMerc] = useState('')
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
