@@ -99,28 +99,35 @@ function Saldo({ aviso, alertaInicial }) {
   const [ajuste, setAjuste] = useState(null) // { lote, quantidade, motivo, sentido }
   const [erro, setErro] = useState('')
   // lote vencido (07/12/2026): Retirar (baixa por vencimento) ou Transferir (para um mercadinho)
-  const [vencido, setVencido] = useState(null) // { tipo, lote, produto, quantidade, mercadinho }
+  const [vencido, setVencido] = useState(null) // { tipo, lote, produto, quantidade, mercadinho, ancora }
+  const [erroVencido, setErroVencido] = useState('')
+  const fecharVencido = useCallback(() => { setVencido(null); setErroVencido('') }, [])
+  // 27/12/2026: abre em janela sobreposta logo abaixo do botão tocado, como o Ajustar
+  const abrirVencido = (tipo, lote, produto, ev) => {
+    setAjuste(null); setNovaVal(null); setErroVencido('')
+    setVencido({ tipo, lote, produto, quantidade: String(lote.quantidade), mercadinho: '', ancora: ev.currentTarget.getBoundingClientRect() })
+  }
   const [mercadinhos, setMercadinhos] = useState([])
   useEffect(() => { api('/central/mercadinhos').then(setMercadinhos).catch(() => {}) }, [])
 
   async function salvarVencido(e) {
     e.preventDefault()
-    setErro('')
+    setErroVencido('')
     const q = parseInt(vencido.quantidade, 10)
-    if (!q) { setErro('Informe a quantidade.'); return }
+    if (!q) { setErroVencido('Informe a quantidade.'); return }
     try {
       if (vencido.tipo === 'retirar') {
         await api(`/central/lotes/${vencido.lote.id}/retirar`, { metodo: 'POST', corpo: { quantidade: q } })
         aviso(`${vencido.produto.produto_nome}: ${q} un retiradas por vencimento (Lote ${vencido.lote.numero}).`)
       } else {
-        if (!vencido.mercadinho) { setErro('Escolha o mercadinho.'); return }
+        if (!vencido.mercadinho) { setErroVencido('Escolha o mercadinho.'); return }
         await api(`/central/lotes/${vencido.lote.id}/transferir`, { metodo: 'POST', corpo: { mercadinho_id: vencido.mercadinho, quantidade: q } })
         const nome = mercadinhos.find((m) => m.id === vencido.mercadinho)?.nome
         aviso(`${vencido.produto.produto_nome}: ${q} un do Lote ${vencido.lote.numero} transferidas para ${nome}.`)
       }
       setVencido(null)
       carregar()
-    } catch (err) { setErro(err.message) }
+    } catch (err) { setErroVencido(err.message) }
   }
 
   async function carregar() {
@@ -238,8 +245,8 @@ function Saldo({ aviso, alertaInicial }) {
                         <button className="secundario pequeno" onClick={() => { setAjuste(null); setNovaVal({ lote: l, produto: p, validade: l.validades_posteriores?.[0] || '', semValidade: false, motivo: '', conferido: false }) }}>Alterar validade</button>
                         {l.situacao === 'vencido' && (
                           <>
-                            <button className="pequeno" onClick={() => { setAjuste(null); setNovaVal(null); setVencido({ tipo: 'retirar', lote: l, produto: p, quantidade: String(l.quantidade), mercadinho: '' }) }}>Retirar</button>
-                            <button className="pequeno" onClick={() => { setAjuste(null); setNovaVal(null); setVencido({ tipo: 'transferir', lote: l, produto: p, quantidade: String(l.quantidade), mercadinho: '' }) }}>Transferir</button>
+                            <button className="pequeno" onClick={(ev) => abrirVencido('retirar', l, p, ev)}>Retirar</button>
+                            <button className="pequeno" onClick={(ev) => abrirVencido('transferir', l, p, ev)}>Transferir</button>
                           </>
                         )}
                       </td>
@@ -252,25 +259,28 @@ function Saldo({ aviso, alertaInicial }) {
         ))}
       </ul>
       {vencido && (
-        <form className="cartao formulario" onSubmit={salvarVencido} aria-label={vencido.tipo === 'retirar' ? 'Retirar lote vencido' : 'Transferir lote vencido'}>
-          <h3>{vencido.tipo === 'retirar' ? 'Retirar lote vencido' : 'Transferir lote vencido'}</h3>
-          <p>{vencido.produto.produto_nome} · Lote {vencido.lote.numero} · venceu em <strong>{dataBR(vencido.lote.validade)}</strong> · saldo {vencido.lote.quantidade} un</p>
-          {vencido.tipo === 'retirar'
-            ? <p className="sutil">Baixa por vencimento: o produto sai do saldo do estoque central.</p>
-            : (
-              <label>Mercadinho
-                <select value={vencido.mercadinho} onChange={(e) => setVencido({ ...vencido, mercadinho: e.target.value })} required>
-                  <option value="">Escolha…</option>
-                  {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
-                </select>
-              </label>
-            )}
-          <label>Quantidade<input inputMode="numeric" value={vencido.quantidade} onChange={(e) => setVencido({ ...vencido, quantidade: e.target.value.replace(/\D/g, '') })} /></label>
-          <div className="acoes">
-            <button type="submit">{vencido.tipo === 'retirar' ? 'Confirmar retirada' : 'Confirmar transferência'}</button>
-            <button type="button" className="secundario" onClick={() => setVencido(null)}>Cancelar</button>
-          </div>
-        </form>
+        <JanelaAncorada ancora={vencido.ancora} aoFechar={fecharVencido} className="janela-ajuste">
+          <form onSubmit={salvarVencido} aria-label={vencido.tipo === 'retirar' ? 'Retirar lote vencido' : 'Transferir lote vencido'}>
+            <h3>{vencido.tipo === 'retirar' ? 'Retirar lote vencido' : 'Transferir lote vencido'}</h3>
+            <Aviso erro={erroVencido} />
+            <p className="janela-alvo">{vencido.produto.produto_nome} · Lote {vencido.lote.numero} · venceu em <strong>{dataBR(vencido.lote.validade)}</strong> · saldo {vencido.lote.quantidade} un</p>
+            {vencido.tipo === 'retirar'
+              ? <p className="sutil">Baixa por vencimento: o produto sai do saldo do estoque central.</p>
+              : (
+                <label>Mercadinho
+                  <select value={vencido.mercadinho} onChange={(e) => setVencido({ ...vencido, mercadinho: e.target.value })} required>
+                    <option value="">Escolha…</option>
+                    {mercadinhos.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+                  </select>
+                </label>
+              )}
+            <label>Quantidade<input autoFocus inputMode="numeric" value={vencido.quantidade} onChange={(e) => setVencido({ ...vencido, quantidade: e.target.value.replace(/\D/g, '') })} /></label>
+            <div className="acoes">
+              <button type="submit">{vencido.tipo === 'retirar' ? 'Confirmar retirada' : 'Confirmar transferência'}</button>
+              <button type="button" className="secundario" onClick={fecharVencido}>Cancelar</button>
+            </div>
+          </form>
+        </JanelaAncorada>
       )}
       {novaVal && (
         <form className="cartao formulario" onSubmit={salvarValidade} aria-label="Alterar validade">
