@@ -36,7 +36,7 @@ test('lista mercadinhos e central com validade em destaque e sugestão de destin
   expect(chamadas.at(-1).caminho).toBe('/validade?situacao=atencao&local=central')
 })
 
-test('vencido só pode ir para o central; vencendo sugere o mercadinho que pede mais', async () => {
+test('vencido do mercadinho só pode ir para o central; vencendo sugere o mercadinho que pede mais', async () => {
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /validade': () => [200, DADOS],
@@ -59,6 +59,29 @@ test('vencido só pode ir para o central; vencendo sugere o mercadinho que pede 
   expect(await screen.findByRole('status')).toHaveTextContent('Transferido: 4 un de TESTE Coca, de Meridian para Lago.')
   expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({
     origem: { tipo: 'mercadinho', registro_id: 'v1' }, destino: { tipo: 'mercadinho', mercadinho_id: 'A' }, quantidade: 4 })
+})
+
+test('lote vencido do central pode ser transferido para um mercadinho', async () => {
+  const lote = { ...ITENS[2], validade: '2026-11-25', situacao_validade: 'vencido', dias_para_vencer: -5,
+    sugestao: { mercadinho_id: 'A', mercadinho_nome: 'Lago', pedido: 9 } }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /validade': () => [200, { ...DADOS, itens: [lote] }],
+    'POST /validade/transferir': (c) => [201, { quantidade: c.quantidade, produto_nome: 'TESTE Água', origem_nome: 'Estoque central', destino_nome: 'Meridian' }],
+  })
+  renderizar('/validade', { logadoComo: U })
+  const item = await screen.findByTestId('item-validade')
+  expect(item).toHaveTextContent('Sugestão: Lago')
+  await userEvent.click(within(item).getByRole('button', { name: 'Transferir' }))
+  expect(item).toHaveTextContent('Atenção: este lote venceu em 25/11/2026.')
+  const para = within(item).getByLabelText('Para')
+  expect(within(para).getAllByRole('option').map((o) => o.value)).toEqual(['P', 'A'])
+  expect(para).toHaveValue('A')
+  await userEvent.selectOptions(para, 'P')
+  await userEvent.click(within(item).getByRole('button', { name: 'Confirmar transferência' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Transferido: 20 un de TESTE Água, de Estoque central para Meridian.')
+  expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({
+    origem: { tipo: 'central', lote_id: 'lote-1' }, destino: { tipo: 'mercadinho', mercadinho_id: 'P' }, quantidade: 20 })
 })
 
 test('do central para um mercadinho e histórico de transferências', async () => {
