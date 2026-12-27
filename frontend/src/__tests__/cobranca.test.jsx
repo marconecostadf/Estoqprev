@@ -111,6 +111,7 @@ test('cobrança: WhatsApp, link parcial, pagamento à mão e indicadores', async
 test('cobrança em lote: ordem por pessoa, busca, marcar e gerar Pix copia e cola para baixa manual', async () => {
   const p = (id, nome, saldo, extra = {}) => ({ ...PEND, id, pessoa_id: `p-${id}`, pessoa_nome: nome, total: saldo, saldo, tem_foto: false, pix: null, baixa_manual: false, ...extra })
   const LISTA = [p('o3', null, 9), p('o1', 'Bruno Lima', 11), p('o2', 'ana Souza', 13.2, { pessoa_apartamento: 'B 203' }), p('o4', 'Álvaro', 4.5)]
+  let liberar
   const pix = (o) => ({ ...o, baixa_manual: true, whatsapp_url: `https://wa.me/x?${o.id}`, pix: { codigo: `000201PIX${o.id}`, valor: o.saldo, identificador: `EP${o.id}`, gerado_em: '2026-12-15T10:00:00Z', desatualizado: false } })
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
@@ -120,7 +121,7 @@ test('cobrança em lote: ordem por pessoa, busca, marcar e gerar Pix copia e col
       gerados: 2, erros: [{ orcamento_id: 'o4', pessoa_nome: 'Álvaro', erro: 'Não está mais pendente.' }],
       pendencias: c.orcamento_ids.filter((id) => id !== 'o4').map((id) => pix(LISTA.find((x) => x.id === id))),
     }],
-    'POST /cobranca/baixa-pix': () => [200, { baixados: 1, erros: [], pendencias: [{ ...LISTA[1], pago: 11, saldo: 0 }] }],
+    'POST /cobranca/baixa-pix': () => new Promise((ok) => { liberar = () => ok([200, { baixados: 1, valor: 11, erros: [], pendencias: [{ id: 'o1', pessoa_nome: 'Bruno Lima', situacao: 'pago', valor: 11, saldo: 0 }] }]) }),
   })
   renderizar('/cobranca', { logadoComo: U })
   await screen.findAllByTestId('pendencia')
@@ -162,7 +163,15 @@ test('cobrança em lote: ordem por pessoa, busca, marcar e gerar Pix copia e col
   expect(within(bruno).getByTestId('pix')).toHaveTextContent('000201PIXo1')
   await userEvent.click(within(bruno).getByRole('button', { name: /Dar baixa do Pix \(R\$\s11,00\)/ }))
   expect(chamadas.at(-1)).toMatchObject({ caminho: '/cobranca/baixa-pix', corpo: { orcamento_ids: ['o1'] } })
+  // enquanto grava, o botão avisa e não aceita outro toque; depois vem a mensagem de sucesso, fora do cartão que some
+  expect(within(bruno).getByRole('button', { name: 'Dando baixa...' })).toBeDisabled()
+  const indicadores = () => chamadas.filter((c) => c.caminho.startsWith('/cobranca/indicadores')).length
+  const antes = indicadores()
+  liberar()
   await waitFor(() => expect(nomes()).toEqual(['ana Souza']))
+  expect(screen.getByRole('status')).toHaveTextContent('Baixa do Pix feita com sucesso: Bruno Lima · R$ 11,00.')
+  expect(screen.getByRole('heading', { name: /Pendências/ })).toHaveTextContent('(3 · R$ 26,70)')
+  await waitFor(() => expect(indicadores()).toBe(antes + 1))
 })
 
 test('grupo da pessoa: várias cobranças com total, cobrar tudo num Pix só e dar baixa de tudo', async () => {
@@ -176,7 +185,7 @@ test('grupo da pessoa: várias cobranças com total, cobrar tudo num Pix só e d
     'GET /cobranca/pendencias': () => [200, { pendencias: LISTA, total_pendente: 29.7, mercadinhos: MERCS }],
     'GET /cobranca/indicadores': () => [200, { recuperado: 0, pendente: 29.7, por_mercadinho: [] }],
     'POST /cobranca/pix-lote': () => [200, { gerados: 1, erros: [], afetadas: [], pendencias: cobrados }],
-    'POST /cobranca/baixa-pix': () => [200, { baixados: 2, erros: [], pendencias: cobrados.map((o) => ({ ...o, saldo: 0 })) }],
+    'POST /cobranca/baixa-pix': () => [200, { baixados: 2, valor: 18.7, erros: [], pendencias: cobrados.map((o) => ({ id: o.id, pessoa_nome: 'Ana', situacao: 'pago', valor: o.saldo, saldo: 0 })) }],
   })
   renderizar('/cobranca', { logadoComo: U })
   const g = await screen.findByTestId('grupo-pessoa')
@@ -200,9 +209,10 @@ test('grupo da pessoa: várias cobranças com total, cobrar tudo num Pix só e d
   expect(baixarRelatorioCobranca).toHaveBeenCalledTimes(1)
   // dar baixa do Pix do grupo: as duas saem da lista
   await userEvent.click(within(bloco).getByRole('button', { name: /Dar baixa do Pix/ }))
-  expect(chamadas.at(-1)).toMatchObject({ caminho: '/cobranca/baixa-pix', corpo: { orcamento_ids: ['o5'] } })
+  expect(chamadas.find((c) => c.caminho === '/cobranca/baixa-pix').corpo).toEqual({ orcamento_ids: ['o5'] })
   await waitFor(() => expect(screen.queryByTestId('grupo-pessoa')).not.toBeInTheDocument())
   expect(screen.getAllByTestId('pendencia')).toHaveLength(1)
+  expect(screen.getByRole('status')).toHaveTextContent('Baixa do Pix feita com sucesso: Ana · R$ 18,70 (2 cobranças).')
 })
 
 test('orçamento: produtos do Estoque central, busca por nome ou código e sem preço não lança', async () => {

@@ -28,6 +28,11 @@ const dataCurta = (d) => (d ? new Date(d).toLocaleDateString('pt-BR') : '')
 // Pix copia e cola gerado = cobrado; fica aguardando a baixa manual (15/12/2026).
 function PixBloco({ px, titulo, aoDarBaixa, extra }) {
   const [msg, setMsg] = useState('')
+  const [baixando, setBaixando] = useState(false)
+  async function baixar() {
+    setBaixando(true)
+    try { await aoDarBaixa() } finally { setBaixando(false) }
+  }
   async function copiar() {
     try { await navigator.clipboard.writeText(px.codigo); setMsg('Pix copia e cola copiado.') } catch { setMsg('Não deu para copiar. Selecione o código e copie.') }
   }
@@ -41,7 +46,7 @@ function PixBloco({ px, titulo, aoDarBaixa, extra }) {
         <div className="acoes">
           {extra}
           <button type="button" className="secundario" onClick={copiar}>Copiar Pix</button>
-          <button type="button" onClick={aoDarBaixa}>Dar baixa do Pix ({real(px.valor)})</button>
+          <button type="button" onClick={baixar} disabled={baixando}>{baixando ? 'Dando baixa...' : `Dar baixa do Pix (${real(px.valor)})`}</button>
         </div>
       )}
       {msg && <span className="sutil">{msg}</span>}
@@ -52,7 +57,7 @@ function PixBloco({ px, titulo, aoDarBaixa, extra }) {
 // Contato feito pelo nome no grupo vale para várias cobranças: a marca aparece uma vez só, no cabeçalho do grupo.
 const doGrupo = (c) => c.orcamento_ids?.length > 1
 
-function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPix }) {
+function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPix, aoBaixar }) {
   const [valorLink, setValorLink] = useState('')
   const [pag, setPag] = useState(null)
   const [erro, setErro] = useState('')
@@ -76,7 +81,7 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
     try {
       const r = await api('/cobranca/baixa-pix', { metodo: 'POST', corpo: { orcamento_ids: [o.id] } })
       if (r.erros.length) setErro(r.erros[0].erro)
-      else aoMudar(r.pendencias.map((x) => ({ ...x, situacao: 'pago' })))
+      else aoBaixar(r)
     } catch (e) { setErro(e.message) }
   }
   async function contatar(canal) {
@@ -161,7 +166,7 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
 }
 
 // Várias cobranças da mesma pessoa (15/12/2026): um grupo com o total, para cobrar tudo num Pix só ou cada uma.
-function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, children }) {
+function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, aoBaixar, children }) {
   const [erro, setErro] = useState('')
   const [ok, setOk] = useState('')
   const o = itens[0]
@@ -189,7 +194,7 @@ function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, chil
     try {
       const r = await api('/cobranca/baixa-pix', { metodo: 'POST', corpo: { orcamento_ids: [comPix.id] } })
       if (r.erros.length) setErro(r.erros[0].erro)
-      else aoMudar(r.pendencias.map((x) => ({ ...x, situacao: 'pago' })))
+      else aoBaixar(r)
     } catch (e) { setErro(e.message) }
   }
   return (
@@ -226,6 +231,7 @@ export default function Cobranca() {
   const [dados, setDados] = useState(null)
   const [ind, setInd] = useState(null)
   const [erro, setErro] = useState('')
+  const [baixa, setBaixa] = useState(null)
   const [busca, setBusca] = useState('')
   const [soBaixa, setSoBaixa] = useState(false)
   const [marcadas, setMarcadas] = useState(() => new Set())
@@ -233,14 +239,21 @@ export default function Cobranca() {
   const [gerando, setGerando] = useState(false)
   const [agrupar, setAgrupar] = useState(true)
 
-  const carregar = useCallback(() => {
+  const carregarIndicadores = useCallback(() => {
     const q = new URLSearchParams()
     Object.entries(f).forEach(([k, v]) => v && q.set(k, v))
-    const s = q.toString() ? `?${q}` : ''
-    api(`/cobranca/pendencias${f.mercadinho_id ? `?mercadinho_id=${f.mercadinho_id}` : ''}`).then(setDados).catch((e) => setErro(e.message))
-    api(`/cobranca/indicadores${s}`).then(setInd).catch(() => {})
+    api(`/cobranca/indicadores${q.toString() ? `?${q}` : ''}`).then(setInd).catch(() => {})
   }, [f])
+  const carregar = useCallback(() => {
+    api(`/cobranca/pendencias${f.mercadinho_id ? `?mercadinho_id=${f.mercadinho_id}` : ''}`).then(setDados).catch((e) => setErro(e.message))
+    carregarIndicadores()
+  }, [f, carregarIndicadores])
   useEffect(() => { carregar() }, [carregar])
+  useEffect(() => {
+    if (!baixa) return undefined
+    const t = setTimeout(() => setBaixa(null), 8000)
+    return () => clearTimeout(t)
+  }, [baixa])
 
   const campo = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const termo = busca.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -275,6 +288,14 @@ export default function Cobranca() {
       return { ...d, pendencias: d.pendencias.map((x) => por.get(x.id) || x).filter((x) => x.situacao === 'pendente') }
     })
   }
+  // O cartão some da lista na baixa, por isso a mensagem de sucesso fica na tela e não dentro dele (27/12/2026).
+  function pixBaixado(r) {
+    const { pessoa_nome: nome } = r.pendencias[0]
+    setBaixa(`Baixa do Pix feita com sucesso: ${nome || 'Pessoa não identificada'} · ${real(r.valor)}${r.baixados > 1 ? ` (${r.baixados} cobranças)` : ''}.`)
+    trocar(r.pendencias)
+    setMarcadas((m) => { const n = new Set(m); r.pendencias.forEach((x) => n.delete(x.id)); return n })
+    carregarIndicadores()
+  }
   async function contatarLote(o) {
     try { trocar(await registrarContato(o.pix?.orcamento_ids || [o.id], 'whatsapp')) } catch (e) { setErro(`O contato não foi marcado: ${e.message}`) }
   }
@@ -295,6 +316,7 @@ export default function Cobranca() {
   return (
     <section>
       <div className="cabecalho"><h2>Cobrança e pagamentos pendentes</h2></div>
+      <div className="aviso-flutuante" role="status">{baixa && <p className="aviso ok">{baixa}</p>}</div>
       <div className="filtros">
         <div><label htmlFor="cb-merc">Mercadinho</label>
           <select id="cb-merc" value={f.mercadinho_id} onChange={campo('mercadinho_id')}>
@@ -325,7 +347,7 @@ export default function Cobranca() {
           )}
         </div>
       )}
-      <h3 className="secao">Pendências {dados ? `(${dados.pendencias.length} · ${real(dados.total_pendente)})` : ''}</h3>
+      <h3 className="secao">Pendências {dados ? `(${dados.pendencias.length} · ${real(dados.pendencias.reduce((t, o) => t + o.saldo, 0))})` : ''}</h3>
       {dados && dados.pendencias.length > 0 && (
         <div className="cartao barra-lote" data-testid="barra-lote">
           <div><label htmlFor="cb-busca">Buscar pessoa</label>
@@ -376,12 +398,12 @@ export default function Cobranca() {
         {grupos.map((itens) => {
           const cartao = (o, noGrupo) => (
             <Pendencia key={o.id} o={o} noGrupo={noGrupo} destaque={o.id === destaque} marcada={marcadas.has(o.id)} aoMarcar={() => marcar(o.id)}
-              aoMudar={(novo) => trocar(Array.isArray(novo) ? novo : [novo])} aoGerarPix={baixarPdf} />
+              aoMudar={(novo) => trocar(Array.isArray(novo) ? novo : [novo])} aoGerarPix={baixarPdf} aoBaixar={pixBaixado} />
           )
           if (itens.length === 1) return cartao(itens[0], false)
           return (
             <GrupoPessoa key={`g-${itens[0].pessoa_id || itens[0].id}`} itens={itens} marcadas={marcadas}
-              aoMarcarGrupo={(sim) => marcarGrupo(itens, sim)} aoMudar={(novos) => trocar(novos)} aoGerarPix={baixarPdf}>
+              aoMarcarGrupo={(sim) => marcarGrupo(itens, sim)} aoMudar={(novos) => trocar(novos)} aoGerarPix={baixarPdf} aoBaixar={pixBaixado}>
               {itens.map((o) => cartao(o, true))}
             </GrupoPessoa>
           )

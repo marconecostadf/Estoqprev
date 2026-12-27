@@ -44,6 +44,7 @@ async def conectar(mongo_url: str | None = None, db_name: str | None = None) -> 
     await _db.contatos_cobranca.create_index([("orcamento_ids", 1)])
     await _db.orcamentos.create_index([("pessoa_id", 1), ("situacao", 1)])
     await _db.orcamentos.create_index([("situacao", 1), ("mercadinho_id", 1)])
+    await _db.orcamentos.create_index("pix.grupo_id", sparse=True)
     await _db.cobrancas.create_index("asaas_id")
     await _db.cobrancas.create_index([("orcamento_id", 1)])
     await _db.pagamentos.create_index([("orcamento_id", 1)])
