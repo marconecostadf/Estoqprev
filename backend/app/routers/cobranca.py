@@ -550,14 +550,16 @@ async def indicadores(de: date | None = None, ate: date | None = None, mercadinh
     por: dict[str, dict] = {}
 
     def g(mid, nome):
-        return por.setdefault(mid, {"mercadinho_id": mid, "mercadinho_nome": nome, "recuperado": 0.0, "pendente": 0.0, "pessoas_pendentes": 0})
+        return por.setdefault(mid, {"mercadinho_id": mid, "mercadinho_nome": nome, "recuperado": 0.0, "pendente": 0.0, "pessoas": set()})
     async for p in db.pagamentos.find(fp):
         x = g(p["mercadinho_id"], p.get("mercadinho_nome"))
         x["recuperado"] = round(x["recuperado"] + p["valor"], 2)
     async for o in db.orcamentos.find(fo):
         x = g(o["mercadinho_id"], o.get("mercadinho_nome"))
         x["pendente"] = round(x["pendente"] + o.get("saldo", 0), 2)
-        x["pessoas_pendentes"] += 1
+        x["pessoas"].add(o.get("pessoa_id") or o["_id"])  # pessoas, não cobranças (27/12/2026)
+    for x in por.values():
+        x["pessoas_pendentes"] = len(x.pop("pessoas"))
     lista = sorted(por.values(), key=lambda x: x["mercadinho_nome"] or "")
     return {"recuperado": round(sum(x["recuperado"] for x in lista), 2), "pendente": round(sum(x["pendente"] for x in lista), 2),
             "por_mercadinho": lista}

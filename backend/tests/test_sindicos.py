@@ -141,6 +141,9 @@ async def test_permissoes_sindicos(client, admin, base, criar_funcionario, db):
     assert (await client.post(f"/api/pessoas/{p['id']}/envios-sindico", headers=h, json={"canal": "whatsapp_pc"})).status_code == 403
     await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["ocorrencias"]}})
     assert (await client.post(f"/api/pessoas/{p['id']}/envios-sindico", headers=h, json={"canal": "whatsapp_pc"})).status_code == 201
+    # 27/12/2026: no modelo novo quem vê as câmeras também anota a resposta; no anterior, só com "sindicos"
+    assert (await client.get("/api/sindicos/envios", headers=h)).status_code == 200
+    await client.put("/api/parametros", headers=admin, json={"modelo_prevencao": "anterior"})
     assert (await client.get("/api/sindicos/envios", headers=h)).status_code == 403
     await db.perfis.update_one({"_id": "operador_mercadinho"}, {"$set": {"permissoes": ["sindicos"]}})
     assert (await client.get("/api/sindicos/envios", headers=h)).status_code == 200

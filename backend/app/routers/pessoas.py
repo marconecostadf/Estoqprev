@@ -33,7 +33,8 @@ from ..auditoria import registrar
 from ..calculos import valor
 from ..config import settings
 from ..db import get_db, marca_teste
-from ..security import exige, exige_alguma
+from ..permissoes import PERFIL_ADMIN
+from ..security import exige, exige_alguma, exige_no_modelo
 from ..util import saida
 from .mercadinhos import telefone_br
 from .parametros import ler_parametros
@@ -41,7 +42,10 @@ from .parametros import ler_parametros
 router = APIRouter(tags=["pessoas e orçamento"])
 pode = exige("pessoas")
 pode_ver = exige_alguma("pessoas", "cobranca", "ocorrencias")
-pode_orcar = exige_alguma("pessoas", "ocorrencias")
+# 27/12/2026: no modelo novo, quem cobra também altera a ocorrência; quem cobra e quem vê as câmeras corrigem a ficha
+pode_orcar = exige_no_modelo(("pessoas", "ocorrencias"), ("cobranca",))
+pode_editar = exige_no_modelo(("pessoas",), ("cobranca", "ocorrencias"))
+pode_ver_foto = exige_no_modelo(("pessoas", "cobranca", "ocorrencias"), ("sindicos",))
 
 SITUACOES = {"aberto": "Em montagem", "pendente": "Evento/pendente", "pago": "Recuperado", "cancelado": "Cancelado"}
 
@@ -245,6 +249,13 @@ async def contatos_da_pessoa(pessoa_id: str) -> list[dict]:
     return [saida(c) async for c in get_db().contatos_cobranca.find({"pessoa_id": pessoa_id}).sort("data", -1)]
 
 
+async def conferencia_desatualizada(ocorrencia_id: str) -> None:
+    """A ocorrência mudou depois do relatório de conferência: a marca "enviada" sai (o cliente recebeu os dados
+    antigos). O envio continua no histórico de contatos da pessoa (27/12/2026)."""
+    await get_db().contatos_cobranca.update_many({"ocorrencia_id": ocorrencia_id, "origem": "conferencia"},
+                                                {"$set": {"desatualizada": True}})
+
+
 # ---------- pessoas ----------
 
 async def pessoas_quitadas() -> dict[str, datetime | None]:
@@ -425,7 +436,7 @@ async def desfazer_contato_pessoa(pid: str, cid: str, usuario: dict = Depends(po
 
 
 @router.put("/pessoas/{pid}")
-async def editar(pid: str, dados: PessoaEdicao, usuario: dict = Depends(pode)):
+async def editar(pid: str, dados: PessoaEdicao, usuario: dict = Depends(pode_editar)):
     """Usado também quando o síndico responde: o operador cadastra o nome ou o telefone."""
     p = await _pessoa(pid)
     await alterar_pessoa(p, dados.model_dump(exclude_none=True), usuario)
@@ -475,7 +486,7 @@ async def trocar_midia(pid: str, tipo: str, arquivo: UploadFile = File(...), usu
 
 
 @router.get("/pessoas/{pid}/midia/{tipo}")
-async def ver_midia(pid: str, tipo: str, _: dict = Depends(pode_ver)):
+async def ver_midia(pid: str, tipo: str, _: dict = Depends(pode_ver_foto)):
     if tipo not in ("foto", "video"):
         raise HTTPException(404, "Use foto ou video.")
     p = await _pessoa(pid)
@@ -791,6 +802,7 @@ async def definir_itens(oid: str, dados: ItensOrcamento, usuario: dict = Depends
         raise HTTPException(409, "O orçamento mudou (entrou um pagamento?). Atualize a tela.")
     if o.get("ocorrencia_id"):
         await db.ocorrencias.update_one({"_id": o["ocorrencia_id"]}, {"$set": {"total": o["total"]}})
+        await conferencia_desatualizada(o["ocorrencia_id"])
     await registrar("orcamento_alterado", usuario, "orcamento", oid,
                     {"pessoa": o.get("pessoa_nome"), "total_antes": antes["total"], "total_depois": o["total"],
                      "motivo": alteracao["motivo"]})
@@ -830,6 +842,8 @@ async def cancelar(oid: str, usuario: dict = Depends(pode)):
     o = await _orcamento(oid, ("aberto", "pendente"))
     if o.get("pago"):
         raise HTTPException(422, "Este orçamento já recebeu pagamento e não pode ser cancelado.")
+    if o["situacao"] == "pendente" and usuario.get("perfil_id") != PERFIL_ADMIN:  # regra do Marcone, 27/12/2026
+        raise HTTPException(403, "Só o administrador pode desistir de uma cobrança.")
     db = get_db()
     await db.orcamentos.update_one({"_id": oid}, {"$set": {"situacao": "cancelado", "cancelado_em": datetime.now(timezone.utc),
                                                           "cancelado_por_nome": usuario["nome"]}})

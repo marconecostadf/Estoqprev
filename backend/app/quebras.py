@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from .config import settings
 from .pausas import liquido
+from .verificacao import FORA_CANCELADO
 
 LIMITE_ACABANDO = 0.8
 
@@ -134,7 +135,7 @@ async def quebras_ocorrencias(db, mercadinhos, desejadas: dict[tuple, float] | N
         ocs = {o["_id"]: o async for o in db.ocorrencias.find(filtro, {"data_hora": 1, "criado_em": 1})}
         if not ocs:
             continue
-        async for orc in db.orcamentos.find({"ocorrencia_id": {"$in": list(ocs)}, "situacao": {"$ne": "cancelado"}},
+        async for orc in db.orcamentos.find({"ocorrencia_id": {"$in": list(ocs)}, **FORA_CANCELADO},
                                             {"itens": 1, "ocorrencia_id": 1}):
             oc = ocs[orc["ocorrencia_id"]]
             fato = _utc(oc["data_hora"])
