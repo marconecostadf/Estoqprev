@@ -44,7 +44,7 @@ test('PDF tem produtos, valores iguais aos da tela, data e hora, e indica o que 
   expect(arquivo).toBe('conferencia-7-2026-12-01.pdf')
   const texto = doc.output()
   for (const t of ['Coca-Cola 350ml', 'Pipoca Bacon', 'Agua', 'Meridian', quando(OC.data_hora).slice(0, 10), quando(OC.data_hora).slice(-5),
-    '1 de 2 foi pago', 'Foi pago no caixa', 'Subtotal', '14,00', '1,70', 'Valor total', '15,70', 'Falta pagar', '9,10', 'extrato do seu', 'comprovante']) expect(texto).toContain(t)
+    '1 de 2 foi pago', 'Foi pago no caixa', 'Preço de venda', '6,00', 'Subtotal', '14,00', '1,70', 'Valor total', '15,70', 'Falta pagar', '9,10', 'extrato do seu', 'comprovante']) expect(texto).toContain(t)
   expect(texto).not.toContain('Se algo')
 })
 
@@ -58,7 +58,8 @@ test('mensagem: vai para o responsável quando há um, e nada pago não cita pag
   expect(c.telefone).toBe('5561977772222')
   const m = mensagemConferencia(c)
   expect(m).toContain('Olá, Maria! Segue o relatório para sua conferência, sobre Ana.')
-  expect(m).toContain('• 2x Coca-Cola 350ml\n• 1x Agua (foi pago no caixa)')
+  // 27/12/2026: valor de venda em cada produto, e as linhas que fecham a conta do valor total
+  expect(m.replace(/\u00a0/g, ' ')).toContain('• 2x Coca-Cola 350ml: R$ 6,00 cada = R$ 12,00\n• 1x Agua: R$ 3,00 (foi pago no caixa)\nSubtotal: R$ 9,00\nTaxa de serviço: R$ 1,20\nValor total: R$ 10,20.')
   expect(m).not.toContain('Falta pagar')
   expect(linksWhatsApp(null, 'oi').whatsapp_web_url).toBe('https://web.whatsapp.com/send?text=oi')
 })

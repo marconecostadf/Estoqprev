@@ -51,12 +51,18 @@ export function pedidoExtrato(c) {
     + 'Se localizar, peço que envie o comprovante para a devida baixa no nosso sistema.'
 }
 
+// 27/12/2026: cada produto leva o valor de venda; com mais de uma unidade, também o valor da linha.
+const linhaProduto = (i) => `• ${i.quantidade}x ${i.produto_nome}: ${i.quantidade > 1 ? `${real(i.preco_venda || 0)} cada = ` : ''}${real(valorReal(i))}${i.situacao ? ` (${i.situacao.toLowerCase()})` : ''}`
+
 export function mensagemConferencia(c) {
   const pedido = pedidoExtrato(c)
   const ola = c.responsavel || c.nome
   return `Olá${ola ? `, ${ola}` : ''}! Segue o relatório para sua conferência${c.responsavel && c.nome ? `, sobre ${c.nome}` : ''}.\n`
     + `Ocorrência de ${quando(c.data_hora)} (${c.mercadinho}):\n`
-    + `${c.itens.map((i) => `• ${i.quantidade}x ${i.produto_nome}${i.situacao ? ` (${i.situacao.toLowerCase()})` : ''}`).join('\n')}\n`
+    + `${c.itens.map(linhaProduto).join('\n')}\n`
+    // sem estas linhas a soma dos produtos não bate com o valor total
+    + (c.contas.taxa || c.contas.abatido ? `Subtotal: ${real(c.contas.subtotal)}\n` : '')
+    + (c.contas.taxa ? `Taxa de serviço: ${real(c.contas.taxa)}\n` : '')
     + `Valor total: ${real(c.contas.total)}.${c.pago > 0 ? ` Já pago: ${real(c.pago)}. Falta pagar: ${real(falta(c))}.` : ''}${pedido ? `\n${pedido}` : ''}`
 }
 
@@ -103,12 +109,12 @@ export async function pdfConferencia(c, geradoEm = new Date()) {
   }
   autoTable(doc, {
     startY: y + 2,
-    head: [['Produto', 'Situação', dir('Qtd'), dir('Preço'), dir('Valor')]],
+    head: [['Produto', 'Situação', dir('Qtd'), dir('Preço de venda'), dir('Valor')]],
     body: c.itens.map((i) => [i.produto_nome, { content: i.situacao, styles: { textColor: [22, 101, 52], fontStyle: 'bold' } },
       String(i.quantidade), real(i.preco_venda || 0), `${i.tipo === 'pago' ? '- ' : ''}${real(valorReal(i))}`]),
     foot: pe, showFoot: 'lastPage', theme: 'grid', styles: { fontSize: 10, cellPadding: 2 },
     headStyles: { fillColor: [33, 33, 33] }, footStyles: { fillColor: [245, 245, 245], textColor: 20 },
-    columnStyles: { 1: { cellWidth: 38 }, 2: { halign: 'right', cellWidth: 13 }, 3: { halign: 'right', cellWidth: 25 }, 4: { halign: 'right', cellWidth: 28 } },
+    columnStyles: { 1: { cellWidth: 38 }, 2: { halign: 'right', cellWidth: 13 }, 3: { halign: 'right', cellWidth: 32 }, 4: { halign: 'right', cellWidth: 28 } },
     margin: { left: 14, right: 14 },
   })
   y = doc.lastAutoTable.finalY + 9
