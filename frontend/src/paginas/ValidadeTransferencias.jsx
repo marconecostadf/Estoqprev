@@ -6,13 +6,15 @@ import { dataHora, dataBR, real } from '../formatos'
 
 function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
   const vencido = item.situacao_validade === 'vencido'
+  // vencido do mercadinho só volta para o central; vencido do central pode ir para qualquer mercadinho
+  const soCentral = vencido && item.local === 'mercadinho'
   const opcoes = [
     ...(item.local === 'mercadinho' ? [{ v: 'central', t: 'Estoque central (devolução)' }] : []),
-    ...(vencido ? [] : mercadinhos.filter((m) => m.id !== item.mercadinho_id).map((m) => ({
+    ...(soCentral ? [] : mercadinhos.filter((m) => m.id !== item.mercadinho_id).map((m) => ({
       v: m.id, t: `${m.nome}${item.sugestao?.mercadinho_id === m.id ? ` ★ pede ${item.sugestao.pedido} no planograma` : ''}`,
     }))),
   ]
-  const [destino, setDestino] = useState(vencido ? 'central' : (item.sugestao?.mercadinho_id || opcoes[0]?.v || ''))
+  const [destino, setDestino] = useState(soCentral ? 'central' : (item.sugestao?.mercadinho_id || opcoes[0]?.v || ''))
   const [qtd, setQtd] = useState(String(item.quantidade))
   const [motivo, setMotivo] = useState('')
   const [custo, setCusto] = useState('')
@@ -33,7 +35,11 @@ function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
 
   return (
     <form className="form-comprado" onSubmit={enviar} aria-label={`Transferir ${item.produto_nome}`}>
-      {vencido && <p className="aviso erro">Produto vencido: só pode voltar para o estoque central.</p>}
+      {vencido && (
+        <p className="aviso erro">
+          {soCentral ? 'Produto vencido: só pode voltar para o estoque central.' : `Atenção: este lote venceu em ${dataBR(item.validade)}.`}
+        </p>
+      )}
       <div className="linha-campos">
         <div>
           <label htmlFor={`dest-${id}`}>Para</label>
@@ -208,7 +214,7 @@ export default function ValidadeTransferencias() {
                 <Validade s={i} />
                 <div className="sutil">
                   {i.custo_unitario ? `Custo ${real(i.custo_unitario)} · valor ${real(i.valor)}` : 'Sem preço na tabela do mercadinho'}
-                  {i.sugestao && i.situacao_validade !== 'vencido' && ` · Sugestão: ${i.sugestao.mercadinho_nome} (pede ${i.sugestao.pedido} no planograma)`}
+                  {i.sugestao && (i.local === 'central' || i.situacao_validade !== 'vencido') && ` · Sugestão: ${i.sugestao.mercadinho_nome} (pede ${i.sugestao.pedido} no planograma)`}
                 </div>
                 {aberto === `pausa-${i.id}` ? (
                   <FormPausa item={i} prioritario={dados.prioritario} aoCancelar={() => setAberto(null)}
