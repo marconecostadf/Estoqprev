@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
+import ModeloPrevencao from '../componentes/ModeloPrevencao'
 
 const real = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
@@ -91,6 +92,7 @@ export default function Parametros() {
         {exemplo && <p data-testid="custo-exemplo">Custo estimado ({exemplo.percentual_custo}%): <strong>{real(exemplo.custo)}</strong></p>}
         <p className="sutil">O cálculo usa o percentual salvo.</p>
       </div>
+      <ModeloPrevencao />
     </section>
   )
 }

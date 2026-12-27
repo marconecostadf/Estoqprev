@@ -29,6 +29,16 @@ PERMISSOES: dict[str, str] = {
     "sindicos": "Síndicos: cadastro, envios pelo WhatsApp e acompanhamento das respostas",
 }
 
+# Nomes das mesmas permissões no modelo novo da prevenção de perdas (27/12/2026, ver modelo.py)
+PERMISSOES_MODELO_NOVO = {
+    "ocorrencias": "Câmeras: agenda, ocorrências, foto ao síndico e resposta dele",
+    "cobranca": "Pessoas e cobrança: cobrar, registrar pagamento e enviar conferência",
+    "pessoas": "Pessoas e cobrança: ver e editar a ficha, juntar pessoas (sem cobrar)",
+    "sindicos": "Câmeras: só a aba Identificar (respostas do síndico)",
+    "base_perdas": "Base de perdas (só no modelo anterior; no novo é a tela Resultados, só do Administrador)",
+    "critica_perdas": "Crítica de quebra e divergência (só no modelo anterior)",
+}
+
 PERFIL_ADMIN = "administrador"
 
 PERFIS_PADRAO = [

@@ -1,9 +1,12 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..auditoria import registrar
 from ..calculos import custo_pelo_percentual
 from ..db import get_db
+from ..permissoes import PERFIL_ADMIN
 from ..pix import CIDADE_MAX, NOME_MAX
 from ..security import exige
 from ..seed import PARAMETROS_PADRAO
@@ -27,6 +30,7 @@ class ParametrosEdicao(BaseModel):
     pix_chave: str | None = None
     pix_nome: str | None = None
     pix_cidade: str | None = None
+    modelo_prevencao: Literal["novo", "anterior"] | None = None
 
 
 async def ler_parametros() -> dict:
@@ -39,7 +43,8 @@ async def ler_parametros() -> dict:
             "semelhanca_minima": doc.get("semelhanca_minima", PARAMETROS_PADRAO["semelhanca_minima"]),
             "dias_apagar_nao_identificado": doc.get("dias_apagar_nao_identificado", PARAMETROS_PADRAO["dias_apagar_nao_identificado"]),
             "usar_vencidos_central": doc.get("usar_vencidos_central", PARAMETROS_PADRAO["usar_vencidos_central"]),
-            "pix_chave": doc.get("pix_chave", ""), "pix_nome": doc.get("pix_nome", ""), "pix_cidade": doc.get("pix_cidade", "")}
+            "pix_chave": doc.get("pix_chave", ""), "pix_nome": doc.get("pix_nome", ""), "pix_cidade": doc.get("pix_cidade", ""),
+            "modelo_prevencao": doc.get("modelo_prevencao") or PARAMETROS_PADRAO["modelo_prevencao"]}
 
 
 @router.get("")
@@ -77,6 +82,8 @@ async def alterar(dados: ParametrosEdicao, usuario: dict = Depends(pode)):
         raise HTTPException(422, f"O nome de quem recebe o Pix pode ter no máximo {NOME_MAX} letras.")
     if len(mud.get("pix_cidade", "")) > CIDADE_MAX:
         raise HTTPException(422, f"A cidade de quem recebe o Pix pode ter no máximo {CIDADE_MAX} letras.")
+    if "modelo_prevencao" in mud and usuario.get("perfil_id") != PERFIL_ADMIN:
+        raise HTTPException(403, "Só o administrador pode trocar o modelo da prevenção de perdas.")
     antes = await ler_parametros()
     if mud:
         await get_db().parametros.update_one({"_id": "geral"}, {"$set": mud}, upsert=True)

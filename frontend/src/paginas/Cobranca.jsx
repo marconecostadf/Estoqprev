@@ -8,8 +8,8 @@ import { IconesContato, MarcaContato, registrarContato, urlDoGrupo } from '../co
 import ObservacaoCobranca from '../componentes/ObservacaoCobranca'
 import { baixarRelatorioCobranca } from '../relatorioCobranca'
 
-const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix direto', cartao: 'Cartão', outro: 'Outro' }
-const SIT_LINK = { ativa: 'Ativo', paga: 'Pago', cancelada: 'Cancelado', vencida: 'Vencido' }
+export const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix direto', cartao: 'Cartão', outro: 'Outro' }
+export const SIT_LINK = { ativa: 'Ativo', paga: 'Pago', cancelada: 'Cancelado', vencida: 'Vencido' }
 
 function textoBusca(o) {
   return [o.pessoa_nome || 'Pessoa não identificada', o.pessoa_apartamento, o.pessoa_telefone, o.responsavel_nome, o.mercadinho_nome]
@@ -26,7 +26,7 @@ function porPessoa(a, b) {
 const dataCurta = (d) => (d ? new Date(d).toLocaleDateString('pt-BR') : '')
 
 // Pix copia e cola gerado = cobrado; fica aguardando a baixa manual (15/12/2026).
-function PixBloco({ px, titulo, aoDarBaixa, extra }) {
+export function PixBloco({ px, titulo, aoDarBaixa, extra }) {
   const [msg, setMsg] = useState('')
   const [baixando, setBaixando] = useState(false)
   async function baixar() {
@@ -224,6 +224,32 @@ function GrupoPessoa({ itens, marcadas, aoMarcarGrupo, aoMudar, aoGerarPix, aoBa
   )
 }
 
+// O que saiu do Pix em lote: o link do WhatsApp de cada um, os erros e o relatório em PDF.
+export function ResultadoLote({ lote, aoContatar, aoBaixar, aoFechar }) {
+  return (
+    <div className="cartao" data-testid="resultado-lote">
+      <strong>{lote.gerados === 1 ? '1 Pix gerado' : `${lote.gerados} Pix gerados`}, aguardando baixa manual.</strong>
+      {lote.pendencias.length > 0 && <span className="sutil"> Envie pelo WhatsApp:</span>}
+      <ul className="mini">
+        {lote.pendencias.filter((o, k, t) => !o.pix?.grupo_id || t.findIndex((x) => x.pix?.grupo_id === o.pix.grupo_id) === k).map((o) => (
+          <li key={o.id}>{o.pessoa_nome || 'Pessoa não identificada'} · {real(o.pix?.valor ?? o.saldo)}{o.pix?.grupo_id ? ` (${o.pix.orcamento_ids.length} cobranças)` : ''} · {o.pessoa_telefone
+            ? <a href={o.whatsapp_url} target="_blank" rel="noreferrer" onClick={() => aoContatar(o)}>Enviar no WhatsApp</a>
+            : <span className="sutil">sem telefone</span>}</li>
+        ))}
+      </ul>
+      {lote.erros.length > 0 && (
+        <div role="alert" className="aviso erro">Não deu para gerar:
+          <ul className="mini">{lote.erros.map((e) => <li key={e.orcamento_id}>{e.pessoa_nome}: {e.erro}</li>)}</ul>
+        </div>
+      )}
+      <div className="acoes">
+        {lote.pendencias.length > 0 && <button type="button" onClick={aoBaixar}>Baixar relatório em PDF</button>}
+        <button type="button" className="secundario" onClick={aoFechar}>Fechar</button>
+      </div>
+    </div>
+  )
+}
+
 export default function Cobranca() {
   const [params] = useSearchParams()
   const destaque = params.get('o')
@@ -370,28 +396,7 @@ export default function Cobranca() {
           <span className="sutil">Cada cobrança marcada recebe um Pix copia e cola do saldo em aberto e fica como cobrada, aguardando a baixa manual (o Pix não avisa quando foi pago).</span>
         </div>
       )}
-      {lote && (
-        <div className="cartao" data-testid="resultado-lote">
-          <strong>{lote.gerados === 1 ? '1 Pix gerado' : `${lote.gerados} Pix gerados`}, aguardando baixa manual.</strong>
-          {lote.pendencias.length > 0 && <span className="sutil"> Envie pelo WhatsApp:</span>}
-          <ul className="mini">
-            {lote.pendencias.filter((o, k, t) => !o.pix?.grupo_id || t.findIndex((x) => x.pix?.grupo_id === o.pix.grupo_id) === k).map((o) => (
-              <li key={o.id}>{o.pessoa_nome || 'Pessoa não identificada'} · {real(o.pix?.valor ?? o.saldo)}{o.pix?.grupo_id ? ` (${o.pix.orcamento_ids.length} cobranças)` : ''} · {o.pessoa_telefone
-                ? <a href={o.whatsapp_url} target="_blank" rel="noreferrer" onClick={() => contatarLote(o)}>Enviar no WhatsApp</a>
-                : <span className="sutil">sem telefone</span>}</li>
-            ))}
-          </ul>
-          {lote.erros.length > 0 && (
-            <div role="alert" className="aviso erro">Não deu para gerar:
-              <ul className="mini">{lote.erros.map((e) => <li key={e.orcamento_id}>{e.pessoa_nome}: {e.erro}</li>)}</ul>
-            </div>
-          )}
-          <div className="acoes">
-            {lote.pendencias.length > 0 && <button type="button" onClick={() => baixarPdf(lote)}>Baixar relatório em PDF</button>}
-            <button type="button" className="secundario" onClick={() => setLote(null)}>Fechar</button>
-          </div>
-        </div>
-      )}
+      {lote && <ResultadoLote lote={lote} aoContatar={contatarLote} aoBaixar={() => baixarPdf(lote)} aoFechar={() => setLote(null)} />}
       {dados && dados.pendencias.length === 0 && <p className="cartao">Nenhuma pendência.</p>}
       {dados && dados.pendencias.length > 0 && lista.length === 0 && <p className="cartao">Nenhuma pessoa encontrada na busca.</p>}
       <ul className="lista">

@@ -6,7 +6,8 @@ from pydantic import BaseModel
 
 from ..auditoria import registrar
 from ..db import get_db, marca_teste
-from ..permissoes import PERFIL_ADMIN, PERMISSOES
+from ..modelo import NOVO, modelo_prevencao
+from ..permissoes import PERFIL_ADMIN, PERMISSOES, PERMISSOES_MODELO_NOVO
 from ..security import exige, usuario_atual
 from ..util import saida
 
@@ -52,7 +53,8 @@ async def listar(_: dict = Depends(_perfis_ou_funcionarios)):
     for p in perfis:
         if p["id"] == PERFIL_ADMIN:
             p["permissoes"] = list(PERMISSOES)
-    return {"perfis": perfis, "catalogo": [{"chave": k, "nome": v} for k, v in PERMISSOES.items()]}
+    nomes = PERMISSOES | (PERMISSOES_MODELO_NOVO if await modelo_prevencao() == NOVO else {})
+    return {"perfis": perfis, "catalogo": [{"chave": k, "nome": v} for k, v in nomes.items()]}
 
 
 @router.put("/{perfil_id}")

@@ -17,6 +17,10 @@ from datetime import datetime, timezone
 
 ABERTOS_OU_FECHADO = ["aberto", "fechando", "fechado"]
 
+# Orçamento cancelado não conta como produto levado, a não ser quando o administrador só desistiu da cobrança
+# (27/12/2026): o produto saiu da prateleira do mesmo jeito e precisa ser reposto.
+FORA_CANCELADO = {"$or": [{"situacao": {"$ne": "cancelado"}}, {"desistida": True}]}
+
 
 def _utc(d: datetime | None) -> datetime | None:
     if d is not None and d.tzinfo is None:
@@ -33,7 +37,7 @@ async def cruzar(db, mercadinho_id: str) -> tuple[dict[str, int], dict[tuple, in
         return {}, {}
     # itens das ocorrências por produto: [data, orcamento_id, posição, quanto falta confirmar]
     por_produto: dict[str, list[list]] = {}
-    async for orc in db.orcamentos.find({"ocorrencia_id": {"$in": list(datas)}, "situacao": {"$ne": "cancelado"}},
+    async for orc in db.orcamentos.find({"ocorrencia_id": {"$in": list(datas)}, **FORA_CANCELADO},
                                         {"ocorrencia_id": 1, "itens": 1}):
         for pos, i in enumerate(orc.get("itens", [])):
             if i.get("tipo") != "pago" and (i.get("quantidade") or 0) > 0:
@@ -92,7 +96,7 @@ async def marcar_itens(db, orcamentos: list[dict]) -> None:
         for pos, i in enumerate(orc.get("itens", [])):
             if i.get("tipo") == "pago":
                 continue
-            v = ver.get((oid, pos), 0) if orc.get("situacao") != "cancelado" else 0
+            v = ver.get((oid, pos), 0) if orc.get("situacao") != "cancelado" or orc.get("desistida") else 0
             i["verificado"] = v
             i["verificacao"] = situacao_verificacao(i.get("quantidade") or 0, v)
             tot_q += i.get("quantidade") or 0

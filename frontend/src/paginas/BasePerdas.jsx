@@ -26,7 +26,7 @@ function guardar(chave, valor) {
   try { sessionStorage.setItem(`basePerdas.${chave}`, JSON.stringify(valor)) } catch { /* sem sessão */ }
 }
 
-export default function BasePerdas() {
+export default function BasePerdas({ titulo = 'Base de perdas' }) {
   // 14/12/2026: filtros guardados na sessão, para voltar da ocorrência no mesmo ponto
   const [f, setF] = useState(() => lembrado('filtro', { situacao: 'base', mercadinho_id: '', verificacao: '', de: '', ate: '', busca: '' }))
   const [ver, setVer] = useState(() => lembrado('ver', 'ocorrencias'))
@@ -48,7 +48,7 @@ export default function BasePerdas() {
   return (
     <section>
       <div className="cabecalho">
-        <h2>Base de perdas</h2>
+        <h2>{titulo}</h2>
         <button className="secundario nao-imprimir" onClick={() => window.print()}>Imprimir</button>
       </div>
       <div className="abas nao-imprimir" role="tablist">
@@ -107,7 +107,7 @@ export default function BasePerdas() {
           <tbody>
             {d.linhas.map((l, k) => (
               <tr key={k}>
-                <td><Link to={`/ocorrencias?id=${l.ocorrencia_id}`} state={{ voltar: true, rotulo: 'Voltar para a Base de perdas' }}>#{l.numero}</Link> <span className="sutil">{dataHora(l.data_hora)}</span></td>
+                <td><Link to={`/ocorrencias?id=${l.ocorrencia_id}`} state={{ voltar: true, rotulo: `Voltar para ${titulo === 'Base de perdas' ? 'a Base de perdas' : 'Resultados'}` }}>#{l.numero}</Link> <span className="sutil">{dataHora(l.data_hora)}</span></td>
                 <td>{l.mercadinho_nome}</td>
                 <td>{l.pessoa_rotulo}</td>
                 <td>{l.produto_nome} <Verificacao situacao={l.verificacao} verificado={l.verificado} quantidade={l.quantidade} /></td>

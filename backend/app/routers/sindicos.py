@@ -17,13 +17,15 @@ from pydantic import BaseModel, Field
 from .. import midias
 from ..auditoria import registrar
 from ..db import get_db
-from ..security import exige
+from ..security import exige, exige_no_modelo
 from ..util import saida
 from .mercadinhos import telefone_br
 from .pessoas import alterar_pessoa, mensagem_sindico, rotulo, whatsapp_url, whatsapp_web_url
 
 router = APIRouter(prefix="/sindicos", tags=["síndicos"])
 pode = exige("sindicos")
+# 27/12/2026: no modelo novo, quem vê as câmeras envia a foto e anota a resposta do síndico
+pode_acompanhar = exige_no_modelo(("sindicos",), ("ocorrencias",))
 
 AGUARDANDO = {"situacao": {"$in": [None, "aguardando"]}}  # envios antigos (antes desta tela) não têm situação
 
@@ -65,7 +67,7 @@ def _dias(desde: datetime, ate: datetime) -> int:
 # ---------- cadastro ----------
 
 @router.get("")
-async def listar_sindicos(_: dict = Depends(pode)):
+async def listar_sindicos(_: dict = Depends(pode_acompanhar)):
     db = get_db()
     lista = []
     async for m in db.mercadinhos.find({"ativo": {"$ne": False}}).sort("nome", 1):
@@ -94,7 +96,7 @@ async def salvar_sindico(mercadinho_id: str, dados: SindicoCadastro, usuario: di
 # ---------- acompanhamento ----------
 
 @router.get("/envios")
-async def listar_envios(situacao: str = "aguardando", mercadinho_id: str | None = None, _: dict = Depends(pode)):
+async def listar_envios(situacao: str = "aguardando", mercadinho_id: str | None = None, _: dict = Depends(pode_acompanhar)):
     db = get_db()
     filtro: dict = {}
     if mercadinho_id:
@@ -128,7 +130,7 @@ async def listar_envios(situacao: str = "aguardando", mercadinho_id: str | None 
 
 
 @router.get("/envios/{eid}/foto")
-async def foto_do_envio(eid: str, _: dict = Depends(pode)):
+async def foto_do_envio(eid: str, _: dict = Depends(pode_acompanhar)):
     e = await _envio(eid)
     p = await get_db().pessoas.find_one({"_id": e["pessoa_id"]})
     if not p or not p.get("foto_id"):
@@ -138,7 +140,7 @@ async def foto_do_envio(eid: str, _: dict = Depends(pode)):
 
 
 @router.post("/envios/{eid}/reenviar")
-async def reenviar(eid: str, dados: Reenvio, usuario: dict = Depends(pode)):
+async def reenviar(eid: str, dados: Reenvio, usuario: dict = Depends(pode_acompanhar)):
     """Manda de novo para o mesmo síndico (atual do mercadinho). Fica no mesmo registro, com a lista de reenvios."""
     db = get_db()
     e = await _envio(eid)
@@ -161,7 +163,7 @@ async def reenviar(eid: str, dados: Reenvio, usuario: dict = Depends(pode)):
 
 
 @router.post("/envios/{eid}/baixa")
-async def dar_baixa(eid: str, dados: Baixa, usuario: dict = Depends(pode)):
+async def dar_baixa(eid: str, dados: Baixa, usuario: dict = Depends(pode_acompanhar)):
     """O síndico respondeu. "identificado" grava nome/apartamento/telefone na pessoa (e o nome vai para as
     ocorrências e a cobrança); os outros envios da mesma pessoa que ainda esperam recebem baixa junto."""
     db = get_db()
@@ -201,7 +203,7 @@ async def dar_baixa(eid: str, dados: Baixa, usuario: dict = Depends(pode)):
 
 
 @router.post("/envios/{eid}/reabrir")
-async def reabrir(eid: str, usuario: dict = Depends(pode)):
+async def reabrir(eid: str, usuario: dict = Depends(pode_acompanhar)):
     """Desfaz uma baixa dada por engano. Os dados já gravados na pessoa ficam (corrija na tela da pessoa)."""
     db = get_db()
     e = await _envio(eid)
@@ -217,7 +219,7 @@ async def reabrir(eid: str, usuario: dict = Depends(pode)):
 
 
 @router.delete("/envios/{eid}")
-async def excluir(eid: str, usuario: dict = Depends(pode)):
+async def excluir(eid: str, usuario: dict = Depends(pode_acompanhar)):
     """Exclui o registro do envio (aguardando ou respondido). Os dados já gravados na pessoa ficam.
     Fica na Auditoria quem excluiu e o que havia no registro."""
     db = get_db()

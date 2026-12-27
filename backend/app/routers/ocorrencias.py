@@ -21,16 +21,18 @@ from pydantic import BaseModel
 from .. import midias, rostos
 from ..auditoria import registrar
 from ..db import get_db, marca_teste
-from ..security import exige
+from ..security import exige, exige_no_modelo
 from ..verificacao import marcar_itens
 from ..util import saida
 from .parametros import ler_parametros
 from .pesquisa import exige_dia_para_ocorrencia
-from .pessoas import (PessoaEdicao, _pessoa, _pessoa_saida, alterar_pessoa, apagar_midias_ocorrencia, assinaturas_do_mercadinho, contatos_da_pessoa, fechar_orcamento,
+from .pessoas import (PessoaEdicao, _pessoa, _pessoa_saida, alterar_pessoa, apagar_midias_ocorrencia, assinaturas_do_mercadinho, conferencia_desatualizada, contatos_da_pessoa, fechar_orcamento,
                       guardar_assinaturas, inserir_numerado, recalcula, rotulo, saldo_pendente)
 
 router = APIRouter(prefix="/ocorrencias", tags=["ocorrências"])
 pode = exige("ocorrencias")
+# 27/12/2026: no modelo novo, quem cobra também abre e altera a ocorrência e envia o relatório de conferência
+pode_abrir = exige_no_modelo(("ocorrencias",), ("cobranca", "pessoas"))
 
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 MAX_ARQUIVOS = 10
@@ -112,7 +114,7 @@ async def _sugestoes(o: dict) -> dict[str, list]:
 async def _conferencias(oid: str) -> list[dict]:
     """Envios do relatório de conferência ao cliente, do mais novo para o mais antigo."""
     return [saida(c) async for c in get_db().contatos_cobranca.find(
-        {"ocorrencia_id": oid, "origem": "conferencia"}).sort("data", -1)]
+        {"ocorrencia_id": oid, "origem": "conferencia", "desatualizada": {"$ne": True}}).sort("data", -1)]
 
 
 async def _detalhe(o: dict) -> dict:
@@ -221,12 +223,12 @@ async def criar(mercadinho_id: str = Form(...), data_hora: str = Form(...), obse
 
 
 @router.get("/{oid}")
-async def detalhe(oid: str, _: dict = Depends(pode)):
+async def detalhe(oid: str, _: dict = Depends(pode_abrir)):
     return await _detalhe(await _ocorrencia(oid))
 
 
 @router.get("/{oid}/midias/{mid}")
-async def ver_midia(oid: str, mid: str, _: dict = Depends(pode)):
+async def ver_midia(oid: str, mid: str, _: dict = Depends(pode_abrir)):
     o = await _ocorrencia(oid)
     ids = {m["id"] for m in o.get("midias", [])} | {r.get("recorte_id") for r in o.get("rostos", [])}
     if mid not in ids:
@@ -236,7 +238,7 @@ async def ver_midia(oid: str, mid: str, _: dict = Depends(pode)):
 
 
 @router.get("/{oid}/rostos/{rid}")
-async def ver_rosto(oid: str, rid: str, _: dict = Depends(pode)):
+async def ver_rosto(oid: str, rid: str, _: dict = Depends(pode_abrir)):
     o = await _ocorrencia(oid)
     r = next((r for r in o.get("rostos", []) if r["id"] == rid), None)
     if not r or not r.get("recorte_id"):
@@ -246,7 +248,7 @@ async def ver_rosto(oid: str, rid: str, _: dict = Depends(pode)):
 
 
 @router.put("/{oid}/data-hora")
-async def trocar_data_hora(oid: str, dados: NovaDataHora, usuario: dict = Depends(pode)):
+async def trocar_data_hora(oid: str, dados: NovaDataHora, usuario: dict = Depends(pode_abrir)):
     """Corrige a data e a hora do fato (cadastro errado). Vale também para ocorrência concluída.
     Cada troca fica guardada na ocorrência (quem, quando, de e para) e na auditoria."""
     o = await _ocorrencia(oid)
@@ -260,13 +262,14 @@ async def trocar_data_hora(oid: str, dados: NovaDataHora, usuario: dict = Depend
              "em": datetime.now(timezone.utc)}
     await get_db().ocorrencias.update_one({"_id": oid}, {"$set": {"data_hora": nova},
                                                         "$push": {"trocas_data_hora": troca}})
+    await conferencia_desatualizada(oid)
     await registrar("ocorrencia_data_trocada", usuario, "ocorrencia", oid,
                     {"numero": o.get("numero"), "de": antiga.isoformat(), "para": nova.isoformat()})
     return await _detalhe(await _ocorrencia(oid))
 
 
 @router.put("/{oid}/pessoa-dados")
-async def dados_da_pessoa(oid: str, dados: PessoaEdicao, usuario: dict = Depends(pode)):
+async def dados_da_pessoa(oid: str, dados: PessoaEdicao, usuario: dict = Depends(pode_abrir)):
     """Nome, telefone, apartamento, observação e o responsável (quando a pessoa da foto é, por exemplo, menor de idade
     e quem responde pela dívida é um maior). Vale com a ocorrência aberta ou concluída."""
     o = await _ocorrencia(oid)
@@ -278,7 +281,7 @@ async def dados_da_pessoa(oid: str, dados: PessoaEdicao, usuario: dict = Depends
 
 
 @router.post("/{oid}/conferencias", status_code=201)
-async def conferencia_enviada(oid: str, usuario: dict = Depends(pode)):
+async def conferencia_enviada(oid: str, usuario: dict = Depends(pode_abrir)):
     """Relatório de conferência enviado ao cliente pelo WhatsApp (23/12/2026): marca "Entrado em contato" na pessoa,
     junto dos contatos da Cobrança. O envio repetido em até 2 minutos (o WhatsApp não abriu) não conta duas vezes."""
     db = get_db()
@@ -287,7 +290,7 @@ async def conferencia_enviada(oid: str, usuario: dict = Depends(pode)):
         raise HTTPException(422, "Escolha quem é a pessoa antes de enviar o relatório.")
     agora = datetime.now(timezone.utc)
     repetido = await db.contatos_cobranca.find_one(
-        {"ocorrencia_id": oid, "origem": "conferencia", "funcionario_id": usuario["_id"], "data": {"$gte": agora - timedelta(minutes=2)}})
+        {"ocorrencia_id": oid, "origem": "conferencia", "desatualizada": {"$ne": True}, "funcionario_id": usuario["_id"], "data": {"$gte": agora - timedelta(minutes=2)}})
     if not repetido:
         cid = str(uuid.uuid4())
         await db.contatos_cobranca.insert_one(marca_teste({
@@ -300,7 +303,7 @@ async def conferencia_enviada(oid: str, usuario: dict = Depends(pode)):
 
 
 @router.delete("/{oid}/conferencias/{cid}")
-async def desfazer_conferencia(oid: str, cid: str, usuario: dict = Depends(pode)):
+async def desfazer_conferencia(oid: str, cid: str, usuario: dict = Depends(pode_abrir)):
     """Não chegou a enviar: tira a marca (fica na Auditoria)."""
     c = await get_db().contatos_cobranca.find_one_and_delete({"_id": cid, "ocorrencia_id": oid, "origem": "conferencia"})
     if not c:

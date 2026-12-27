@@ -2,14 +2,18 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import { avisarOrdemMenu } from '../ordemMenu'
-import { TELAS, montarGrupos } from '../telas'
-
-const NOME_TELA = Object.fromEntries(TELAS.map((t) => [t.caminho, t.nome]))
+import { useAuth } from '../auth'
+import { comLinksEscondidos, montarGrupos, telasDoModelo } from '../telas'
 
 // Converte para o formato editável: [{ nome, caminhos }], com todas as telas do app.
-const paraEdicao = (salvos) => montarGrupos(salvos, TELAS, { manterVazios: true }).map((g) => ({ nome: g.nome, caminhos: g.telas.map((t) => t.caminho) }))
+const editavel = (salvos, telas, novo) => montarGrupos(salvos, telas, { manterVazios: true, novo }).map((g) => ({ nome: g.nome, caminhos: g.telas.map((t) => t.caminho) }))
 
 export default function OrdemMenu() {
+  const { novo } = useAuth()
+  const telas = telasDoModelo(novo)
+  const NOME_TELA = Object.fromEntries(telas.map((t) => [t.caminho, t.nome]))
+  const paraEdicao = (g) => editavel(g, telas, novo)
+  const [salvos, setSalvos] = useState([])
   const [grupos, setGrupos] = useState(null)
   const [mudou, setMudou] = useState(false)
   const [erro, setErro] = useState('')
@@ -18,8 +22,8 @@ export default function OrdemMenu() {
   const [alvo, setAlvo] = useState(null)
 
   useEffect(() => {
-    api('/menu/ordem').then((d) => setGrupos(paraEdicao(d.grupos))).catch((e) => { setErro(e.message); setGrupos(paraEdicao([])) })
-  }, [])
+    api('/menu/ordem').then((d) => { setSalvos(d.grupos); setGrupos(paraEdicao(d.grupos)) }).catch((e) => { setErro(e.message); setGrupos(paraEdicao([])) })
+  }, [novo]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function alterar(novos) { setGrupos(novos); setMudou(true); setOk('') }
   const copia = () => grupos.map((g) => ({ ...g, caminhos: [...g.caminhos] }))
@@ -83,7 +87,8 @@ export default function OrdemMenu() {
   async function salvar() {
     setErro(''); setOk('')
     try {
-      const r = await api('/menu/ordem', { metodo: 'PUT', corpo: { grupos } })
+      const r = await api('/menu/ordem', { metodo: 'PUT', corpo: { grupos: comLinksEscondidos(grupos, salvos, telas) } })
+      setSalvos(r.grupos)
       setGrupos(paraEdicao(r.grupos))
       setMudou(false)
       avisarOrdemMenu(r.grupos)
@@ -95,6 +100,7 @@ export default function OrdemMenu() {
     setErro(''); setOk('')
     try {
       await api('/menu/ordem', { metodo: 'DELETE' })
+      setSalvos([])
       setGrupos(paraEdicao([]))
       setMudou(false)
       avisarOrdemMenu([])
