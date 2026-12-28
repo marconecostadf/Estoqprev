@@ -74,6 +74,17 @@ export default function Separacao() {
     try { await api(`/separacao/${id}/desfazer-separacao`, { metodo: 'POST' }); await carregar() } catch (e) { setErro(e.message) }
   }
 
+  // 27/12/2026: a transferência pedida no central fica na fila até ser enviada ou cancelada aqui
+  async function cancelarTransferencia(s) {
+    setErro(''); setOk('')
+    try {
+      await api(`/separacao/${s.id}/cancelar-transferencia`, { metodo: 'POST' })
+      setOk(`Transferência cancelada: ${s.quantidade} un de ${s.produto_nome} continuam no estoque central.`)
+      setMarcados((m) => { const n = new Set(m); n.delete(s.id); return n })
+      await carregar()
+    } catch (e) { setErro(e.message) }
+  }
+
   const c = dados?.contagem || {}
   return (
     <section className="tela-separacao">
@@ -144,6 +155,14 @@ export default function Separacao() {
                 )}
                 {s.lote_numero && <span className="sutil" data-testid="lote-sep">Lote {s.lote_numero}</span>}
                 {s.origem === 'compra' && <span className="etiqueta cinza">Compra no mercado</span>}
+                {s.origem === 'transferencia' && (
+                  <div className="aviso" data-testid="transferencia-sep">
+                    Transferência pedida por {s.criado_por_nome} em {dataHora(s.criado_em)}
+                    {s.situacao === 'reservada' && (
+                      <> · <button className="link nao-imprimir" onClick={() => cancelarTransferencia(s)}>Cancelar transferência</button></>
+                    )}
+                  </div>
+                )}
                 {s.origem === 'pausa' && (
                   <div className="aviso" data-testid="pausa-sep">
                     Pausa no central: envio obrigatório · Levar {s.quantidade} un

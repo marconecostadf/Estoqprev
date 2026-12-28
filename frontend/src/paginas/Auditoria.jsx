@@ -19,6 +19,8 @@ export const ACOES = {
   separacao_enviada: 'Item enviado ao mercadinho',
   separacao_recebida: 'Item recebido no mercadinho',
   transferencia: 'Transferência de produto',
+  transferencia_pedida: 'Transferência pedida (Separação e envio)',
+  transferencia_cancelada: 'Transferência cancelada antes do envio',
   conferencia_aberta: 'Conferência aberta',
   conferencia_contagem_terminada: 'Contagem terminada',
   conferencia_finalizada: 'Conferência finalizada',

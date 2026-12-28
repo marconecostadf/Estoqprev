@@ -312,7 +312,7 @@ test('lotes numerados; lote vencido tem Retirar e Transferir', async () => {
   const chamadas = backend({
     'GET /central/mercadinhos': () => [200, [{ id: 'M1', nome: 'Mercadinho P' }]],
     'POST /central/lotes/l1/retirar': () => [200, { lote: {} }],
-    'POST /central/lotes/l1/transferir': () => [201, {}],
+    'POST /central/lotes/l1/transferir': (c) => [201, { pendente: true, quantidade: c.quantidade, produto_nome: 'TESTE Coca', destino_nome: 'Mercadinho P' }],
   })
   renderizar('/estoque-central', { logadoComo: U })
   await userEvent.click(await screen.findByRole('button', { name: /TESTE Coca/ }))
@@ -332,7 +332,7 @@ test('lotes numerados; lote vencido tem Retirar e Transferir', async () => {
   expect(chamadas.some((c) => c.caminho === '/central/lotes/l1/transferir')).toBe(false)
   await userEvent.selectOptions(within(form).getByLabelText('Mercadinho'), 'M1')
   await userEvent.click(within(form).getByRole('button', { name: 'Confirmar transferência' }))
-  expect(await screen.findByText('TESTE Coca: 1 un do Lote 3 transferidas para Mercadinho P.')).toBeInTheDocument()
+  expect(await screen.findByText('Na Separação e envio: 1 un de TESTE Coca para Mercadinho P. Só conta como transferido quando for enviado.')).toBeInTheDocument()
   expect(chamadas.find((c) => c.caminho === '/central/lotes/l1/transferir').corpo).toEqual({ mercadinho_id: 'M1', quantidade: 1 })
 })
 

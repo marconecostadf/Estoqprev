@@ -31,3 +31,10 @@ export function mascaraTelefone(texto) {
   const corte = n.length === 9 ? 5 : 4
   return `(${ddd}) ${n.slice(0, corte)}-${n.slice(corte)}`
 }
+
+// Mensagem depois do Transferir. Do estoque central, vai para a Separação e envio (27/12/2026).
+export function avisoTransferencia(t) {
+  if (!t.pendente) return `Transferido: ${t.quantidade} un de ${t.produto_nome}, de ${t.origem_nome} para ${t.destino_nome}.`
+  const mudou = (t.separacao_ajustada || []).map((m) => `${m.mercadinho_nome}: separação da lista ${m.de} → ${m.para}${m.para_compra ? `, +${m.para_compra} a comprar` : ''}`)
+  return `Na Separação e envio: ${t.quantidade} un de ${t.produto_nome} para ${t.destino_nome}. Só conta como transferido quando for enviado.${mudou.length ? ` ${mudou.join('; ')}.` : ''}`
+}

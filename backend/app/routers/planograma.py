@@ -40,6 +40,7 @@ from ..auditoria import registrar
 from ..config import settings
 from ..db import get_db, marca_teste
 from ..security import exige
+from ..transferencias import RESERVADA_DA_LISTA
 from .central import situacao_validade
 from .compras import _avisar as avisar_item
 from ..leitura_touchpay import _achar_cabecalho, _faltando, _ler, _linhas_de
@@ -708,7 +709,7 @@ async def limpar_base(dados: ConfirmaLimpeza, usuario: dict = Depends(pode)):
                                           {"$set": {"ativa": False, "zerado_em": agora, "zerado_por": "Limpar base"}})
     await db.geracoes_lista.update_many({"ativa": True}, {"$set": {"ativa": False, "substituida_em": agora,
                                                                    "zerada_por": "Limpar base"}})
-    reservas = await db.separacoes.update_many({"situacao": "reservada"}, {"$set": {
+    reservas = await db.separacoes.update_many(RESERVADA_DA_LISTA, {"$set": {
         "situacao": "cancelada", "cancelada_em": agora, "cancelada_por": "Limpar base"}})
     for i in itens:  # quem estiver com o Comprar no mercado aberto vê a lista zerar na hora
         await avisar_item({**i, "ativa": False})

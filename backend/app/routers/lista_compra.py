@@ -32,6 +32,7 @@ from ..niveis_central import necessidade_central
 from ..pausas import liquido, separacoes_das_pausas
 from ..validades_mercadinho import registros_validade
 from ..security import exige
+from ..transferencias import RESERVADA_DA_LISTA, SEM_SEPARACAO
 from ..util import saida
 from .central import ordem_fefo, prazos_transferencia, situacao_validade
 from .parametros import ler_parametros
@@ -55,7 +56,7 @@ async def enviado_apos_excel(mercadinho_id: str, produto_codigo: str, desde: dat
         # recebido: vale o que o mercadinho conferiu; ainda em trânsito: o que foi enviado
         total += liquido(s)  # troca da pausa (08/12/2026): o que volta não fica no mercadinho
     async for t in db.transferencias.find({"destino_mercadinho_id": mercadinho_id, "produto_codigo": produto_codigo,
-                                           "data": filtro_data}):
+                                           "data": filtro_data, **SEM_SEPARACAO}):
         total += t["quantidade"]
     return total
 
@@ -77,7 +78,7 @@ async def enviados_por_produto(mercadinhos: dict[str, dict]) -> dict[tuple, int]
         if depois(s["mercadinho_id"], s.get("enviado_em")):
             k = (s["mercadinho_id"], s["produto_codigo"])
             total[k] = total.get(k, 0) + liquido(s)
-    async for t in db.transferencias.find({"destino_mercadinho_id": {"$in": list(mercadinhos)}},
+    async for t in db.transferencias.find({"destino_mercadinho_id": {"$in": list(mercadinhos)}, **SEM_SEPARACAO},
                                           {"destino_mercadinho_id": 1, "produto_codigo": 1, "data": 1, "quantidade": 1}):
         if depois(t["destino_mercadinho_id"], t.get("data")):
             k = (t["destino_mercadinho_id"], t["produto_codigo"])
@@ -167,9 +168,9 @@ async def _gerar(db, geracao_id: str, usuario: dict, modo: str = "planograma") -
     agora = datetime.now(timezone.utc)
     params = await ler_parametros()
 
-    # 1. Substitui a lista anterior: cancela separações só reservadas e marca a geração antiga.
+    # 1. Substitui a lista anterior: cancela separações só reservadas (menos as transferências) e marca a geração antiga.
     canceladas = await db.separacoes.update_many(
-        {"situacao": "reservada"}, {"$set": {"situacao": "cancelada", "cancelada_em": agora,
+        RESERVADA_DA_LISTA, {"$set": {"situacao": "cancelada", "cancelada_em": agora,
                                              "cancelada_por_geracao": geracao_id}})
     # lista anterior (para o resumo: o que entrou, mudou ou saiu)
     anterior = await db.geracoes_lista.find_one({"ativa": True}, sort=[("data", -1)])

@@ -151,3 +151,17 @@ test('produto vencido do central aparece com aviso de VENCIDO na separação', a
   const grupos = screen.getAllByTestId('grupo-separacao')
   expect(grupos[1]).toHaveTextContent('Validade: 10/12/2026 (venceu há 3 dias) Vencido')
 })
+
+test('transferência do central aparece na separação e pode ser cancelada', async () => {
+  const t = { ...A.itens[0], id: 's9', origem: 'transferencia', criado_por_nome: 'Caio Teste', criado_em: '2026-12-27T20:00:00Z' }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /separacao': () => [200, { mercadinhos: [{ ...A, itens: [t] }], contagem: CONT }],
+    'POST /separacao/s9/cancelar-transferencia': () => [200, { ...t, situacao: 'cancelada' }],
+  })
+  renderizar('/separacao', { logadoComo: U })
+  expect(await screen.findByTestId('transferencia-sep')).toHaveTextContent('Transferência pedida por Caio Teste')
+  await userEvent.click(screen.getByRole('button', { name: 'Cancelar transferência' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Transferência cancelada: 2 un de TESTE Coca')
+  expect(chamadas.some((c) => c.caminho === '/separacao/s9/cancelar-transferencia')).toBe(true)
+})

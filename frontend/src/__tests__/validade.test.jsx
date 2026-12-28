@@ -67,7 +67,7 @@ test('lote vencido do central pode ser transferido para um mercadinho', async ()
   const chamadas = simularApi({
     'GET /auth/eu': () => [200, U],
     'GET /validade': () => [200, { ...DADOS, itens: [lote] }],
-    'POST /validade/transferir': (c) => [201, { quantidade: c.quantidade, produto_nome: 'TESTE Água', origem_nome: 'Estoque central', destino_nome: 'Meridian' }],
+    'POST /validade/transferir': (c) => [201, { quantidade: c.quantidade, produto_nome: 'TESTE Água', origem_nome: 'Estoque central', destino_nome: 'Meridian', pendente: true }],
   })
   renderizar('/validade', { logadoComo: U })
   const item = await screen.findByTestId('item-validade')
@@ -79,7 +79,7 @@ test('lote vencido do central pode ser transferido para um mercadinho', async ()
   expect(para).toHaveValue('A')
   await userEvent.selectOptions(para, 'P')
   await userEvent.click(within(item).getByRole('button', { name: 'Confirmar transferência' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('Transferido: 20 un de TESTE Água, de Estoque central para Meridian.')
+  expect(await screen.findByRole('status')).toHaveTextContent('Na Separação e envio: 20 un de TESTE Água para Meridian. Só conta como transferido quando for enviado.')
   expect(chamadas.find((c) => c.metodo === 'POST').corpo).toEqual({
     origem: { tipo: 'central', lote_id: 'lote-1' }, destino: { tipo: 'mercadinho', mercadinho_id: 'P' }, quantidade: 20 })
 })
@@ -89,6 +89,7 @@ test('do central para um mercadinho e histórico de transferências', async () =
     'GET /auth/eu': () => [200, U],
     'GET /validade': () => [200, DADOS],
     'POST /validade/transferir': () => [201, { quantidade: 5, produto_nome: 'TESTE Água', origem_nome: 'Estoque central', destino_nome: 'Meridian' }],
+    'GET /validade/transferencias/pendentes': () => [200, []],
     'GET /validade/transferencias': () => [200, [{ id: 't1', produto_nome: 'TESTE Água', quantidade: 5, origem_nome: 'Estoque central',
       destino_nome: 'Meridian', validade: '2026-12-05', valor: 7.5, motivo: 'Validade próxima', data: '2026-11-30T01:00:00Z', funcionario_nome: 'Admin Teste' }]],
   })
@@ -144,4 +145,27 @@ test('aba Em pausa no central mostra a troca e cancela', async () => {
   await userEvent.click(within(item).getByRole('button', { name: /Cancelar pausa/ }))
   expect(await screen.findByRole('status')).toHaveTextContent('Pausa cancelada: 10 un de TESTE Coca')
   expect(chamadas.some((c) => c.metodo === 'POST' && c.caminho === '/validade/pausas/pz1/cancelar')).toBe(true)
+})
+
+test('transferência do central fica aguardando envio e pode ser cancelada', async () => {
+  const pend = { id: 's9', situacao: 'reservada', origem: 'transferencia', produto_nome: 'TESTE Água', quantidade: 5, mercadinho_nome: 'Lago',
+    validade: '2026-12-05', motivo: 'Validade próxima', criado_em: '2026-12-27T20:00:00Z', criado_por_nome: 'Admin Teste' }
+  const chamadas = simularApi({
+    'GET /auth/eu': () => [200, U],
+    'GET /validade': () => [200, { ...DADOS, itens: [{ ...ITENS[2], em_transferencia: 5 }] }],
+    'GET /validade/transferencias/pendentes': () => [200, [pend]],
+    'GET /validade/transferencias': () => [200, []],
+    'POST /separacao/s9/cancelar-transferencia': () => [200, { ...pend, situacao: 'cancelada' }],
+  })
+  renderizar('/validade', { logadoComo: U })
+  const item = await screen.findByTestId('item-validade')
+  expect(item).toHaveTextContent('5 un em transferência, aguardando a Separação e envio')
+  await userEvent.click(within(item).getByRole('button', { name: 'Transferir' }))
+  expect(within(item).getByLabelText('Quantidade')).toHaveValue(15)
+  await userEvent.click(screen.getByRole('tab', { name: 'Histórico de transferências' }))
+  const p = await screen.findByTestId('transferencia-pendente')
+  expect(p).toHaveTextContent('Estoque central → Lago A separar')
+  await userEvent.click(within(p).getByRole('button', { name: 'Cancelar transferência' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Transferência cancelada: 5 un de TESTE Água')
+  expect(chamadas.some((c) => c.caminho === '/separacao/s9/cancelar-transferencia')).toBe(true)
 })

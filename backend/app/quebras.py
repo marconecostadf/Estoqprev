@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from .config import settings
 from .pausas import liquido
+from .transferencias import ORIGEM, SEM_SEPARACAO
 from .verificacao import FORA_CANCELADO
 
 LIMITE_ACABANDO = 0.8
@@ -108,7 +109,7 @@ async def _envios(db, mercadinhos: list, codigos: list) -> dict[tuple, list]:
         if quando:
             saida.setdefault((s["mercadinho_id"], s["produto_codigo"]), []).append((quando, liquido(s)))
     async for t in db.transferencias.find(
-            {"destino_mercadinho_id": {"$in": mercadinhos}, "produto_codigo": {"$in": codigos}},
+            {"destino_mercadinho_id": {"$in": mercadinhos}, "produto_codigo": {"$in": codigos}, **SEM_SEPARACAO},
             {"destino_mercadinho_id": 1, "produto_codigo": 1, "data": 1, "quantidade": 1}):
         if t.get("data"):
             saida.setdefault((t["destino_mercadinho_id"], t["produto_codigo"]), []).append((_utc(t["data"]), t["quantidade"]))
@@ -173,7 +174,8 @@ async def produtos_acabando(db) -> list[dict]:
         if len(fins) > 1:
             janela["$gt"] = fins[1]["finalizada_em"]
         comprado: dict[str, dict] = {}
-        async for s in db.separacoes.find({"mercadinho_id": m["_id"], "situacao": {"$ne": "cancelada"}, "enviado_em": janela},
+        async for s in db.separacoes.find({"mercadinho_id": m["_id"], "situacao": {"$ne": "cancelada"}, "enviado_em": janela,
+                                           "origem": {"$ne": ORIGEM}},
                                           {"produto_codigo": 1, "produto_nome": 1, "quantidade": 1}):
             c = comprado.setdefault(s["produto_codigo"], {"nome": s.get("produto_nome"), "quantidade": 0})
             c["quantidade"] += s["quantidade"]
