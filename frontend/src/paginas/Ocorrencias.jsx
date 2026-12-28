@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react
 import { api } from '../api'
 import AgendaPesquisa from '../componentes/AgendaPesquisa'
 import Aviso from '../componentes/Aviso'
+import Carregando from '../componentes/Carregando'
 import Verificacao from '../componentes/Verificacao'
 import JanelaAncorada from '../componentes/JanelaAncorada'
 import Midia, { MidiaProtegida } from '../componentes/Midia'
@@ -820,7 +821,7 @@ export default function Ocorrencias() {
   }
 
   if (id || nova) {
-    if ((cameras && !dados) || (nova && !id && meuDia === undefined)) return <section><Aviso erro={erro} /></section>
+    if ((cameras && !dados) || (nova && !id && meuDia === undefined)) return <section>{erro ? <Aviso erro={erro} /> : <Carregando />}</section>
     return (
       <section>
         <Assistente id={id} meuDia={meuDia}
@@ -841,7 +842,7 @@ export default function Ocorrencias() {
       </div>
     </>
   )
-  if (aba === 'identificar') return <section>{abas}<Aviso erro={erro} /><Identificar d={ident} recarregar={carregarIdent} /></section>
+  if (aba === 'identificar') return <section>{abas}<Aviso erro={erro} />{!ident && !erro && <Carregando />}<Identificar d={ident} recarregar={carregarIdent} /></section>
   return (
     <section>
       {abas || <div className="cabecalho"><h2>Pesquisa nas câmeras e ocorrências</h2></div>}
@@ -863,6 +864,7 @@ export default function Ocorrencias() {
           ))}
         </div>
       </div>
+      {!dados && !erro && <Carregando />}
       {dados && dados.ocorrencias.length > 0 && dados.ocorrencias.every((o) => sit && o.situacao !== sit) && <p className="sutil">Nenhuma ocorrência nesta situação.</p>}
       {dados && dados.ocorrencias.length === 0 && <p className="cartao">Nenhuma ocorrência ainda. Pegue um dia na agenda e toque em "{novo ? 'Registrar ocorrência' : 'Nova ocorrência'}" para registrar a primeira.</p>}
       <ul className="lista">

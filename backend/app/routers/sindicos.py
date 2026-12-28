@@ -130,12 +130,12 @@ async def listar_envios(situacao: str = "aguardando", mercadinho_id: str | None 
 
 
 @router.get("/envios/{eid}/foto")
-async def foto_do_envio(eid: str, _: dict = Depends(pode_acompanhar)):
+async def foto_do_envio(eid: str, mini: bool = False, _: dict = Depends(pode_acompanhar)):
     e = await _envio(eid)
     p = await get_db().pessoas.find_one({"_id": e["pessoa_id"]})
     if not p or not p.get("foto_id"):
         raise HTTPException(404, "Sem foto.")
-    dados, ctype = await midias.ler(p["foto_id"])
+    dados, ctype = await (midias.ler_miniatura if mini else midias.ler)(p["foto_id"])
     return Response(dados, media_type=ctype, headers={"Cache-Control": "private, no-store"})
 
 

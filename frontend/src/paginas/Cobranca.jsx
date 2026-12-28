@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
-import Midia from '../componentes/Midia'
+import { Miniatura } from '../componentes/Midia'
 import { dataHora, numeroBR, real } from '../formatos'
 import { IconesContato, MarcaContato, registrarContato, urlDoGrupo } from '../componentes/ContatoCobranca'
 import ObservacaoCobranca from '../componentes/ObservacaoCobranca'
@@ -103,7 +103,7 @@ function Pendencia({ o, aoMudar, destaque, marcada, aoMarcar, noGrupo, aoGerarPi
         Marcar para cobrança
       </label>
       <div className="pendencia-topo">
-        {o.tem_foto ? <Midia pessoaId={o.pessoa_id} className="mini-foto" /> : <div className="midia-vazia mini-foto">Sem foto</div>}
+        {o.tem_foto ? <Miniatura caminho={`/pessoas/${o.pessoa_id}/midia/foto`} /> : <div className="midia-vazia mini-foto">Sem foto</div>}
         <div className="pendencia-info">
           <span className="nome-contato"><strong>{o.pessoa_nome || 'Pessoa não identificada'}</strong>{!noGrupo && <IconesContato o={o} aoContatar={contatar} />}</span>
           <span className="sutil">{o.mercadinho_nome}{o.pessoa_apartamento ? ` · apto ${o.pessoa_apartamento}` : ''}{o.pessoa_telefone ? ` · ${o.pessoa_telefone}` : ' · sem telefone'}</span>

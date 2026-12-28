@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { api, token } from './api'
+import { esquecerMiniaturas } from './componentes/Midia'
 
 const Ctx = createContext(null)
 
@@ -7,7 +8,7 @@ export function AuthProvider({ children }) {
   const [usuario, setUsuario] = useState(null)
   const [carregando, setCarregando] = useState(!!token.ler())
 
-  const sair = useCallback(() => { token.apagar(); setUsuario(null) }, [])
+  const sair = useCallback(() => { token.apagar(); esquecerMiniaturas(); setUsuario(null) }, [])
 
   useEffect(() => {
     if (!token.ler()) return

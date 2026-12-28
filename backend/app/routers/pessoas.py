@@ -108,10 +108,16 @@ def rotulo(p: dict) -> str:
     return p.get("nome") or (f"Pessoa #{p['numero']}" if p.get("numero") else "Pessoa não identificada")
 
 
+def versao_foto(p: dict | None) -> str | None:
+    """Muda quando a foto é trocada: a tela sabe se a miniatura que já baixou ainda vale."""
+    return ((p or {}).get("foto_id") or "")[-10:] or None
+
+
 def _pessoa_saida(p: dict) -> dict:
     d = saida(dict(p))
     d["rotulo"] = rotulo(p)
     d["tem_foto"] = bool(p.get("foto_id"))
+    d["foto_v"] = versao_foto(p)
     d["tem_video"] = bool(p.get("video_id"))
     d["outras_fotos"] = [{"id": f["id"], "de": f.get("de"), "em": f.get("em")} for f in p.get("outras_fotos") or []]
     for k in ("foto_id", "video_id", "assinatura_verificada", "outros_videos"):
@@ -486,13 +492,14 @@ async def trocar_midia(pid: str, tipo: str, arquivo: UploadFile = File(...), usu
 
 
 @router.get("/pessoas/{pid}/midia/{tipo}")
-async def ver_midia(pid: str, tipo: str, _: dict = Depends(pode_ver_foto)):
+async def ver_midia(pid: str, tipo: str, mini: bool = False, _: dict = Depends(pode_ver_foto)):
+    """`mini`: foto pequena, para as listas (28/12/2026)."""
     if tipo not in ("foto", "video"):
         raise HTTPException(404, "Use foto ou video.")
     p = await _pessoa(pid)
     if not p.get(f"{tipo}_id"):
         raise HTTPException(404, "Sem foto." if tipo == "foto" else "Sem vídeo.")
-    dados, ctype = await midias.ler(p[f"{tipo}_id"])
+    dados, ctype = await (midias.ler_miniatura if mini and tipo == "foto" else midias.ler)(p[f"{tipo}_id"])
     return Response(dados, media_type=ctype, headers={"Cache-Control": "private, no-store"})
 
 

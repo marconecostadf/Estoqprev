@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
-import { MidiaProtegida } from '../componentes/Midia'
+import { Miniatura } from '../componentes/Midia'
 import { enviarAoSindico } from '../componentes/enviarSindico'
 import ResultadoWhatsApp from '../componentes/ResultadoWhatsApp'
 import Telefone, { IconesTelefone } from '../componentes/Telefone'
@@ -87,7 +87,7 @@ function CartaoEnvio({ e, recarregar, setOk, setErro }) {
   return (
     <li className="cartao pendencia" data-testid="envio">
       <div className="pendencia-topo">
-        {e.tem_foto ? <MidiaProtegida caminho={`/sindicos/envios/${e.id}/foto`} className="mini-foto" alt={`Foto de ${e.pessoa_rotulo}`} /> : <div className="midia-vazia mini-foto">Sem foto</div>}
+        {e.tem_foto ? <Miniatura caminho={`/sindicos/envios/${e.id}/foto`} alt={`Foto de ${e.pessoa_rotulo}`} /> : <div className="midia-vazia mini-foto">Sem foto</div>}
         <div className="pendencia-info">
           <strong>{e.pessoa_existe ? <Link to={`/pessoas?id=${e.pessoa_id}`}>{e.pessoa_rotulo}</Link> : e.pessoa_rotulo}</strong>
           <span className="sutil">{e.mercadinho_nome}{e.ocorrencia_numero ? ` · Ocorrência #${e.ocorrencia_numero}` : ''}</span>

@@ -3,9 +3,10 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react
 import { api } from '../api'
 import { useAuth } from '../auth'
 import Aviso from '../componentes/Aviso'
+import Carregando from '../componentes/Carregando'
 import CampoBusca from '../componentes/CampoBusca'
 import { meioDoContato, registrarContato } from '../componentes/ContatoCobranca'
-import Midia from '../componentes/Midia'
+import { Miniatura } from '../componentes/Midia'
 import { dataHora, real } from '../formatos'
 import { baixarRelatorioCobranca } from '../relatorioCobranca'
 import { ResultadoLote } from './Cobranca'
@@ -20,7 +21,7 @@ function Linha({ p, cobrando, marcada, aoMarcar }) {
   return (
     <li className={`cartao linha-pessoa ${lote ? 'com-marca' : ''}`} data-testid="pessoa">
       {lote && <input type="checkbox" checked={marcada} onChange={aoMarcar} aria-label={`Marcar ${p.rotulo}`} />}
-      {p.tem_foto ? <Midia pessoaId={p.id} className="mini-foto" /> : <div className="midia-vazia mini-foto">Sem foto</div>}
+      {p.tem_foto ? <Miniatura caminho={`/pessoas/${p.id}/midia/foto`} v={p.foto_v} /> : <div className="midia-vazia mini-foto">Sem foto</div>}
       <div className="pendencia-info">
         <strong>{p.rotulo}</strong>
         <span className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''} · {p.ocorrencias} {p.ocorrencias === 1 ? 'ocorrência' : 'ocorrências'}</span>
@@ -97,6 +98,7 @@ function Lista() {
           </select></div>
       </div>
       <Aviso erro={erro} />
+      {!d && !erro && <Carregando />}
       {d?.sem_identificar > 0 && aba === 'cobrar' && (
         <p className="sutil">{d.sem_identificar === 1 ? '1 pessoa ainda sem nome só entra na cobrança depois de identificada' : `${d.sem_identificar} pessoas ainda sem nome só entram na cobrança depois de identificadas`}{pode(['ocorrencias', 'sindicos']) ? <> em <Link to="/ocorrencias?aba=identificar">Câmeras, Identificar</Link></> : ''}.</p>
       )}
