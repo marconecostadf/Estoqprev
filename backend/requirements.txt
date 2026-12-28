@@ -4,6 +4,7 @@ motor>=3.5
 pymongo>=4.8
 pyjwt>=2.9
 bcrypt>=4.2
+cryptography>=43   # notificações push (webpush.py)
 python-dotenv>=1.0
 opencv-python-headless>=4.10,<5   # reconhecimento de rostos (modelos em backend/modelos)
 numpy>=1.26

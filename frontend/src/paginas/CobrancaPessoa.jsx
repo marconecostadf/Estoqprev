@@ -5,7 +5,7 @@ import { useAuth } from '../auth'
 import Aviso from '../componentes/Aviso'
 import { MarcaContato, registrarContato, urlDoGrupo } from '../componentes/ContatoCobranca'
 import EnviarConferencia from '../componentes/EnviarConferencia'
-import Midia from '../componentes/Midia'
+import { Miniatura } from '../componentes/Midia'
 import ObservacaoCobranca from '../componentes/ObservacaoCobranca'
 import { dataHora, mascaraTelefone, numeroBR, real } from '../formatos'
 import { baixarRelatorioCobranca } from '../relatorioCobranca'
@@ -167,7 +167,7 @@ export default function CobrancaPessoa({ id, voltar }) {
       <Aviso erro={erro} ok={ok} />
       <div className="cartao pendencia">
         <div className="pendencia-topo">
-          {p.tem_foto ? <Midia pessoaId={id} className="mini-foto" /> : <div className="midia-vazia mini-foto">Sem foto</div>}
+          {p.tem_foto ? <Miniatura caminho={`/pessoas/${id}/midia/foto`} v={p.foto_v} /> : <div className="midia-vazia mini-foto">Sem foto</div>}
           <div className="pendencia-info">
             <Link to={`/pessoas?id=${id}`} state={{ daLista: true }}><strong>{p.rotulo}</strong></Link>
             <span className="sutil">{p.mercadinho_nome}{p.apartamento ? ` · apto ${p.apartamento}` : ''}</span>

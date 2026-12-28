@@ -13,6 +13,7 @@ Regras:
 - conta o que foi levado sem pagar (o "pago no caixa" não é furto) e orçamento cancelado não entra;
 - VERIFICADO só com levantamento concluído; o levantamento aberto já mostra o "achado em ocorrência".
 """
+import asyncio
 from datetime import datetime, timezone
 
 ABERTOS_OU_FECHADO = ["aberto", "fechando", "fechado"]
@@ -52,13 +53,18 @@ async def cruzar(db, mercadinho_id: str) -> tuple[dict[str, int], dict[tuple, in
                                                        "situacao": {"$in": ABERTOS_OU_FECHADO}})]
     marco = lambda l: _utc(l.get("fechado_em")) if l["situacao"] == "fechado" and l.get("fechado_em") else agora  # noqa: E731
     levantamentos.sort(key=marco)
+    # todas as faltas numa consulta só (28/12/2026): uma por levantamento deixava a tela mais lenta a cada contagem
+    faltas: dict[str, list[dict]] = {}
+    async for f in db.acerto_itens.find({"acerto_id": {"$in": [lev["_id"] for lev in levantamentos]}, "diferenca": {"$lt": 0},
+                                         "produto_codigo": {"$in": list(por_produto)}},
+                                        {"acerto_id": 1, "produto_codigo": 1, "diferenca": 1}):
+        faltas.setdefault(f["acerto_id"], []).append(f)
     achados: dict[str, int] = {}
     verificados: dict[tuple, int] = {}
     for lev in levantamentos:
         ate = marco(lev)
         concluido = lev["situacao"] == "fechado"
-        async for falta in db.acerto_itens.find({"acerto_id": lev["_id"], "diferenca": {"$lt": 0},
-                                                 "produto_codigo": {"$in": list(por_produto)}}):
+        for falta in faltas.get(lev["_id"], []):
             resta = -falta["diferenca"]
             for oc in por_produto[falta["produto_codigo"]]:
                 if resta <= 0 or oc[0] >= ate:
@@ -83,13 +89,12 @@ def situacao_verificacao(quantidade: int, verificado: int) -> str:
 async def marcar_itens(db, orcamentos: list[dict]) -> None:
     """Põe em cada item levado sem pagar `verificado` (unidades) e `verificacao` (a_verificar/parcial/verificado),
     e no orçamento o resumo `verificacao`. Muda os dicionários recebidos."""
-    cache: dict[str, dict] = {}
+    mids = list({o["mercadinho_id"] for o in orcamentos if o.get("mercadinho_id") and o.get("ocorrencia_id")})
+    cache = dict(zip(mids, [c[1] for c in await asyncio.gather(*(cruzar(db, m) for m in mids))]))
     for orc in orcamentos:
         mid = orc.get("mercadinho_id")
         if not mid or not orc.get("ocorrencia_id"):
             continue
-        if mid not in cache:
-            cache[mid] = (await cruzar(db, mid))[1]
         ver = cache[mid]
         oid = orc.get("_id") or orc.get("id")
         tot_q = tot_v = 0

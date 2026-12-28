@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from . import rostos
 from .config import settings
 from .db import conectar, desconectar
 from .avisos import rotina_avisos
@@ -20,9 +21,12 @@ async def lifespan(app: FastAPI):
     await pessoas.numerar_pessoas_antigas()
     tarefa = asyncio.create_task(pessoas.rotina_midias())  # apaga foto/vídeo vencidos (LGPD)
     avisos = asyncio.create_task(rotina_avisos())  # toda segunda: abastecer o estoque central
+    # o modelo de rostos carrega na subida, numa thread: antes a primeira abertura de Câmeras é que esperava
+    modelo_rostos = asyncio.create_task(asyncio.to_thread(rostos.disponivel))
     yield
     tarefa.cancel()
     avisos.cancel()
+    await modelo_rostos
     await desconectar()
 
 

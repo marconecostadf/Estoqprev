@@ -4,7 +4,7 @@ import { useAuth } from '../auth'
 import { dataHora } from '../formatos'
 import { Acompanhamento, FormBaixa } from '../paginas/Sindicos'
 import Aviso from './Aviso'
-import Midia from './Midia'
+import { Miniatura } from './Midia'
 import ResultadoWhatsApp from './ResultadoWhatsApp'
 import { enviarFotoDaPessoa } from './enviarSindico'
 
@@ -30,7 +30,7 @@ function Cartao({ p, semTelefone, recarregar, setOk, setErro }) {
   return (
     <li className="cartao pendencia" data-testid="identificar">
       <div className="pendencia-topo">
-        {p.tem_foto ? <Midia pessoaId={p.id} className="mini-foto" /> : <div className="midia-vazia mini-foto">Sem foto</div>}
+        {p.tem_foto ? <Miniatura caminho={`/pessoas/${p.id}/midia/foto`} v={p.foto_v} /> : <div className="midia-vazia mini-foto">Sem foto</div>}
         <div className="pendencia-info">
           <strong>{p.rotulo}</strong>
           <span className="sutil">{p.mercadinho_nome}</span>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom'
 import { api } from '../api'
 import Aviso from './Aviso'
+import Carregando from './Carregando'
 import { dataBR, dataHora } from '../formatos'
 
 // Pesquisa nas câmeras (03/12/2026): agenda do mês com os mercadinhos dentro de cada dia.
@@ -308,7 +309,7 @@ export default function AgendaPesquisa({ aoNovaOcorrencia, rotuloNova }) {
     if (a.meu_dia) return setErro(`Você já está com ${a.meu_dia.mercadinho_nome} em ${dataBR(a.meu_dia.dia)}. Termine esse antes de pegar outro.`)
     setPegar({ dia, mercadinho: m, ancora: ev?.currentTarget?.getBoundingClientRect() })
   }
-  if (!a) return <Aviso erro={erro} />
+  if (!a) return erro ? <Aviso erro={erro} /> : <Carregando />
   const [ano, mm] = a.mes.split('-').map(Number)
   return (
     <div className="pesquisa">

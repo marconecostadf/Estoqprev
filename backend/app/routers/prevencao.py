@@ -98,7 +98,7 @@ def _base(x: dict) -> dict:
     """O que as listas mostram da pessoa (sem observação nem dados que a lista não usa)."""
     p = _pessoa_saida(x["doc"])
     d = {k: p.get(k) for k in ("id", "numero", "nome", "rotulo", "mercadinho_id", "mercadinho_nome", "apartamento",
-                               "telefone", "responsavel_nome", "responsavel_telefone", "tem_foto")}
+                               "telefone", "responsavel_nome", "responsavel_telefone", "tem_foto", "foto_v")}
     return {**d, "ocorrencias": len(x["ocorrencias"]), "reincidente": len(x["ocorrencias"]) >= 2}
 
 

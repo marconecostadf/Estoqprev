@@ -159,7 +159,8 @@ async def listar(mercadinho_id: str | None = None, situacao: str | None = None, 
         filtro["mercadinho_id"] = mercadinho_id
     if situacao:
         filtro["situacao"] = situacao
-    itens = [_resumo(o) async for o in db.ocorrencias.find(filtro).sort("data_hora", -1).limit(200)]
+    itens = [_resumo(o) async for o in db.ocorrencias.find(
+        filtro, {"rostos.vetores": 0}).sort("data_hora", -1).limit(200)]  # sem as assinaturas dos rostos: são grandes e a lista não usa
     orcs = {o["ocorrencia_id"]: o async for o in db.orcamentos.find(
         {"ocorrencia_id": {"$in": [i["id"] for i in itens]}},
         {"ocorrencia_id": 1, "saldo": 1, "situacao": 1, "itens": 1, "mercadinho_id": 1})}
