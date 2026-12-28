@@ -6,7 +6,7 @@ import Aviso from '../componentes/Aviso'
 import CampoData from '../componentes/CampoData'
 import CampoBusca from '../componentes/CampoBusca'
 import JanelaAncorada from '../componentes/JanelaAncorada'
-import { dataBR, dataHora, numeroBR, real } from '../formatos'
+import { avisoTransferencia, dataBR, dataHora, numeroBR, real } from '../formatos'
 
 const SITUACAO = {
   vencido: { rotulo: 'Vencido', classe: 'vermelho' },
@@ -105,7 +105,7 @@ function Saldo({ aviso, alertaInicial }) {
   // 27/12/2026: abre em janela sobreposta logo abaixo do botão tocado, como o Ajustar
   const abrirVencido = (tipo, lote, produto, ev) => {
     setAjuste(null); setNovaVal(null); setErroVencido('')
-    setVencido({ tipo, lote, produto, quantidade: String(lote.quantidade), mercadinho: '', ancora: ev.currentTarget.getBoundingClientRect() })
+    setVencido({ tipo, lote, produto, quantidade: String(lote.quantidade - (lote.em_transferencia || 0)), mercadinho: '', ancora: ev.currentTarget.getBoundingClientRect() })
   }
   const [mercadinhos, setMercadinhos] = useState([])
   useEffect(() => { api('/central/mercadinhos').then(setMercadinhos).catch(() => {}) }, [])
@@ -121,9 +121,8 @@ function Saldo({ aviso, alertaInicial }) {
         aviso(`${vencido.produto.produto_nome}: ${q} un retiradas por vencimento (Lote ${vencido.lote.numero}).`)
       } else {
         if (!vencido.mercadinho) { setErroVencido('Escolha o mercadinho.'); return }
-        await api(`/central/lotes/${vencido.lote.id}/transferir`, { metodo: 'POST', corpo: { mercadinho_id: vencido.mercadinho, quantidade: q } })
-        const nome = mercadinhos.find((m) => m.id === vencido.mercadinho)?.nome
-        aviso(`${vencido.produto.produto_nome}: ${q} un do Lote ${vencido.lote.numero} transferidas para ${nome}.`)
+        const t = await api(`/central/lotes/${vencido.lote.id}/transferir`, { metodo: 'POST', corpo: { mercadinho_id: vencido.mercadinho, quantidade: q } })
+        aviso(avisoTransferencia(t))
       }
       setVencido(null)
       carregar()
@@ -162,7 +161,7 @@ function Saldo({ aviso, alertaInicial }) {
       const corpo = { lote_id: ajuste.lote.id, quantidade_final: n, motivo: ajuste.motivo }
       if (mudaCusto) corpo.custo_unitario = custo
       const r = await api('/central/ajustes', { metodo: 'POST', corpo })
-      const sep = (r?.separacao_ajustada || []).map((m) => `${m.mercadinho_nome}: separação ${m.de} → ${m.para}, +${m.para_compra} a comprar`)
+      const sep = (r?.separacao_ajustada || []).map((m) => `${m.mercadinho_nome}: separação ${m.de} → ${m.para}, ${m.para_compra ? `+${m.para_compra} a comprar` : 'transferência reduzida'}`)
       const partes = []
       if (dif !== 0) partes.push(`${dif > 0 ? '+' : ''}${dif} unidade(s). O lote ficou com ${n}.`)
       if (mudaCusto) partes.push(`Preço de compra: ${real(custoAtual)} → ${real(custo)}.`)
@@ -238,12 +237,12 @@ function Saldo({ aviso, alertaInicial }) {
                     <tr key={l.id} className={l.situacao}>
                       <td>Lote {l.numero}</td>
                       <td><Validade lote={l} /></td>
-                      <td>{l.quantidade}</td>
+                      <td>{l.quantidade}{l.em_transferencia > 0 && <div className="sutil" data-testid="em-transferencia">{l.em_transferencia} em transferência</div>}</td>
                       <td>{real(l.custo_unitario)}</td>
                       <td className="acoes-lote">
                         <button className="secundario pequeno" onClick={(ev) => { setNovaVal(null); setErroAjuste(''); setAjuste({ lote: l, produto: p, quantidade: '', custo: real(l.custo_unitario).replace(/[^\d,]/g, ''), motivo: '', ancora: ev.currentTarget.getBoundingClientRect() }) }}>Ajustar</button>
                         <button className="secundario pequeno" onClick={() => { setAjuste(null); setNovaVal({ lote: l, produto: p, validade: l.validades_posteriores?.[0] || '', semValidade: false, motivo: '', conferido: false }) }}>Alterar validade</button>
-                        {l.situacao === 'vencido' && (
+                        {l.situacao === 'vencido' && l.quantidade > (l.em_transferencia || 0) && (
                           <>
                             <button className="pequeno" onClick={(ev) => abrirVencido('retirar', l, p, ev)}>Retirar</button>
                             <button className="pequeno" onClick={(ev) => abrirVencido('transferir', l, p, ev)}>Transferir</button>
@@ -262,6 +261,7 @@ function Saldo({ aviso, alertaInicial }) {
         <JanelaAncorada ancora={vencido.ancora} aoFechar={fecharVencido} className="janela-ajuste">
           <form onSubmit={salvarVencido} aria-label={vencido.tipo === 'retirar' ? 'Retirar lote vencido' : 'Transferir lote vencido'}>
             <h3>{vencido.tipo === 'retirar' ? 'Retirar lote vencido' : 'Transferir lote vencido'}</h3>
+            {vencido.tipo === 'transferir' && <p className="sutil">Entra na Separação e envio agora. Só sai do central quando for enviado.</p>}
             <Aviso erro={erroVencido} />
             <p className="janela-alvo">{vencido.produto.produto_nome} · Lote {vencido.lote.numero} · venceu em <strong>{dataBR(vencido.lote.validade)}</strong> · saldo {vencido.lote.quantidade} un</p>
             {vencido.tipo === 'retirar'

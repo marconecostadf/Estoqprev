@@ -5,7 +5,8 @@ Tela de validade: produtos vencidos ou perto de vencer (prazo dos parâmetros) n
 A partir dela o produto pode ser transferido:
   - de um mercadinho para outro (sugestão: o que mais pede o produto no picklist);
   - de um mercadinho para o central (devolução: entra no lote do produto com a validade e o custo);
-  - do central para um mercadinho (sai do lote).
+  - do central para um mercadinho: entra na Separação e envio e só sai do lote, e só vira transferência feita, quando
+    for enviado (27/12/2026, ver app/transferencias.py).
 Toda transferência fica no histórico (coleção `transferencias`), com o funcionário e o valor pelo custo de compra;
 as que mexem no central também ficam no histórico do central. A transferência para um mercadinho é descontada
 da necessidade na próxima lista de compra (regra da Etapa 2.1).
@@ -22,6 +23,7 @@ from ..calculos import custo_pelo_percentual, valor
 from ..db import get_db, marca_teste
 from ..validades_mercadinho import baixar_quantidade, registro_por_id, registros_validade
 from ..security import exige
+from ..transferencias import ATIVA, ORIGEM, exigir_fora_das_transferencias, pedir, reservado_em_transferencias
 from ..util import saida
 from .central import entrar_no_central, prazos_transferencia, sair_do_central, situacao_validade
 from .parametros import ler_parametros
@@ -89,6 +91,7 @@ async def listar(situacao: Literal["atencao", "vencido", "alerta", "todos"] = "a
                 "sugestao": {"mercadinho_id": sug[1], "mercadinho_nome": mercs[sug[1]]["nome"], "pedido": sug[0]} if sug else None,
             })
     if local in ("todos", "central") and not mercadinho_id:
+        em_transferencia = await reservado_em_transferencias(db)
         async for l in db.lotes_central.find({"quantidade": {"$gt": 0}}):
             sit, dias = situacao_validade(l.get("validade"), prazos.get(l["produto_codigo"], prazo))
             if sit not in aceita:
@@ -98,7 +101,7 @@ async def listar(situacao: Literal["atencao", "vencido", "alerta", "todos"] = "a
             itens.append({
                 "id": l["_id"], "local": "central", "mercadinho_id": None, "mercadinho_nome": "Estoque central",
                 "produto_codigo": l["produto_codigo"], "produto_nome": l.get("produto_nome"), "quantidade": l["quantidade"],
-                "validade": l.get("validade"), "situacao_validade": sit, "dias_para_vencer": dias,
+                "em_transferencia": em_transferencia.get(l["_id"], 0), "validade": l.get("validade"), "situacao_validade": sit, "dias_para_vencer": dias,
                 "custo_unitario": l["custo_unitario"], "valor": valor(l["quantidade"], l["custo_unitario"]),
                 "sugestao": {"mercadinho_id": sug[1], "mercadinho_nome": mercs[sug[1]]["nome"], "pedido": sug[0]}
                 if sug and sug[1] in mercs else None,
@@ -156,6 +159,18 @@ async def transferir(dados: Transferencia, usuario: dict = Depends(pode)):
     nome_origem = origem_merc["nome"] if origem_merc else "Estoque central"
     nome_destino = destino_merc["nome"] if destino_merc else "Estoque central"
     motivo = (dados.motivo or "").strip() or f"Validade {'vencida' if sit == 'vencido' else 'próxima'}"
+    if o.tipo == "central":  # 27/12/2026: vai para a Separação e envio; só conta como transferido depois do envio
+        from .lista_compra import _lock  # import aqui: não deixa gerar uma lista (e reservar o mesmo saldo) no meio
+        dono = str(uuid.uuid4())
+        await _lock(db, dono)
+        try:
+            lote = await db.lotes_central.find_one({"_id": lote["_id"]})
+            sep, mudancas = await pedir(db, usuario, lote, destino_merc, q, motivo)
+        finally:
+            await db.travas.delete_one({"_id": "gerar_lista", "dono": dono})
+        return {**saida(sep), "pendente": True, "situacao_validade": sit, "valor": valor(q, custo),
+                "origem_nome": nome_origem, "destino_nome": nome_destino, "separacao_ajustada": mudancas}
+
     doc = marca_teste({
         "_id": str(uuid.uuid4()), "data": agora, "produto_codigo": produto["codigo"], "produto_nome": produto["nome"],
         "quantidade": q, "validade": validade, "situacao_validade": sit, "custo_unitario": round(custo, 4),
@@ -165,23 +180,25 @@ async def transferir(dados: Transferencia, usuario: dict = Depends(pode)):
         "funcionario_id": usuario["_id"], "funcionario_nome": usuario["nome"],
     })
     extra = {"transferencia_id": doc["_id"]}
-    if o.tipo == "mercadinho":
-        if not await baixar_quantidade(reg["_id"], q, agora):
-            raise HTTPException(422, f"{nome_origem} tem só {reg['quantidade']} unidade(s) com esta validade.")
-        if d.tipo == "central":  # devolução: entra no lote do produto com a validade e o custo
-            prod = await db.produtos.find_one({"codigo": produto["codigo"]}) or produto
-            lote, mov, _ = await entrar_no_central(usuario, prod, q, validade, custo, motivo, "devolucao_mercadinho",
-                                                   f"Devolução de {nome_origem}", extra)
-            doc["movimentacao_central_id"] = mov["_id"]
-    else:
-        _, mov = await sair_do_central(usuario, lote["_id"], q, "transferencia_saida", motivo, nome_destino,
-                                       {**extra, "mercadinho_id": destino_merc["_id"]})
+    if not await baixar_quantidade(reg["_id"], q, agora):
+        raise HTTPException(422, f"{nome_origem} tem só {reg['quantidade']} unidade(s) com esta validade.")
+    if d.tipo == "central":  # devolução: entra no lote do produto com a validade e o custo
+        prod = await db.produtos.find_one({"codigo": produto["codigo"]}) or produto
+        lote, mov, _ = await entrar_no_central(usuario, prod, q, validade, custo, motivo, "devolucao_mercadinho",
+                                               f"Devolução de {nome_origem}", extra)
         doc["movimentacao_central_id"] = mov["_id"]
     await db.transferencias.insert_one(doc)
     await registrar("transferencia", usuario, "transferencia", doc["_id"], {
         "produto": produto["codigo"], "quantidade": q, "de": nome_origem, "para": nome_destino, "validade": validade,
         "valor": doc["valor"]})
     return saida(doc)
+
+
+@router.get("/transferencias/pendentes")
+async def pendentes(_: dict = Depends(pode)):
+    """Transferências do central que ainda esperam a separação ou o envio (não contam como transferidas)."""
+    cur = get_db().separacoes.find({"origem": ORIGEM, "situacao": {"$in": list(ATIVA)}}).sort("criado_em", -1)
+    return [saida(s) async for s in cur]
 
 
 @router.get("/transferencias")
@@ -257,6 +274,7 @@ async def criar_pausa(dados: Pausa, usuario: dict = Depends(pode)):
         if not await baixar_quantidade(reg["_id"], q, agora):
             raise HTTPException(422, f"{nome_origem} tem só {reg['quantidade']} unidade(s) com esta validade.")
     else:
+        await exigir_fora_das_transferencias(db, lote, q)
         _, mov = await sair_do_central(usuario, lote["_id"], q, "pausa", motivo, destino_nome,
                                        {"pausa_id": pausa["_id"], "transferencia_id": transf["_id"]})
         pausa["movimentacao_central_id"] = mov["_id"]

@@ -76,9 +76,8 @@ async def test_mercadinho_para_central_devolucao(client, admin, base, db):
 async def test_central_para_mercadinho(client, admin, base, db):
     r = await transferir(client, admin, {"tipo": "central", "lote_id": "lote-1001"}, {"tipo": "mercadinho", "mercadinho_id": "A"}, 5)
     assert r.status_code == 201, r.text
-    assert (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 15
-    mov = await db.movimentacoes_central.find_one({"tipo": "transferencia_saida"})
-    assert mov["destino"] == "Mercadinho A" and mov["valor_total"] == 30.0
+    # 27/12/2026: vai para a Separação e envio; o central só baixa no envio (test_transferencia_separacao.py)
+    assert r.json()["pendente"] and (await db.lotes_central.find_one({"_id": "lote-1001"}))["quantidade"] == 20
     r = await transferir(client, admin, {"tipo": "central", "lote_id": "lote-1001"}, {"tipo": "mercadinho", "mercadinho_id": "A"}, 99)
     assert r.status_code == 422
     r = await transferir(client, admin, {"tipo": "central", "lote_id": "lote-1001"}, {"tipo": "central"}, 1)

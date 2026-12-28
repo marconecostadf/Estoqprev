@@ -66,3 +66,14 @@
 - "Mercadinho que vende mais" virou **o que mais pede o produto no picklist**, porque o app não recebe as vendas do TouchPay.
 - A transferência é imediata: não passa por separação nem recebimento. A quantidade no mercadinho de origem baixa na base de validades até o próximo arquivo do TouchPay.
 - **Fim da Fase 2:** a regressão das Fases 1 e 2 foi rodada (os totais estão acima).
+
+## Transferir do estoque central pela Separação e envio (27/12/2026)
+- **Transferir** um lote do estoque central (em Validade e transferências ou no Estoque central, inclusive vencido) coloca o
+  produto na hora em **Separação e envio → A separar**, para o mercadinho escolhido. Não precisa gerar lista de compra.
+- A quantidade fica reservada no lote. O produto só **sai do central** e só entra no **Histórico de transferências** quando é **enviado**.
+- Gerar outra lista, **Excluir lista** ou **Limpar base** não cancelam nem concluem a transferência. Ela sai da fila quando é
+  enviada ou quando alguém toca em **Cancelar transferência** (em Separação e envio ou no Histórico, em "Aguardando envio").
+- Lote já reservado pela lista: a transferência substitui a reserva do mesmo mercadinho; se faltar para outro mercadinho, a
+  falta vai para o Comprar no mercado. O que já foi separado não é mexido.
+- Ajuste para menos no central: corta primeiro as reservas da lista e depois as transferências (estas não viram compra).
+- Transferência que sai de um **mercadinho** continua imediata.

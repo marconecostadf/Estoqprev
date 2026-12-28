@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import Aviso from '../componentes/Aviso'
 import Validade from '../componentes/Validade'
-import { dataHora, dataBR, real } from '../formatos'
+import { avisoTransferencia, dataHora, dataBR, real } from '../formatos'
+
+// 27/12/2026: do central, o que já está em transferência na Separação e envio não pode ser transferido de novo
+const livreDe = (item) => Math.max(0, item.quantidade - (item.em_transferencia || 0))
 
 function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
   const vencido = item.situacao_validade === 'vencido'
@@ -15,7 +18,8 @@ function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
     }))),
   ]
   const [destino, setDestino] = useState(soCentral ? 'central' : (item.sugestao?.mercadinho_id || opcoes[0]?.v || ''))
-  const [qtd, setQtd] = useState(String(item.quantidade))
+  const livre = livreDe(item)
+  const [qtd, setQtd] = useState(String(livre))
   const [motivo, setMotivo] = useState('')
   const [custo, setCusto] = useState('')
   const [erro, setErro] = useState('')
@@ -40,6 +44,9 @@ function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
           {soCentral ? 'Produto vencido: só pode voltar para o estoque central.' : `Atenção: este lote venceu em ${dataBR(item.validade)}.`}
         </p>
       )}
+      {item.local === 'central' && (
+        <p className="sutil">Entra na Separação e envio agora. Só sai do central e conta como transferido quando for enviado.</p>
+      )}
       <div className="linha-campos">
         <div>
           <label htmlFor={`dest-${id}`}>Para</label>
@@ -49,7 +56,7 @@ function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
         </div>
         <div>
           <label htmlFor={`qtd-${id}`}>Quantidade</label>
-          <input id={`qtd-${id}`} type="number" min="1" max={item.quantidade} value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+          <input id={`qtd-${id}`} type="number" min="1" max={livre} value={qtd} onChange={(e) => setQtd(e.target.value)} required />
         </div>
         <div>
           <label htmlFor={`mot-${id}`}>Motivo (opcional)</label>
@@ -72,7 +79,8 @@ function FormTransferir({ item, mercadinhos, aoConcluir, aoCancelar }) {
 }
 
 function FormPausa({ item, prioritario, aoConcluir, aoCancelar }) {
-  const [qtd, setQtd] = useState(String(item.quantidade))
+  const livre = livreDe(item)
+  const [qtd, setQtd] = useState(String(livre))
   const [motivo, setMotivo] = useState('')
   const [custo, setCusto] = useState('')
   const [erro, setErro] = useState('')
@@ -99,7 +107,7 @@ function FormPausa({ item, prioritario, aoConcluir, aoCancelar }) {
       <div className="linha-campos">
         <div>
           <label htmlFor={`pqtd-${id}`}>Quantidade</label>
-          <input id={`pqtd-${id}`} type="number" min="1" max={item.quantidade} value={qtd} onChange={(e) => setQtd(e.target.value)} required />
+          <input id={`pqtd-${id}`} type="number" min="1" max={livre} value={qtd} onChange={(e) => setQtd(e.target.value)} required />
         </div>
         <div>
           <label htmlFor={`pmot-${id}`}>Motivo (opcional)</label>
@@ -121,6 +129,8 @@ function FormPausa({ item, prioritario, aoConcluir, aoCancelar }) {
   )
 }
 
+const SITUACAO_PENDENTE = { reservada: 'A separar', separada: 'Separada (a enviar)' }
+
 const SITUACAO_PAUSA = { reservada: 'Na lista de compra (a separar)', separada: 'Separada (a enviar)' }
 
 export default function ValidadeTransferencias() {
@@ -128,6 +138,7 @@ export default function ValidadeTransferencias() {
   const [filtro, setFiltro] = useState({ situacao: 'atencao', local: 'todos', mercadinho_id: '' })
   const [dados, setDados] = useState(null)
   const [historico, setHistorico] = useState(null)
+  const [pendentes, setPendentes] = useState([])
   const [aberto, setAberto] = useState(null)
   const [pausas, setPausas] = useState(null)
   const [erro, setErro] = useState('')
@@ -139,9 +150,22 @@ export default function ValidadeTransferencias() {
     api(`/validade?${q}`).then(setDados).catch((e) => setErro(e.message))
   }, [filtro])
   useEffect(() => { carregar() }, [carregar])
-  useEffect(() => { if (aba === 'historico') api('/validade/transferencias').then(setHistorico).catch((e) => setErro(e.message)) }, [aba])
+  const carregarHistorico = useCallback(() => {
+    api('/validade/transferencias').then(setHistorico).catch((e) => setErro(e.message))
+    api('/validade/transferencias/pendentes').then(setPendentes).catch((e) => setErro(e.message))
+  }, [])
+  useEffect(() => { if (aba === 'historico') carregarHistorico() }, [aba, carregarHistorico])
   const carregarPausas = useCallback(() => { api('/validade/pausas').then(setPausas).catch((e) => setErro(e.message)) }, [])
   useEffect(() => { if (aba === 'pausas') carregarPausas() }, [aba, carregarPausas])
+
+  async function cancelarTransferencia(t) {
+    setErro(''); setOk('')
+    try {
+      await api(`/separacao/${t.id}/cancelar-transferencia`, { metodo: 'POST' })
+      setOk(`Transferência cancelada: ${t.quantidade} un de ${t.produto_nome} continuam no estoque central.`)
+      carregarHistorico(); carregar()
+    } catch (e) { setErro(e.message) }
+  }
 
   async function cancelarPausa(p) {
     setErro(''); setOk('')
@@ -216,13 +240,18 @@ export default function ValidadeTransferencias() {
                   {i.custo_unitario ? `Custo ${real(i.custo_unitario)} · valor ${real(i.valor)}` : 'Sem preço na tabela do mercadinho'}
                   {i.sugestao && (i.local === 'central' || i.situacao_validade !== 'vencido') && ` · Sugestão: ${i.sugestao.mercadinho_nome} (pede ${i.sugestao.pedido} no planograma)`}
                 </div>
+                {i.em_transferencia > 0 && (
+                  <div className="aviso" data-testid="em-transferencia">
+                    {i.em_transferencia} un em transferência, aguardando a Separação e envio
+                  </div>
+                )}
                 {aberto === `pausa-${i.id}` ? (
                   <FormPausa item={i} prioritario={dados.prioritario} aoCancelar={() => setAberto(null)}
                     aoConcluir={(p) => { setAberto(null); setOk(`Em pausa no central: ${p.quantidade} un de ${p.produto_nome}, para ${p.destino_nome} na próxima lista de compra.`); carregar() }} />
                 ) : aberto === i.id ? (
                   <FormTransferir item={i} mercadinhos={dados.mercadinhos} aoCancelar={() => setAberto(null)}
-                    aoConcluir={(t) => { setAberto(null); setOk(`Transferido: ${t.quantidade} un de ${t.produto_nome}, de ${t.origem_nome} para ${t.destino_nome}.`); carregar() }} />
-                ) : (
+                    aoConcluir={(t) => { setAberto(null); setOk(avisoTransferencia(t)); carregar() }} />
+                ) : livreDe(i) > 0 && (
                   <div className="acoes nao-imprimir">
                     <button onClick={() => { setOk(''); setErro(''); setAberto(i.id) }}>Transferir</button>
                     {i.situacao_validade === 'alerta' && dados.prioritario && i.mercadinho_id !== dados.prioritario.id && (
@@ -271,6 +300,28 @@ export default function ValidadeTransferencias() {
 
       {aba === 'historico' && (
         <>
+          {pendentes.length > 0 && (
+            <>
+              <h3>Aguardando envio</h3>
+              <p className="sutil">Estão na Separação e envio. Só contam como transferidas depois de enviadas.</p>
+              <ul className="lista">
+                {pendentes.map((t) => (
+                  <li key={t.id} className="cartao sep alerta" data-testid="transferencia-pendente">
+                    <div className="item"><strong>{t.produto_nome}</strong><strong>{t.quantidade} un</strong></div>
+                    <div>Estoque central → {t.mercadinho_nome} <span className="etiqueta cinza">{SITUACAO_PENDENTE[t.situacao]}</span></div>
+                    <div className="sutil">Validade {t.validade ? dataBR(t.validade) : 'sem validade'} · {t.motivo}</div>
+                    <div className="sutil">Pedida em {dataHora(t.criado_em)} · {t.criado_por_nome}</div>
+                    {t.situacao === 'reservada' && (
+                      <div className="acoes nao-imprimir">
+                        <button className="secundario" onClick={() => cancelarTransferencia(t)}>Cancelar transferência</button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <h3>Concluídas</h3>
+            </>
+          )}
           {historico && historico.length === 0 && <p className="cartao">Nenhuma transferência ainda.</p>}
           <ul className="lista">
             {(historico || []).map((t) => (
@@ -280,7 +331,7 @@ export default function ValidadeTransferencias() {
                 <div className="sutil">
                   Validade {t.validade ? dataBR(t.validade) : 'sem validade'} · {real(t.valor)} pelo custo · {t.motivo}
                 </div>
-                <div className="sutil">{dataHora(t.data)} · {t.funcionario_nome}</div>
+                <div className="sutil">{dataHora(t.data)} · {t.funcionario_nome}{t.enviado_por_nome ? ` · enviado por ${t.enviado_por_nome}` : ''}</div>
               </li>
             ))}
           </ul>

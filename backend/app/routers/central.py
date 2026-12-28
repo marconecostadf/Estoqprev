@@ -25,6 +25,7 @@ from ..config import settings
 from ..db import get_db, marca_teste
 from ..reservas_central import acertar_reservas
 from ..security import exige
+from ..transferencias import exigir_fora_das_transferencias, reservado_em_transferencias
 from ..util import saida
 from .parametros import ler_parametros
 
@@ -328,6 +329,7 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool =
     if busca:
         termo = re.escape(busca.strip())
         filtro["$or"] = [{"produto_codigo": busca.strip()}, {"produto_nome": {"$regex": termo, "$options": "i"}}]
+    em_transferencia = await reservado_em_transferencias(get_db())
     produtos: dict[str, dict] = {}
     ordem = {"vencido": 0, "alerta": 1, "ok": 2, "sem_validade": 3, "sem_saldo": 4}
     async for l in get_db().lotes_central.find(filtro).sort([("validade", 1)]):
@@ -340,6 +342,7 @@ async def saldo(busca: str | None = None, so_alerta: bool = False, todos: bool =
         posteriores = sorted({v["validade"] for v in l.get("validades_recebidas", [])
                               if v.get("validade") and (not l.get("validade") or v["validade"] > l["validade"])})
         p["lotes"].append({"id": l["_id"], "numero": l.get("numero") or 1, "validade": l.get("validade"), "quantidade": l["quantidade"],
+                           "em_transferencia": em_transferencia.get(l["_id"], 0),
                            "validades_posteriores": posteriores,
                            "custo_unitario": round(l["custo_unitario"], 2), "situacao": sit, "dias_para_vencer": dias,
                            "valor_total": valor(l["quantidade"], l["custo_unitario"])})
@@ -458,6 +461,7 @@ async def retirar_lote(lote_id: str, dados: Retirada, usuario: dict = Depends(po
     if not lote or lote["quantidade"] <= 0:
         raise HTTPException(404, "Lote não encontrado ou sem saldo.")
     q = dados.quantidade or lote["quantidade"]
+    await exigir_fora_das_transferencias(get_db(), lote, q)
     motivo = _motivo(dados.motivo) or f"Retirado por vencimento (validade {_br(lote.get('validade'))})"
     novo, mov = await sair_do_central(usuario, lote_id, q, "retirada_vencido", motivo, "Retirado (vencido)")
     await registrar("central_lote_retirado", usuario, "lote_central", lote_id,
@@ -467,7 +471,8 @@ async def retirar_lote(lote_id: str, dados: Retirada, usuario: dict = Depends(po
 
 @router.post("/lotes/{lote_id}/transferir", status_code=201)
 async def transferir_lote(lote_id: str, dados: TransferenciaLote, usuario: dict = Depends(pode)):
-    """Transferir um lote (inclusive vencido) do central para um mercadinho; usa a mesma rotina da tela
+    """Transferir um lote (inclusive vencido) do central para um mercadinho: entra na Separação
+    e envio e só sai do central no envio (27/12/2026); usa a mesma rotina da tela
     Validade e transferências."""
     from .validade import Lado, Transferencia, transferir  # import aqui: validade.py importa este módulo
     return await transferir(Transferencia(origem=Lado(tipo="central", lote_id=lote_id),

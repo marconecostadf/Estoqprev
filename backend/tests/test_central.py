@@ -146,6 +146,11 @@ async def test_retirar_e_transferir_lote_vencido(client, admin, produtos, db, cr
     r = await client.post(f"/api/central/lotes/{venc['id']}/transferir", headers=admin, json={"mercadinho_id": "M1", "quantidade": 3})
     assert r.status_code == 201, r.text
     assert r.json()["destino_nome"] == "Mercadinho Teste" and r.json()["situacao_validade"] == "vencido"
+    # 27/12/2026: só sai do central quando a Separação e envio enviar
+    assert (await db.lotes_central.find_one({"_id": venc["id"]}))["quantidade"] == 4
+    ids = {"ids": [r.json()["id"]]}
+    assert (await client.post("/api/separacao/separar", headers=admin, json=ids)).json()["erros"] == []
+    assert (await client.post("/api/separacao/enviar", headers=admin, json=ids)).json()["erros"] == []
     assert (await db.lotes_central.find_one({"_id": venc["id"]}))["quantidade"] == 1
     r = await client.post(f"/api/central/lotes/{venc['id']}/retirar", headers=admin, json={})  # o resto do lote
     assert r.json()["lote"]["quantidade"] == 0

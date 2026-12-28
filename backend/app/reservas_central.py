@@ -8,6 +8,9 @@ fica com 2 e o Comprar no mercado ganha +1 para aquele mercadinho.
 
 Ordem de corte: primeiro o que ainda está "A separar", depois o "Separado"; dentro disso, os mercadinhos não
 prioritários antes do prioritário.
+
+Transferência pedida (27/12/2026): perde só depois das reservas da lista, e o que faltou NÃO vai para a compra (foi uma
+escolha de mandar aquele lote, não uma necessidade da lista).
 """
 import uuid
 from datetime import datetime, timezone
@@ -73,7 +76,7 @@ async def acertar_reservas(db, produto_codigo: str, usuario: dict) -> list[dict]
         excesso = sum(s["quantidade"] for s in lista) - lotes.get(lote_id, 0)
         if excesso <= 0:
             continue
-        lista.sort(key=lambda s: (s["situacao"] == "separada", bool(s.get("prioritario")), s.get("mercadinho_nome") or ""))
+        lista.sort(key=lambda s: (s["situacao"] == "separada", s.get("origem") == "transferencia", bool(s.get("prioritario")), s.get("mercadinho_nome") or ""))
         for s in lista:
             if excesso <= 0:
                 break
@@ -86,11 +89,13 @@ async def acertar_reservas(db, produto_codigo: str, usuario: dict) -> list[dict]
             r = await db.separacoes.update_one({"_id": s["_id"], "situacao": s["situacao"], "quantidade": s["quantidade"]}, mud)
             if not r.modified_count:
                 continue  # mudou ao mesmo tempo (ex.: foi enviada); não mexe
-            await _somar_na_compra(db, s, corte, usuario, agora)
+            para_compra = 0 if s.get("origem") == "transferencia" else corte
+            if para_compra:
+                await _somar_na_compra(db, s, para_compra, usuario, agora)
             excesso -= corte
             mudancas.append({"mercadinho_nome": s.get("mercadinho_nome"), "produto_nome": s.get("produto_nome"),
-                             "de": s["quantidade"], "para": fica, "para_compra": corte})
+                             "de": s["quantidade"], "para": fica, "para_compra": para_compra})
             await registrar("separacao_ajustada_central", usuario, "separacao", s["_id"],
                             {"produto": produto_codigo, "mercadinho": s.get("mercadinho_nome"),
-                             "de": s["quantidade"], "para": fica, "para_compra": corte})
+                             "de": s["quantidade"], "para": fica, "para_compra": para_compra})
     return mudancas

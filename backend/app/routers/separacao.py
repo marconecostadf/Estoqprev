@@ -1,6 +1,7 @@
 """Etapa 2.3 — Separação, envio e recebimento.
 
 Do estoque central: Reservada (lista gerada) -> Separada -> Enviada (sai do central e fica em trânsito) -> Recebida.
+Transferência pedida no central (27/12/2026): entra em Reservada na hora, sem lista de compra — ver app/transferencias.py.
 Das compras (Etapa 2.2): já nascem Enviadas (em trânsito do mercado para o mercadinho) -> Recebida.
 No recebimento o mercadinho confere a quantidade; se for diferente do enviado, a divergência fica registrada.
 A validade aparece em destaque em todas as fases e na impressão. Grava quem separou, enviou e recebeu.
@@ -13,7 +14,8 @@ from pydantic import BaseModel, Field
 from ..auditoria import registrar
 from ..categorias import SEM_CATEGORIA, base_categorias, canonica
 from ..db import get_db
-from ..security import exige, usuario_atual
+from ..security import exige, exige_alguma, usuario_atual
+from ..transferencias import ORIGEM as TRANSFERENCIA, cancelar as cancelar_pedido, concluir
 from ..util import saida
 from .central import sair_do_central, situacao_validade
 from .parametros import ler_parametros
@@ -134,21 +136,26 @@ async def _enviar(sep_id: str, usuario: dict) -> dict:
     lote = await get_db().lotes_central.find_one({"_id": s["lote_id"]}) or {}
     # lote vencido só é enviado com o parâmetro "Usar produtos vencidos do estoque central" (13/12/2026)
     params = await ler_parametros()
-    if not params["usar_vencidos_central"] and situacao_validade(lote.get("validade"), params["prazo_alerta_validade_dias"])[0] == "vencido":
+    # transferência: quem pediu escolheu o lote sabendo que está vencido, então vai mesmo com o parâmetro desmarcado
+    transferencia = s.get("origem") == TRANSFERENCIA
+    situacao_lote = situacao_validade(lote.get("validade"), params["prazo_alerta_validade_dias"])[0]
+    if not transferencia and not params["usar_vencidos_central"] and situacao_lote == "vencido":
         raise HTTPException(422, f"{s.get('produto_nome')}: o lote do central está vencido e não pode ser enviado.")
     agora = datetime.now(timezone.utc)
     novo = await _trocar(s, "separada", {"$set": {"situacao": "enviada", "enviado_em": agora, "validade": lote.get("validade"),
                                                   "custo_unitario": lote.get("custo_unitario", s.get("custo_unitario")),
                                                   "enviado_por_id": usuario["_id"], "enviado_por_nome": usuario["nome"]}})
     try:
-        _, mov = await sair_do_central(usuario, s["lote_id"], s["quantidade"], "saida_envio",
-                                       f"Envio para {s.get('mercadinho_nome')}", s.get("mercadinho_nome") or "Mercadinho",
+        _, mov = await sair_do_central(usuario, s["lote_id"], s["quantidade"], "transferencia_saida" if transferencia else "saida_envio",
+                                       (transferencia and s.get("motivo")) or f"Envio para {s.get('mercadinho_nome')}", s.get("mercadinho_nome") or "Mercadinho",
                                        {"separacao_id": sep_id, "mercadinho_id": s["mercadinho_id"]})
     except HTTPException:
         await get_db().separacoes.update_one({"_id": sep_id}, {"$set": {"situacao": "separada"}, "$unset": {
             "enviado_em": "", "enviado_por_id": "", "enviado_por_nome": ""}})
         raise
     await get_db().separacoes.update_one({"_id": sep_id}, {"$set": {"movimentacao_central_id": mov["_id"]}})
+    if transferencia:
+        await concluir(get_db(), novo, usuario, mov, situacao_lote)
     await registrar("separacao_enviada", usuario, "separacao", sep_id,
                     {"produto": s["produto_codigo"], "mercadinho": s.get("mercadinho_nome"), "quantidade": s["quantidade"],
                      "validade": lote.get("validade")})
@@ -211,6 +218,12 @@ async def desfazer(sep_id: str, usuario: dict = Depends(pode_separar)):
                                          "$unset": {"separado_em": "", "separado_por_id": "", "separado_por_nome": ""}})
     await registrar("separacao_desfeita", usuario, "separacao", sep_id, {"produto": s["produto_codigo"]})
     return saida(novo)
+
+
+@router.post("/{sep_id}/cancelar-transferencia")
+async def cancelar_transferencia(sep_id: str, usuario: dict = Depends(exige_alguma("separacao", "validade", "estoque_central"))):
+    """Desiste de uma transferência do central que ainda não foi enviada (27/12/2026)."""
+    return saida(await cancelar_pedido(get_db(), sep_id, usuario))
 
 
 @router.post("/enviar")
